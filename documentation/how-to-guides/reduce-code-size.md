@@ -133,3 +133,17 @@ it is a constant of the program.
 Other savings: `opt-level = "s"` or `"z"`, `lto = "fat"` and
 `codegen-units = 1` in the release profile, as in
 `examples/nano33ble/Cargo.toml`.
+
+`opt-level = "s"` or `"z"` also compiles CMSIS-NN for size, and its
+kernels are then much slower: on a Nano 33 BLE, an MLPerf Tiny model
+takes 14.5 % to 71 % longer than at `opt-level = 3`. Compile CMSIS-NN at
+`-O2` and keep the rest for size:
+
+```toml
+[profile.release.package.nanoglia-cmsis-nn-sys]
+opt-level = 2
+```
+
+This gives the time of `opt-level = 3` within 3.7 % for 1.5 % more code
+on that board. The figures are in
+[Performance](../reference/performance.md#optimization-level).

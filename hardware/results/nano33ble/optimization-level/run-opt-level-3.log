@@ -1,0 +1,28 @@
+[hardware] $ uv run --locked --project tools python -I tools/hardware.py --image target/images/nano33ble-image-1.elf --image target/images/nano33ble-image-2.elf --filter mlperf --repeat 3 --results target/results/opt-level-3.json
+  flashing nano33ble-image-1.elf (875300 bytes)
+  ~/.local/share/mise/installs/http-bossac/1.9.1-arduino2/bin/bossac -d --port=ttyACM0 -U -i -e -w -v target/images/nano33ble-image-1.elf.bin -R
+nano33ble-image-1.elf: nanoglia-hardware-nano33ble 0.0.0 (c89447a62d2c-dirty), nanoglia 0.3.1, cmsis-nn kernels float int16 all-ops, thumbv7em-none-eabihf, opt-level 3, rustc 1.100.0 (0ef1bc386 2026-11-09)
+  Arduino Nano 33 BLE (nRF52840, Cortex-M4F); DWT cycle counter, core clock of 64 MHz from the 32 MHz crystal (HFXO); instruction cache of the flash on (NVMC ICACHECNF); RAM store of 237152 bytes; in flash: kws_ref_model.tflite, pretrainedResnet_quant.tflite, ad01_int8.tflite
+pending  mlperf-tiny/golden/ad01_int8/sample_0 [flash, 15.087 ms]: output 0: max diff 1.0 > tolerance 0.0 (LiteRT float requantization in FULLY_CONNECTED)
+pending  mlperf-tiny/golden/ad01_int8/sample_1 [flash, 15.087 ms]: output 0: max diff 2.0 > tolerance 0.0 (LiteRT float requantization in FULLY_CONNECTED)
+pending  mlperf-tiny/golden/ad01_int8/sample_2 [flash, 15.087 ms]: output 0: max diff 2.0 > tolerance 0.0 (LiteRT float requantization in FULLY_CONNECTED)
+ok       mlperf-tiny/golden/kws_ref_model/sample_0 [flash, 167.113 ms]
+ok       mlperf-tiny/golden/kws_ref_model/sample_1 [flash, 167.138 ms]
+ok       mlperf-tiny/golden/kws_ref_model/sample_2 [flash, 167.171 ms]
+ok       mlperf-tiny/golden/pretrainedResnet_quant/sample_0 [flash, 668.634 ms]
+ok       mlperf-tiny/golden/pretrainedResnet_quant/sample_1 [flash, 668.658 ms]
+ok       mlperf-tiny/golden/pretrainedResnet_quant/sample_2 [flash, 668.634 ms]
+  flashing nano33ble-image-2.elf (853668 bytes)
+  ~/.local/share/mise/installs/http-bossac/1.9.1-arduino2/bin/bossac -d --port=ttyACM0 -U -i -e -w -v target/images/nano33ble-image-2.elf.bin -R
+nano33ble-image-2.elf: nanoglia-hardware-nano33ble 0.0.0 (c89447a62d2c-dirty), nanoglia 0.3.1, cmsis-nn kernels float int16 all-ops, thumbv7em-none-eabihf, opt-level 3, rustc 1.100.0 (0ef1bc386 2026-11-09)
+  Arduino Nano 33 BLE (nRF52840, Cortex-M4F); DWT cycle counter, core clock of 64 MHz from the 32 MHz crystal (HFXO); instruction cache of the flash on (NVMC ICACHECNF); RAM store of 237152 bytes; in flash: str_ww_ref_model.tflite, vww_96_int8.tflite
+ok       mlperf-tiny/golden/str_ww_ref_model/sample_0 [flash, 51.234 ms]
+ok       mlperf-tiny/golden/str_ww_ref_model/sample_1 [flash, 51.234 ms]
+ok       mlperf-tiny/golden/str_ww_ref_model/sample_2 [flash, 51.234 ms]
+ok       mlperf-tiny/golden/vww_96_int8/sample_0 [flash, 542.901 ms]
+ok       mlperf-tiny/golden/vww_96_int8/sample_1 [flash, 542.901 ms]
+ok       mlperf-tiny/golden/vww_96_int8/sample_2 [flash, 542.901 ms]
+self-check: a corrupted output 0 of mlperf-tiny/golden/kws_ref_model/sample_0 fails, as it must
+15 cases: 12 ok, 3 pending, 0 skipped, 0 failed; 15 timed with their model in flash
+peak stack 10272 B, largest arena 94816 B
+results written to target/results/opt-level-3.json

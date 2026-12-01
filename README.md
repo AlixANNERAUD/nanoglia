@@ -168,9 +168,11 @@ built. An emulator says nothing about timing, caches, flash wait states or align
 `mise run test-hardware-nano33ble` flashes an Arduino Nano 33 BLE over USB, runs every golden case
 on it and times each operator
 ([run the golden cases on a board](documentation/how-to-guides/run-the-golden-cases-on-a-board.md)).
-It has run once, on one board (2026-11-10): 373 of the 376 golden cases matched LiteRT (bit for bit;
+It has run end to end once, on one board (2026-11-10): 373 of the 376 golden cases matched LiteRT (bit for bit;
 the float32 ones within their tolerance of 1e-5), the other 3 the known LiteRT difference of
 `ad01_int8` (issue #1), with CMSIS-NN's DSP code paths on a real Cortex-M4F; the times are in [Performance](documentation/reference/performance.md#on-an-arduino-nano-33-ble).
+A second session (2026-12-01) timed the MLPerf Tiny models at three optimization levels
+([Performance](documentation/reference/performance.md#optimization-level)).
 No other board has run anything, and CMSIS-NN's Helium paths and ESP-NN's ESP32-S3 kernels have run
 nowhere: [issue #2](https://github.com/AlixANNERAUD/nanoglia/issues/2) tracks that validation.
 
