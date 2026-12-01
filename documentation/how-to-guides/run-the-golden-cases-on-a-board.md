@@ -692,6 +692,19 @@ what `hardware/nano33ble/src/main.rs` does on the chip:
 It also corrected one assumption: the instruction cache of the flash
 was on, not off ([the instruction cache](#the-instruction-cache)).
 
+A second session, on 2026-12-01, ran the five MLPerf Tiny models
+(`--filter mlperf --repeat 3`) with images built on the computer of the
+board at three optimization levels: 15 cases each, 12 ok and the 3
+pending of `ad01_int8`. Its files are in
+`hardware/results/nano33ble/optimization-level/`
+([README](../../hardware/results/nano33ble/optimization-level/README.md)),
+its times in
+[Performance](../reference/performance.md#optimization-level). The
+board ran another firmware before it, and the host tool did not bring
+that firmware into the bootloader; an open and close of the port at
+1200 baud from pyserial did. The results files do not identify the
+board, so this session can have run on the board of the first one.
+
 ## What has never run on a board
 
 - **The instruction cache off**: no time has been measured without it;

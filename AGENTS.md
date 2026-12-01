@@ -100,7 +100,9 @@ do not run several builds in the same target directory at once.
   is not validated: Unicorn models no timing and takes alignment faults on its Cortex-M0 only
   (an unaligned `ldm` on a Cortex-M4 or M33 runs unnoticed). On hardware, only one board has
   run anything: an Arduino Nano 33 BLE (Cortex-M4F, CMSIS-NN's DSP code paths), one session on
-  2026-11-10, every golden case through `hardware/` (results in `hardware/results/nano33ble/`).
+  2026-11-10, every golden case through `hardware/` (results in `hardware/results/nano33ble/`),
+  and a second on 2026-12-01, the MLPerf Tiny models at three optimization levels
+  (`hardware/results/nano33ble/optimization-level/`).
   No other board or core has run on hardware (issue #2), and CMSIS-NN's Helium paths and
   ESP-NN's ESP32-S3 kernels have run nowhere. `mise run cross-esp32s3` builds the latter (toolchain:
   `mise run install-esp`). Say what you actually checked.

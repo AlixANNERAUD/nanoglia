@@ -14,8 +14,8 @@ size and RAM of a keyword-spotting firmware.
 > runs its portable C code. Use them to compare builds and targets on
 > the same machine, not to predict the time on a chip. The only
 > microcontroller numbers are those of the
-> [Nano 33 BLE](#on-an-arduino-nano-33-ble): one board (Cortex-M4F,
-> CMSIS-NN's DSP code paths), one session. CMSIS-NN's Helium paths and
+> [Nano 33 BLE](#on-an-arduino-nano-33-ble): one board model (Cortex-M4F,
+> CMSIS-NN's DSP code paths), two sessions. CMSIS-NN's Helium paths and
 > ESP-NN's ESP32-S3 kernels have not been timed anywhere (issue #2).
 
 ## How it is measured
@@ -80,8 +80,9 @@ The five MLPerf Tiny int8 models on a microcontroller: an Arduino Nano
 33 BLE (nRF52840, Arm Cortex-M4F), running the test-bench firmware of
 `hardware/nano33ble`
 ([Run the golden cases on a board](../how-to-guides/run-the-golden-cases-on-a-board.md)).
-**One board, one session**: no second board, and no other runtime, has
-been timed on it, so nothing here compares nanoglia with another engine.
+**One board model, two sessions** (the [optimization level](#optimization-level) is the
+second): no other board model, and no other runtime, has been timed, so nothing here compares
+nanoglia with another engine.
 
 ### How it is measured
 
@@ -190,6 +191,44 @@ in `hardware/results/nano33ble/`
 times of this firmware, with this compiler and these settings: another
 `opt-level`, the instruction cache off, or another clock gives other
 times.
+
+### Optimization level
+
+The times above are those of `opt-level = 3`. A firmware built for size, with `opt-level =
+"s"`, also compiles CMSIS-NN for size (`-Os`): `nanoglia-cmsis-nn-sys` passes the level of the
+profile to the C compiler. A second session, on 2026-12-01, ran the five models at three levels
+(sample 0, fastest of 3 runs, all 3 equal; model in flash):
+
+| Model | `opt-level = "s"` | `"s"`, CMSIS-NN at `-O2` | `opt-level = 3` |
+| --- | ---: | ---: | ---: |
+| `kws_ref_model` | 208.42 ms | 167.97 ms | 167.11 ms |
+| `vww_96_int8` | 648.06 ms | 541.64 ms | 542.90 ms |
+| `pretrainedResnet_quant` | 1142.71 ms | 693.37 ms | 668.63 ms |
+| `ad01_int8` | 24.80 ms | 15.09 ms | 15.09 ms |
+| `str_ww_ref_model` | 58.66 ms | 51.45 ms | 51.23 ms |
+| Code size (`text`) of `nano33ble-image-1.elf` | 739776 B | 751152 B | 875300 B |
+
+- At `opt-level = "s"`, an inference takes 14.5 % (`str_ww_ref_model`) to 71 %
+  (`pretrainedResnet_quant`) longer than at `opt-level = 3`. Almost all of it is in the
+  CMSIS-NN kernels.
+- CMSIS-NN at `-O2` and the rest at `"s"` gives the time of `opt-level = 3` within 3.7 %, for
+  11376 more bytes of code (1.5 %). `opt-level = 3` everywhere adds 135524 bytes.
+- `Graph::load_in`, in Rust, stays at the time of `"s"` with CMSIS-NN at `-O2` (51.5 ms
+  against 38.1 ms at `opt-level = 3` for `kws_ref_model`).
+
+To build CMSIS-NN at `-O2` in a firmware whose release profile is `"s"` or `"z"`, add to the
+`Cargo.toml` of its workspace:
+
+```toml
+[profile.release.package.nanoglia-cmsis-nn-sys]
+opt-level = 2
+```
+
+The times of `opt-level = 3` match those of the first session within 0.9 %: nanoglia 0.3.1
+against 0.2.0, images built on the computer of the board against CI's. The results files, the
+logs, the conditions and the commands are in `hardware/results/nano33ble/optimization-level/`
+([README](../../hardware/results/nano33ble/optimization-level/README.md)). The results files do
+not identify the board, so this session can have run on the board of the first one.
 
 ## Compared with other Rust engines
 

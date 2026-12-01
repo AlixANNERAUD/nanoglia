@@ -1,0 +1,1939 @@
+{
+ "format": 1,
+ "date": "2026-12-01T15:00:43+00:00",
+ "host_tool_revision": "c89447a62d2c-dirty",
+ "device": "serial",
+ "what_is_measured": {
+  "correctness": "every case: the outputs against those LiteRT's reference kernels computed (testdata/), bit for bit unless the case has a tolerance",
+  "timing": "only the cases with \"timing\": true: the model is linked into the firmware and runs in place from flash, and the counter of the device is a clock. The cycles of the other cases are no performance figures."
+ },
+ "summary": {
+  "cases": 15,
+  "ok": 12,
+  "pending": 3,
+  "skipped": 0,
+  "failed": 0,
+  "timed": 15,
+  "exit_code": 0,
+  "problems": []
+ },
+ "firmware_images": [
+  {
+   "image": "nano33ble-image-1.elf",
+   "firmware": "nanoglia-hardware-nano33ble 0.0.0",
+   "revision": "c89447a62d2c-dirty",
+   "nanoglia": "0.3.1",
+   "build": "cmsis-nn kernels float int16 all-ops, thumbv7em-none-eabihf",
+   "opt_level": "3",
+   "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+   "board": "Arduino Nano 33 BLE (nRF52840, Cortex-M4F)",
+   "clock": "DWT cycle counter, core clock of 64 MHz from the 32 MHz crystal (HFXO)",
+   "settings": "instruction cache of the flash on (NVMC ICACHECNF)",
+   "counter_hz": 64000000,
+   "ram_store_bytes": 237152,
+   "models_in_flash": [
+    "kws_ref_model.tflite",
+    "pretrainedResnet_quant.tflite",
+    "ad01_int8.tflite"
+   ]
+  },
+  {
+   "image": "nano33ble-image-2.elf",
+   "firmware": "nanoglia-hardware-nano33ble 0.0.0",
+   "revision": "c89447a62d2c-dirty",
+   "nanoglia": "0.3.1",
+   "build": "cmsis-nn kernels float int16 all-ops, thumbv7em-none-eabihf",
+   "opt_level": "3",
+   "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+   "board": "Arduino Nano 33 BLE (nRF52840, Cortex-M4F)",
+   "clock": "DWT cycle counter, core clock of 64 MHz from the 32 MHz crystal (HFXO)",
+   "settings": "instruction cache of the flash on (NVMC ICACHECNF)",
+   "counter_hz": 64000000,
+   "ram_store_bytes": 237152,
+   "models_in_flash": [
+    "str_ww_ref_model.tflite",
+    "vww_96_int8.tflite"
+   ]
+  }
+ ],
+ "cases": [
+  {
+   "name": "mlperf-tiny/golden/ad01_int8/sample_0",
+   "status": "pending",
+   "message": "output 0: max diff 1.0 > tolerance 0.0 (LiteRT float requantization in FULLY_CONNECTED)",
+   "model": "testdata/mlperf-tiny/ad01_int8.tflite",
+   "model_bytes": 276976,
+   "model_location": "flash",
+   "image": "nano33ble-image-1.elf",
+   "timing": true,
+   "timing_note": "",
+   "operators": [
+    {
+     "index": 0,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 272911,
+     "ms": 4.2642
+    },
+    {
+     "index": 1,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 61933,
+     "ms": 0.9677
+    },
+    {
+     "index": 2,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 61933,
+     "ms": 0.9677
+    },
+    {
+     "index": 3,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 61933,
+     "ms": 0.9677
+    },
+    {
+     "index": 4,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 5173,
+     "ms": 0.0808
+    },
+    {
+     "index": 5,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 11748,
+     "ms": 0.1836
+    },
+    {
+     "index": 6,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 61937,
+     "ms": 0.9678
+    },
+    {
+     "index": 7,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 61933,
+     "ms": 0.9677
+    },
+    {
+     "index": 8,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 61933,
+     "ms": 0.9677
+    },
+    {
+     "index": 9,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 304109,
+     "ms": 4.7517
+    }
+   ],
+   "load_cycles": 4448891,
+   "context_cycles": 770,
+   "compute_cycles": 965543,
+   "compute_cycles_runs": [
+    965543,
+    965543,
+    965543
+   ],
+   "compute_ms": 15.0866,
+   "graph_bytes": 16208,
+   "context_bytes": 768,
+   "arena_used": 16976,
+   "arena_available": 236512,
+   "inputs_bytes": 640,
+   "stack_peak": 10000
+  },
+  {
+   "name": "mlperf-tiny/golden/ad01_int8/sample_1",
+   "status": "pending",
+   "message": "output 0: max diff 2.0 > tolerance 0.0 (LiteRT float requantization in FULLY_CONNECTED)",
+   "model": "testdata/mlperf-tiny/ad01_int8.tflite",
+   "model_bytes": 276976,
+   "model_location": "flash",
+   "image": "nano33ble-image-1.elf",
+   "timing": true,
+   "timing_note": "",
+   "operators": [
+    {
+     "index": 0,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 272911,
+     "ms": 4.2642
+    },
+    {
+     "index": 1,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 61933,
+     "ms": 0.9677
+    },
+    {
+     "index": 2,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 61933,
+     "ms": 0.9677
+    },
+    {
+     "index": 3,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 61933,
+     "ms": 0.9677
+    },
+    {
+     "index": 4,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 5173,
+     "ms": 0.0808
+    },
+    {
+     "index": 5,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 11748,
+     "ms": 0.1836
+    },
+    {
+     "index": 6,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 61937,
+     "ms": 0.9678
+    },
+    {
+     "index": 7,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 61933,
+     "ms": 0.9677
+    },
+    {
+     "index": 8,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 61933,
+     "ms": 0.9677
+    },
+    {
+     "index": 9,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 304109,
+     "ms": 4.7517
+    }
+   ],
+   "load_cycles": 4448884,
+   "context_cycles": 770,
+   "compute_cycles": 965543,
+   "compute_cycles_runs": [
+    965543,
+    965543,
+    965543
+   ],
+   "compute_ms": 15.0866,
+   "graph_bytes": 16208,
+   "context_bytes": 768,
+   "arena_used": 16976,
+   "arena_available": 236512,
+   "inputs_bytes": 640,
+   "stack_peak": 10000
+  },
+  {
+   "name": "mlperf-tiny/golden/ad01_int8/sample_2",
+   "status": "pending",
+   "message": "output 0: max diff 2.0 > tolerance 0.0 (LiteRT float requantization in FULLY_CONNECTED)",
+   "model": "testdata/mlperf-tiny/ad01_int8.tflite",
+   "model_bytes": 276976,
+   "model_location": "flash",
+   "image": "nano33ble-image-1.elf",
+   "timing": true,
+   "timing_note": "",
+   "operators": [
+    {
+     "index": 0,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 272911,
+     "ms": 4.2642
+    },
+    {
+     "index": 1,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 61933,
+     "ms": 0.9677
+    },
+    {
+     "index": 2,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 61933,
+     "ms": 0.9677
+    },
+    {
+     "index": 3,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 61933,
+     "ms": 0.9677
+    },
+    {
+     "index": 4,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 5173,
+     "ms": 0.0808
+    },
+    {
+     "index": 5,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 11748,
+     "ms": 0.1836
+    },
+    {
+     "index": 6,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 61937,
+     "ms": 0.9678
+    },
+    {
+     "index": 7,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 61933,
+     "ms": 0.9677
+    },
+    {
+     "index": 8,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 61933,
+     "ms": 0.9677
+    },
+    {
+     "index": 9,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 304109,
+     "ms": 4.7517
+    }
+   ],
+   "load_cycles": 4448884,
+   "context_cycles": 770,
+   "compute_cycles": 965543,
+   "compute_cycles_runs": [
+    965543,
+    965543,
+    965543
+   ],
+   "compute_ms": 15.0866,
+   "graph_bytes": 16208,
+   "context_bytes": 768,
+   "arena_used": 16976,
+   "arena_available": 236512,
+   "inputs_bytes": 640,
+   "stack_peak": 10000
+  },
+  {
+   "name": "mlperf-tiny/golden/kws_ref_model/sample_0",
+   "status": "ok",
+   "message": "",
+   "model": "testdata/mlperf-tiny/kws_ref_model.tflite",
+   "model_bytes": 53936,
+   "model_location": "flash",
+   "image": "nano33ble-image-1.elf",
+   "timing": true,
+   "timing_note": "",
+   "operators": [
+    {
+     "index": 0,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1670391,
+     "ms": 26.0999
+    },
+    {
+     "index": 1,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 733937,
+     "ms": 11.4678
+    },
+    {
+     "index": 2,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1501142,
+     "ms": 23.4553
+    },
+    {
+     "index": 3,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 733933,
+     "ms": 11.4677
+    },
+    {
+     "index": 4,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1501142,
+     "ms": 23.4553
+    },
+    {
+     "index": 5,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 733933,
+     "ms": 11.4677
+    },
+    {
+     "index": 6,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1501142,
+     "ms": 23.4553
+    },
+    {
+     "index": 7,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 733933,
+     "ms": 11.4677
+    },
+    {
+     "index": 8,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1501142,
+     "ms": 23.4553
+    },
+    {
+     "index": 9,
+     "kernel": "cmsis-nn/average_pool2d_s8",
+     "cycles": 75965,
+     "ms": 1.187
+    },
+    {
+     "index": 10,
+     "kernel": "rust/reshape",
+     "cycles": 561,
+     "ms": 0.0088
+    },
+    {
+     "index": 11,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 4592,
+     "ms": 0.0717
+    },
+    {
+     "index": 12,
+     "kernel": "cmsis-nn/softmax_s8",
+     "cycles": 3423,
+     "ms": 0.0535
+    }
+   ],
+   "load_cycles": 2441331,
+   "context_cycles": 12386,
+   "compute_cycles": 10695236,
+   "compute_cycles_runs": [
+    10695236,
+    10695236,
+    10695236
+   ],
+   "compute_ms": 167.1131,
+   "graph_bytes": 7616,
+   "context_bytes": 16256,
+   "arena_used": 23872,
+   "arena_available": 236656,
+   "inputs_bytes": 490,
+   "stack_peak": 10272
+  },
+  {
+   "name": "mlperf-tiny/golden/kws_ref_model/sample_1",
+   "status": "ok",
+   "message": "",
+   "model": "testdata/mlperf-tiny/kws_ref_model.tflite",
+   "model_bytes": 53936,
+   "model_location": "flash",
+   "image": "nano33ble-image-1.elf",
+   "timing": true,
+   "timing_note": "",
+   "operators": [
+    {
+     "index": 0,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1670391,
+     "ms": 26.0999
+    },
+    {
+     "index": 1,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 733937,
+     "ms": 11.4678
+    },
+    {
+     "index": 2,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1501142,
+     "ms": 23.4553
+    },
+    {
+     "index": 3,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 733933,
+     "ms": 11.4677
+    },
+    {
+     "index": 4,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1501142,
+     "ms": 23.4553
+    },
+    {
+     "index": 5,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 733933,
+     "ms": 11.4677
+    },
+    {
+     "index": 6,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1501142,
+     "ms": 23.4553
+    },
+    {
+     "index": 7,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 733933,
+     "ms": 11.4677
+    },
+    {
+     "index": 8,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1501142,
+     "ms": 23.4553
+    },
+    {
+     "index": 9,
+     "kernel": "cmsis-nn/average_pool2d_s8",
+     "cycles": 75965,
+     "ms": 1.187
+    },
+    {
+     "index": 10,
+     "kernel": "rust/reshape",
+     "cycles": 561,
+     "ms": 0.0088
+    },
+    {
+     "index": 11,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 4592,
+     "ms": 0.0717
+    },
+    {
+     "index": 12,
+     "kernel": "cmsis-nn/softmax_s8",
+     "cycles": 5050,
+     "ms": 0.0789
+    }
+   ],
+   "load_cycles": 2441331,
+   "context_cycles": 12386,
+   "compute_cycles": 10696863,
+   "compute_cycles_runs": [
+    10696863,
+    10696863,
+    10696863
+   ],
+   "compute_ms": 167.1385,
+   "graph_bytes": 7616,
+   "context_bytes": 16256,
+   "arena_used": 23872,
+   "arena_available": 236656,
+   "inputs_bytes": 490,
+   "stack_peak": 10272
+  },
+  {
+   "name": "mlperf-tiny/golden/kws_ref_model/sample_2",
+   "status": "ok",
+   "message": "",
+   "model": "testdata/mlperf-tiny/kws_ref_model.tflite",
+   "model_bytes": 53936,
+   "model_location": "flash",
+   "image": "nano33ble-image-1.elf",
+   "timing": true,
+   "timing_note": "",
+   "operators": [
+    {
+     "index": 0,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1670391,
+     "ms": 26.0999
+    },
+    {
+     "index": 1,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 733937,
+     "ms": 11.4678
+    },
+    {
+     "index": 2,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1501142,
+     "ms": 23.4553
+    },
+    {
+     "index": 3,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 733933,
+     "ms": 11.4677
+    },
+    {
+     "index": 4,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1501142,
+     "ms": 23.4553
+    },
+    {
+     "index": 5,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 733933,
+     "ms": 11.4677
+    },
+    {
+     "index": 6,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1501142,
+     "ms": 23.4553
+    },
+    {
+     "index": 7,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 733933,
+     "ms": 11.4677
+    },
+    {
+     "index": 8,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1501142,
+     "ms": 23.4553
+    },
+    {
+     "index": 9,
+     "kernel": "cmsis-nn/average_pool2d_s8",
+     "cycles": 75965,
+     "ms": 1.187
+    },
+    {
+     "index": 10,
+     "kernel": "rust/reshape",
+     "cycles": 561,
+     "ms": 0.0088
+    },
+    {
+     "index": 11,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 4592,
+     "ms": 0.0717
+    },
+    {
+     "index": 12,
+     "kernel": "cmsis-nn/softmax_s8",
+     "cycles": 7124,
+     "ms": 0.1113
+    }
+   ],
+   "load_cycles": 2441331,
+   "context_cycles": 12386,
+   "compute_cycles": 10698937,
+   "compute_cycles_runs": [
+    10698937,
+    10698937,
+    10698937
+   ],
+   "compute_ms": 167.1709,
+   "graph_bytes": 7616,
+   "context_bytes": 16256,
+   "arena_used": 23872,
+   "arena_available": 236656,
+   "inputs_bytes": 490,
+   "stack_peak": 10272
+  },
+  {
+   "name": "mlperf-tiny/golden/pretrainedResnet_quant/sample_0",
+   "status": "ok",
+   "message": "",
+   "model": "testdata/mlperf-tiny/pretrainedResnet_quant.tflite",
+   "model_bytes": 98496,
+   "model_location": "flash",
+   "image": "nano33ble-image-1.elf",
+   "timing": true,
+   "timing_note": "",
+   "operators": [
+    {
+     "index": 0,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 3503800,
+     "ms": 54.7469
+    },
+    {
+     "index": 1,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 8140901,
+     "ms": 127.2016
+    },
+    {
+     "index": 2,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 8134754,
+     "ms": 127.1055
+    },
+    {
+     "index": 3,
+     "kernel": "cmsis-nn/add_s8",
+     "cycles": 1398827,
+     "ms": 21.8567
+    },
+    {
+     "index": 4,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 3624402,
+     "ms": 56.6313
+    },
+    {
+     "index": 5,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 6512517,
+     "ms": 101.7581
+    },
+    {
+     "index": 6,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 738352,
+     "ms": 11.5367
+    },
+    {
+     "index": 7,
+     "kernel": "cmsis-nn/add_s8",
+     "cycles": 697690,
+     "ms": 10.9014
+    },
+    {
+     "index": 8,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 3106899,
+     "ms": 48.5453
+    },
+    {
+     "index": 9,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 5912810,
+     "ms": 92.3877
+    },
+    {
+     "index": 10,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 625053,
+     "ms": 9.7665
+    },
+    {
+     "index": 11,
+     "kernel": "cmsis-nn/add_s8",
+     "cycles": 348315,
+     "ms": 5.4424
+    },
+    {
+     "index": 12,
+     "kernel": "cmsis-nn/average_pool2d_s8",
+     "cycles": 39719,
+     "ms": 0.6206
+    },
+    {
+     "index": 13,
+     "kernel": "rust/reshape",
+     "cycles": 564,
+     "ms": 0.0088
+    },
+    {
+     "index": 14,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 4058,
+     "ms": 0.0634
+    },
+    {
+     "index": 15,
+     "kernel": "cmsis-nn/softmax_s8",
+     "cycles": 3918,
+     "ms": 0.0612
+    }
+   ],
+   "load_cycles": 2078298,
+   "context_cycles": 38786,
+   "compute_cycles": 42792579,
+   "compute_cycles_runs": [
+    42792579,
+    42792579,
+    42792579
+   ],
+   "compute_ms": 668.634,
+   "graph_bytes": 6064,
+   "context_bytes": 51456,
+   "arena_used": 57520,
+   "arena_available": 234080,
+   "inputs_bytes": 3072,
+   "stack_peak": 10272
+  },
+  {
+   "name": "mlperf-tiny/golden/pretrainedResnet_quant/sample_1",
+   "status": "ok",
+   "message": "",
+   "model": "testdata/mlperf-tiny/pretrainedResnet_quant.tflite",
+   "model_bytes": 98496,
+   "model_location": "flash",
+   "image": "nano33ble-image-1.elf",
+   "timing": true,
+   "timing_note": "",
+   "operators": [
+    {
+     "index": 0,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 3503800,
+     "ms": 54.7469
+    },
+    {
+     "index": 1,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 8140901,
+     "ms": 127.2016
+    },
+    {
+     "index": 2,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 8134754,
+     "ms": 127.1055
+    },
+    {
+     "index": 3,
+     "kernel": "cmsis-nn/add_s8",
+     "cycles": 1398837,
+     "ms": 21.8568
+    },
+    {
+     "index": 4,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 3624402,
+     "ms": 56.6313
+    },
+    {
+     "index": 5,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 6512517,
+     "ms": 101.7581
+    },
+    {
+     "index": 6,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 738352,
+     "ms": 11.5367
+    },
+    {
+     "index": 7,
+     "kernel": "cmsis-nn/add_s8",
+     "cycles": 697664,
+     "ms": 10.901
+    },
+    {
+     "index": 8,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 3106899,
+     "ms": 48.5453
+    },
+    {
+     "index": 9,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 5912810,
+     "ms": 92.3877
+    },
+    {
+     "index": 10,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 625053,
+     "ms": 9.7665
+    },
+    {
+     "index": 11,
+     "kernel": "cmsis-nn/add_s8",
+     "cycles": 348322,
+     "ms": 5.4425
+    },
+    {
+     "index": 12,
+     "kernel": "cmsis-nn/average_pool2d_s8",
+     "cycles": 39719,
+     "ms": 0.6206
+    },
+    {
+     "index": 13,
+     "kernel": "rust/reshape",
+     "cycles": 564,
+     "ms": 0.0088
+    },
+    {
+     "index": 14,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 4058,
+     "ms": 0.0634
+    },
+    {
+     "index": 15,
+     "kernel": "cmsis-nn/softmax_s8",
+     "cycles": 5488,
+     "ms": 0.0858
+    }
+   ],
+   "load_cycles": 2078298,
+   "context_cycles": 38786,
+   "compute_cycles": 42794140,
+   "compute_cycles_runs": [
+    42794140,
+    42794140,
+    42794140
+   ],
+   "compute_ms": 668.6584,
+   "graph_bytes": 6064,
+   "context_bytes": 51456,
+   "arena_used": 57520,
+   "arena_available": 234080,
+   "inputs_bytes": 3072,
+   "stack_peak": 10272
+  },
+  {
+   "name": "mlperf-tiny/golden/pretrainedResnet_quant/sample_2",
+   "status": "ok",
+   "message": "",
+   "model": "testdata/mlperf-tiny/pretrainedResnet_quant.tflite",
+   "model_bytes": 98496,
+   "model_location": "flash",
+   "image": "nano33ble-image-1.elf",
+   "timing": true,
+   "timing_note": "",
+   "operators": [
+    {
+     "index": 0,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 3503800,
+     "ms": 54.7469
+    },
+    {
+     "index": 1,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 8140901,
+     "ms": 127.2016
+    },
+    {
+     "index": 2,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 8134754,
+     "ms": 127.1055
+    },
+    {
+     "index": 3,
+     "kernel": "cmsis-nn/add_s8",
+     "cycles": 1398828,
+     "ms": 21.8567
+    },
+    {
+     "index": 4,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 3624402,
+     "ms": 56.6313
+    },
+    {
+     "index": 5,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 6512517,
+     "ms": 101.7581
+    },
+    {
+     "index": 6,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 738352,
+     "ms": 11.5367
+    },
+    {
+     "index": 7,
+     "kernel": "cmsis-nn/add_s8",
+     "cycles": 697716,
+     "ms": 10.9018
+    },
+    {
+     "index": 8,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 3106899,
+     "ms": 48.5453
+    },
+    {
+     "index": 9,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 5912810,
+     "ms": 92.3877
+    },
+    {
+     "index": 10,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 625053,
+     "ms": 9.7665
+    },
+    {
+     "index": 11,
+     "kernel": "cmsis-nn/add_s8",
+     "cycles": 348303,
+     "ms": 5.4422
+    },
+    {
+     "index": 12,
+     "kernel": "cmsis-nn/average_pool2d_s8",
+     "cycles": 39719,
+     "ms": 0.6206
+    },
+    {
+     "index": 13,
+     "kernel": "rust/reshape",
+     "cycles": 564,
+     "ms": 0.0088
+    },
+    {
+     "index": 14,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 4058,
+     "ms": 0.0634
+    },
+    {
+     "index": 15,
+     "kernel": "cmsis-nn/softmax_s8",
+     "cycles": 3868,
+     "ms": 0.0604
+    }
+   ],
+   "load_cycles": 2078298,
+   "context_cycles": 38786,
+   "compute_cycles": 42792544,
+   "compute_cycles_runs": [
+    42792544,
+    42792544,
+    42792544
+   ],
+   "compute_ms": 668.6335,
+   "graph_bytes": 6064,
+   "context_bytes": 51456,
+   "arena_used": 57520,
+   "arena_available": 234080,
+   "inputs_bytes": 3072,
+   "stack_peak": 10272
+  },
+  {
+   "name": "mlperf-tiny/golden/str_ww_ref_model/sample_0",
+   "status": "ok",
+   "message": "",
+   "model": "testdata/mlperf-tiny/str_ww_ref_model.tflite",
+   "model_bytes": 74520,
+   "model_location": "flash",
+   "image": "nano33ble-image-2.elf",
+   "timing": true,
+   "timing_note": "",
+   "operators": [
+    {
+     "index": 0,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 106977,
+     "ms": 1.6715
+    },
+    {
+     "index": 1,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 550794,
+     "ms": 8.6062
+    },
+    {
+     "index": 2,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 333914,
+     "ms": 5.2174
+    },
+    {
+     "index": 3,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1119869,
+     "ms": 17.498
+    },
+    {
+     "index": 4,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 314155,
+     "ms": 4.9087
+    },
+    {
+     "index": 5,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 769864,
+     "ms": 12.0291
+    },
+    {
+     "index": 6,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 29112,
+     "ms": 0.4549
+    },
+    {
+     "index": 7,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 49769,
+     "ms": 0.7776
+    },
+    {
+     "index": 8,
+     "kernel": "rust/reshape",
+     "cycles": 538,
+     "ms": 0.0084
+    },
+    {
+     "index": 9,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 1968,
+     "ms": 0.0307
+    },
+    {
+     "index": 10,
+     "kernel": "cmsis-nn/softmax_s8",
+     "cycles": 2030,
+     "ms": 0.0317
+    }
+   ],
+   "load_cycles": 2951475,
+   "context_cycles": 8066,
+   "compute_cycles": 3278990,
+   "compute_cycles_runs": [
+    3278990,
+    3278990,
+    3278990
+   ],
+   "compute_ms": 51.2342,
+   "graph_bytes": 9248,
+   "context_bytes": 10496,
+   "arena_used": 19744,
+   "arena_available": 235952,
+   "inputs_bytes": 1200,
+   "stack_peak": 10000
+  },
+  {
+   "name": "mlperf-tiny/golden/str_ww_ref_model/sample_1",
+   "status": "ok",
+   "message": "",
+   "model": "testdata/mlperf-tiny/str_ww_ref_model.tflite",
+   "model_bytes": 74520,
+   "model_location": "flash",
+   "image": "nano33ble-image-2.elf",
+   "timing": true,
+   "timing_note": "",
+   "operators": [
+    {
+     "index": 0,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 106977,
+     "ms": 1.6715
+    },
+    {
+     "index": 1,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 550794,
+     "ms": 8.6062
+    },
+    {
+     "index": 2,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 333914,
+     "ms": 5.2174
+    },
+    {
+     "index": 3,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1119869,
+     "ms": 17.498
+    },
+    {
+     "index": 4,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 314155,
+     "ms": 4.9087
+    },
+    {
+     "index": 5,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 769864,
+     "ms": 12.0291
+    },
+    {
+     "index": 6,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 29112,
+     "ms": 0.4549
+    },
+    {
+     "index": 7,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 49769,
+     "ms": 0.7776
+    },
+    {
+     "index": 8,
+     "kernel": "rust/reshape",
+     "cycles": 538,
+     "ms": 0.0084
+    },
+    {
+     "index": 9,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 1968,
+     "ms": 0.0307
+    },
+    {
+     "index": 10,
+     "kernel": "cmsis-nn/softmax_s8",
+     "cycles": 2039,
+     "ms": 0.0319
+    }
+   ],
+   "load_cycles": 2951468,
+   "context_cycles": 8066,
+   "compute_cycles": 3278999,
+   "compute_cycles_runs": [
+    3278999,
+    3278999,
+    3278999
+   ],
+   "compute_ms": 51.2344,
+   "graph_bytes": 9248,
+   "context_bytes": 10496,
+   "arena_used": 19744,
+   "arena_available": 235952,
+   "inputs_bytes": 1200,
+   "stack_peak": 10000
+  },
+  {
+   "name": "mlperf-tiny/golden/str_ww_ref_model/sample_2",
+   "status": "ok",
+   "message": "",
+   "model": "testdata/mlperf-tiny/str_ww_ref_model.tflite",
+   "model_bytes": 74520,
+   "model_location": "flash",
+   "image": "nano33ble-image-2.elf",
+   "timing": true,
+   "timing_note": "",
+   "operators": [
+    {
+     "index": 0,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 106977,
+     "ms": 1.6715
+    },
+    {
+     "index": 1,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 550794,
+     "ms": 8.6062
+    },
+    {
+     "index": 2,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 333914,
+     "ms": 5.2174
+    },
+    {
+     "index": 3,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1119869,
+     "ms": 17.498
+    },
+    {
+     "index": 4,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 314155,
+     "ms": 4.9087
+    },
+    {
+     "index": 5,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 769864,
+     "ms": 12.0291
+    },
+    {
+     "index": 6,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 29112,
+     "ms": 0.4549
+    },
+    {
+     "index": 7,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 49769,
+     "ms": 0.7776
+    },
+    {
+     "index": 8,
+     "kernel": "rust/reshape",
+     "cycles": 538,
+     "ms": 0.0084
+    },
+    {
+     "index": 9,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 1968,
+     "ms": 0.0307
+    },
+    {
+     "index": 10,
+     "kernel": "cmsis-nn/softmax_s8",
+     "cycles": 2030,
+     "ms": 0.0317
+    }
+   ],
+   "load_cycles": 2951468,
+   "context_cycles": 8066,
+   "compute_cycles": 3278990,
+   "compute_cycles_runs": [
+    3278990,
+    3278990,
+    3278990
+   ],
+   "compute_ms": 51.2342,
+   "graph_bytes": 9248,
+   "context_bytes": 10496,
+   "arena_used": 19744,
+   "arena_available": 235952,
+   "inputs_bytes": 1200,
+   "stack_peak": 10000
+  },
+  {
+   "name": "mlperf-tiny/golden/vww_96_int8/sample_0",
+   "status": "ok",
+   "message": "",
+   "model": "testdata/mlperf-tiny/vww_96_int8.tflite",
+   "model_bytes": 333288,
+   "model_location": "flash",
+   "image": "nano33ble-image-2.elf",
+   "timing": true,
+   "timing_note": "",
+   "operators": [
+    {
+     "index": 0,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 5447517,
+     "ms": 85.1175
+    },
+    {
+     "index": 1,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 1888024,
+     "ms": 29.5004
+    },
+    {
+     "index": 2,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 2445360,
+     "ms": 38.2088
+    },
+    {
+     "index": 3,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 934159,
+     "ms": 14.5962
+    },
+    {
+     "index": 4,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1458683,
+     "ms": 22.7919
+    },
+    {
+     "index": 5,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 1798788,
+     "ms": 28.1061
+    },
+    {
+     "index": 6,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 2107987,
+     "ms": 32.9373
+    },
+    {
+     "index": 7,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 447756,
+     "ms": 6.9962
+    },
+    {
+     "index": 8,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1069556,
+     "ms": 16.7118
+    },
+    {
+     "index": 9,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 866756,
+     "ms": 13.5431
+    },
+    {
+     "index": 10,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1717163,
+     "ms": 26.8307
+    },
+    {
+     "index": 11,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 217964,
+     "ms": 3.4057
+    },
+    {
+     "index": 12,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 913495,
+     "ms": 14.2734
+    },
+    {
+     "index": 13,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 406332,
+     "ms": 6.3489
+    },
+    {
+     "index": 14,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1610251,
+     "ms": 25.1602
+    },
+    {
+     "index": 15,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 409800,
+     "ms": 6.4031
+    },
+    {
+     "index": 16,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1610536,
+     "ms": 25.1646
+    },
+    {
+     "index": 17,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 409788,
+     "ms": 6.4029
+    },
+    {
+     "index": 18,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1610251,
+     "ms": 25.1602
+    },
+    {
+     "index": 19,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 409788,
+     "ms": 6.4029
+    },
+    {
+     "index": 20,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1610251,
+     "ms": 25.1602
+    },
+    {
+     "index": 21,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 409788,
+     "ms": 6.4029
+    },
+    {
+     "index": 22,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1610347,
+     "ms": 25.1617
+    },
+    {
+     "index": 23,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 102765,
+     "ms": 1.6057
+    },
+    {
+     "index": 24,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1047650,
+     "ms": 16.3695
+    },
+    {
+     "index": 25,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 185323,
+     "ms": 2.8957
+    },
+    {
+     "index": 26,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1967033,
+     "ms": 30.7349
+    },
+    {
+     "index": 27,
+     "kernel": "cmsis-nn/average_pool2d_s8",
+     "cycles": 26579,
+     "ms": 0.4153
+    },
+    {
+     "index": 28,
+     "kernel": "rust/reshape",
+     "cycles": 777,
+     "ms": 0.0121
+    },
+    {
+     "index": 29,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 3165,
+     "ms": 0.0495
+    },
+    {
+     "index": 30,
+     "kernel": "cmsis-nn/softmax_s8",
+     "cycles": 2007,
+     "ms": 0.0314
+    }
+   ],
+   "load_cycles": 9355756,
+   "context_cycles": 49346,
+   "compute_cycles": 34745639,
+   "compute_cycles_runs": [
+    34745639,
+    34745639,
+    34745639
+   ],
+   "compute_ms": 542.9006,
+   "graph_bytes": 29280,
+   "context_bytes": 65536,
+   "arena_used": 94816,
+   "arena_available": 209504,
+   "inputs_bytes": 27648,
+   "stack_peak": 10272
+  },
+  {
+   "name": "mlperf-tiny/golden/vww_96_int8/sample_1",
+   "status": "ok",
+   "message": "",
+   "model": "testdata/mlperf-tiny/vww_96_int8.tflite",
+   "model_bytes": 333288,
+   "model_location": "flash",
+   "image": "nano33ble-image-2.elf",
+   "timing": true,
+   "timing_note": "",
+   "operators": [
+    {
+     "index": 0,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 5447517,
+     "ms": 85.1175
+    },
+    {
+     "index": 1,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 1888024,
+     "ms": 29.5004
+    },
+    {
+     "index": 2,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 2445360,
+     "ms": 38.2088
+    },
+    {
+     "index": 3,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 934159,
+     "ms": 14.5962
+    },
+    {
+     "index": 4,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1458683,
+     "ms": 22.7919
+    },
+    {
+     "index": 5,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 1798788,
+     "ms": 28.1061
+    },
+    {
+     "index": 6,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 2107987,
+     "ms": 32.9373
+    },
+    {
+     "index": 7,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 447756,
+     "ms": 6.9962
+    },
+    {
+     "index": 8,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1069556,
+     "ms": 16.7118
+    },
+    {
+     "index": 9,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 866756,
+     "ms": 13.5431
+    },
+    {
+     "index": 10,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1717163,
+     "ms": 26.8307
+    },
+    {
+     "index": 11,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 217964,
+     "ms": 3.4057
+    },
+    {
+     "index": 12,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 913495,
+     "ms": 14.2734
+    },
+    {
+     "index": 13,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 406332,
+     "ms": 6.3489
+    },
+    {
+     "index": 14,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1610251,
+     "ms": 25.1602
+    },
+    {
+     "index": 15,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 409800,
+     "ms": 6.4031
+    },
+    {
+     "index": 16,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1610536,
+     "ms": 25.1646
+    },
+    {
+     "index": 17,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 409788,
+     "ms": 6.4029
+    },
+    {
+     "index": 18,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1610251,
+     "ms": 25.1602
+    },
+    {
+     "index": 19,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 409788,
+     "ms": 6.4029
+    },
+    {
+     "index": 20,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1610251,
+     "ms": 25.1602
+    },
+    {
+     "index": 21,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 409788,
+     "ms": 6.4029
+    },
+    {
+     "index": 22,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1610347,
+     "ms": 25.1617
+    },
+    {
+     "index": 23,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 102765,
+     "ms": 1.6057
+    },
+    {
+     "index": 24,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1047650,
+     "ms": 16.3695
+    },
+    {
+     "index": 25,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 185323,
+     "ms": 2.8957
+    },
+    {
+     "index": 26,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1967033,
+     "ms": 30.7349
+    },
+    {
+     "index": 27,
+     "kernel": "cmsis-nn/average_pool2d_s8",
+     "cycles": 26579,
+     "ms": 0.4153
+    },
+    {
+     "index": 28,
+     "kernel": "rust/reshape",
+     "cycles": 777,
+     "ms": 0.0121
+    },
+    {
+     "index": 29,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 3165,
+     "ms": 0.0495
+    },
+    {
+     "index": 30,
+     "kernel": "cmsis-nn/softmax_s8",
+     "cycles": 2007,
+     "ms": 0.0314
+    }
+   ],
+   "load_cycles": 9355756,
+   "context_cycles": 49346,
+   "compute_cycles": 34745639,
+   "compute_cycles_runs": [
+    34745639,
+    34745639,
+    34745639
+   ],
+   "compute_ms": 542.9006,
+   "graph_bytes": 29280,
+   "context_bytes": 65536,
+   "arena_used": 94816,
+   "arena_available": 209504,
+   "inputs_bytes": 27648,
+   "stack_peak": 10272
+  },
+  {
+   "name": "mlperf-tiny/golden/vww_96_int8/sample_2",
+   "status": "ok",
+   "message": "",
+   "model": "testdata/mlperf-tiny/vww_96_int8.tflite",
+   "model_bytes": 333288,
+   "model_location": "flash",
+   "image": "nano33ble-image-2.elf",
+   "timing": true,
+   "timing_note": "",
+   "operators": [
+    {
+     "index": 0,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 5447517,
+     "ms": 85.1175
+    },
+    {
+     "index": 1,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 1888024,
+     "ms": 29.5004
+    },
+    {
+     "index": 2,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 2445360,
+     "ms": 38.2088
+    },
+    {
+     "index": 3,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 934159,
+     "ms": 14.5962
+    },
+    {
+     "index": 4,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1458683,
+     "ms": 22.7919
+    },
+    {
+     "index": 5,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 1798788,
+     "ms": 28.1061
+    },
+    {
+     "index": 6,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 2107987,
+     "ms": 32.9373
+    },
+    {
+     "index": 7,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 447756,
+     "ms": 6.9962
+    },
+    {
+     "index": 8,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1069556,
+     "ms": 16.7118
+    },
+    {
+     "index": 9,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 866756,
+     "ms": 13.5431
+    },
+    {
+     "index": 10,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1717163,
+     "ms": 26.8307
+    },
+    {
+     "index": 11,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 217964,
+     "ms": 3.4057
+    },
+    {
+     "index": 12,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 913495,
+     "ms": 14.2734
+    },
+    {
+     "index": 13,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 406332,
+     "ms": 6.3489
+    },
+    {
+     "index": 14,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1610251,
+     "ms": 25.1602
+    },
+    {
+     "index": 15,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 409800,
+     "ms": 6.4031
+    },
+    {
+     "index": 16,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1610536,
+     "ms": 25.1646
+    },
+    {
+     "index": 17,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 409788,
+     "ms": 6.4029
+    },
+    {
+     "index": 18,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1610251,
+     "ms": 25.1602
+    },
+    {
+     "index": 19,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 409788,
+     "ms": 6.4029
+    },
+    {
+     "index": 20,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1610251,
+     "ms": 25.1602
+    },
+    {
+     "index": 21,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 409788,
+     "ms": 6.4029
+    },
+    {
+     "index": 22,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1610347,
+     "ms": 25.1617
+    },
+    {
+     "index": 23,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 102765,
+     "ms": 1.6057
+    },
+    {
+     "index": 24,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1047650,
+     "ms": 16.3695
+    },
+    {
+     "index": 25,
+     "kernel": "cmsis-nn/depthwise_conv2d_s8",
+     "cycles": 185323,
+     "ms": 2.8957
+    },
+    {
+     "index": 26,
+     "kernel": "cmsis-nn/conv2d_s8",
+     "cycles": 1967033,
+     "ms": 30.7349
+    },
+    {
+     "index": 27,
+     "kernel": "cmsis-nn/average_pool2d_s8",
+     "cycles": 26579,
+     "ms": 0.4153
+    },
+    {
+     "index": 28,
+     "kernel": "rust/reshape",
+     "cycles": 777,
+     "ms": 0.0121
+    },
+    {
+     "index": 29,
+     "kernel": "cmsis-nn/fully_connected_s8",
+     "cycles": 3165,
+     "ms": 0.0495
+    },
+    {
+     "index": 30,
+     "kernel": "cmsis-nn/softmax_s8",
+     "cycles": 2007,
+     "ms": 0.0314
+    }
+   ],
+   "load_cycles": 9355756,
+   "context_cycles": 49346,
+   "compute_cycles": 34745639,
+   "compute_cycles_runs": [
+    34745639,
+    34745639,
+    34745639
+   ],
+   "compute_ms": 542.9006,
+   "graph_bytes": 29280,
+   "context_bytes": 65536,
+   "arena_used": 94816,
+   "arena_available": 209504,
+   "inputs_bytes": 27648,
+   "stack_peak": 10272
+  }
+ ]
+}
