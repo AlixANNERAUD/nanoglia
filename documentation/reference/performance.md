@@ -206,13 +206,13 @@ profile to the C compiler. A second session, on 2026-12-01, ran the five models 
 | `pretrainedResnet_quant` | 1142.71 ms | 693.37 ms | 668.63 ms |
 | `ad01_int8` | 24.80 ms | 15.09 ms | 15.09 ms |
 | `str_ww_ref_model` | 58.66 ms | 51.45 ms | 51.23 ms |
-| Code size (`text`) of `nano33ble-image-1.elf` | 739776 B | 751152 B | 875300 B |
+| Flashed image `nano33ble-image-1.elf` (run log) | 739780 B | 751156 B | 875300 B |
 
 - At `opt-level = "s"`, an inference takes 14.5 % (`str_ww_ref_model`) to 71 %
   (`pretrainedResnet_quant`) longer than at `opt-level = 3`. Almost all of it is in the
   CMSIS-NN kernels.
 - CMSIS-NN at `-O2` and the rest at `"s"` gives the time of `opt-level = 3` within 3.7 %, for
-  11376 more bytes of code (1.5 %). `opt-level = 3` everywhere adds 135524 bytes.
+  11376 more bytes of image (1.5 %). `opt-level = 3` everywhere adds 135520 bytes.
 - `Graph::load_in`, in Rust, stays at the time of `"s"` with CMSIS-NN at `-O2` (51.5 ms
   against 38.1 ms at `opt-level = 3` for `kws_ref_model`).
 

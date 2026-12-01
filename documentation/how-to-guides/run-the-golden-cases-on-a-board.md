@@ -8,7 +8,7 @@ no hand on the board: one command builds the firmware, flashes it
 through the Arduino bootloader, runs the cases and writes a results
 file.
 
-> **Status: run once, on one board.** On 2026-11-10 the
+> **Status: run end to end once, on one board.** On 2026-11-10 the
 > [first session](#first-session-on-a-new-board) ran from start to end
 > on one Arduino Nano 33 BLE, from a Linux x86_64 computer, with the two
 > images CI built at commit `2fd26df`: every golden case passed except
@@ -19,8 +19,10 @@ file.
 > Several paths of the firmware and of the tool still have not run on a
 > board: [what has run, and what has not](#what-has-run-on-a-board)
 > lists them, with what this session corrected (the
-> [instruction cache](#the-instruction-cache) was on). This is one
-> board and one session of
+> [instruction cache](#the-instruction-cache) was on). A second
+> session, on 2026-12-01, ran only the MLPerf Tiny models, at three
+> optimization levels ([below](#what-has-run-on-a-board)). This is one
+> board model and two sessions of
 > [issue #2](https://github.com/AlixANNERAUD/nanoglia/issues/2).
 
 ## What it measures

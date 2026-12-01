@@ -74,9 +74,13 @@ for variant in s s-cmsis-nn-2 3; do
 done
 ```
 
-The code size (`text`) of each image is printed by `mise run build-hardware-nano33ble`:
+The size of each image is the size the host tool prints when it flashes it (`flashing ... (n bytes)`,
+lines 2 and 15 of each log), in bytes:
 
 | Image | `opt-level = "s"` | `"s"`, CMSIS-NN at `-O2` | `opt-level = 3` |
 | --- | ---: | ---: | ---: |
-| `nano33ble-image-1.elf` | 739776 | 751152 | 875300 |
-| `nano33ble-image-2.elf` | 718160 | 729520 | 853668 |
+| `nano33ble-image-1.elf` | 739780 | 751156 | 875300 |
+| `nano33ble-image-2.elf` | 718164 | 729524 | 853668 |
+
+A rebuild of the same commit in another directory gives images a few hundred bytes larger: the
+images hold paths and the revision of the build. Compare sizes of one build directory only.
