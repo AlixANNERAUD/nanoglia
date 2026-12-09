@@ -570,7 +570,10 @@ fn fc_hybrid_eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
             (quantize_symmetric(x, quantized), 0)
         };
         for (c, (o, w)) in y.iter_mut().zip(weights.chunks_exact(depth)).enumerate() {
-            // Two calls: the symmetric loop then has no subtraction.
+            // Two calls, so that the symmetric loop has no subtraction. With one call, a 128x64
+            // symmetric layer runs 17.5 % more instructions at `opt-level = 3`, and the flash of
+            // a firmware at `opt-level = "s"` changes by -16 to +56 bytes only (Cortex-M4F,
+            // instructions counted under emulation, issue #74).
             let dot = if p.asymmetric != 0 {
                 dot_i8(w, quantized, offset)
             } else {
