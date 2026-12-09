@@ -60,9 +60,7 @@ fn codegen_values<'a>(rustflags: &'a str, key: &str) -> Vec<&'a str> {
                 None => continue,
             },
         };
-        if let Some((name, value)) = option.split_once('=')
-            && name == key
-        {
+        if let Some((_, value)) = option.split_once('=').filter(|&(name, _)| name == key) {
             values.push(value);
         }
     }

@@ -85,10 +85,10 @@ fn analyze<'a>(op: &'a OpDesc<'a, '_>) -> Option<Analysis<'a>> {
         return None;
     }
     let per_channel = common::weight_quant(filter, output_depth as usize, 0)?;
-    if let Some(b) = bias
-        && (b.dtype != DataType::I32 || common::element_count(&b.dims)? != output_depth)
-    {
-        return None;
+    if let Some(b) = bias {
+        if b.dtype != DataType::I32 || common::element_count(&b.dims)? != output_depth {
+            return None;
+        }
     }
     let (activation_min, activation_max) =
         common::activation_range(options.activation, output_scale, output_zero_point)?;

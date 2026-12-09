@@ -261,10 +261,7 @@ impl Verifier {
         // The options must be those of the operator, so that `options::decode` cannot fail on
         // the structure later. `builtin_op` reads no string: its cost is fixed.
         let builtin = crate::builtin_op(&code)?;
-        if ty != 0
-            && let Some(expected) = options::expected_type(builtin)
-            && ty != expected
-        {
+        if ty != 0 && options::expected_type(builtin).is_some_and(|expected| ty != expected) {
             return Err(Error::malformed(op.pos()));
         }
 
