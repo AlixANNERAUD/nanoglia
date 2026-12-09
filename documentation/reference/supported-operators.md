@@ -82,6 +82,7 @@ int64 bias.
 | | 16x8, per-tensor weights, small shift, constant bias, bounded accumulators | `cmsis-nn/fully_connected_s16` | int16 |
 | | 16x8, otherwise | `rust/fully_connected_16x8` | int16 |
 | | f32 | `rust/fully_connected_f32` | float |
+| | f32 activations, int8 weights (hybrid) | `rust/fully_connected_hybrid` | float |
 | `AVERAGE_POOL_2D` | int8 | `cmsis-nn/average_pool2d_s8` | — |
 | | int16 | `cmsis-nn/average_pool2d_s16` | int16 |
 | | f32 | `rust/pool_f32` | float |
@@ -307,6 +308,20 @@ contract (`FullyConnectedOptions.quant_spec`) is refused by the reader.
   per tensor or per channel (axis 0), int64 bias, zero points 0, shift up
   to 14.
 - `rust/fully_connected_f32`: f32 weights and bias.
+- `rust/fully_connected_hybrid`: the layer of TFLite's dynamic range
+  quantization. The input, the output and the optional bias are f32; the
+  weights are int8 with zero point 0, with one finite, non-negative scale
+  per tensor or per output channel (axis 0). `asymmetric_quantize_inputs`
+  may be set or not. The kernel quantizes one input row at a time into the
+  scratch buffer (`depth` bytes) and sums the products in `int32_t`, as
+  LiteRT's `EvalHybridDense`; a layer with per-channel weights keeps a copy
+  of its scales (4 bytes per output channel) in the graph block. Weights
+  with a non-zero zero point are refused (LiteRT ignores it, so such a
+  model has no defined result). The results are those of LiteRT's
+  reference kernel as built for x86-64. LiteRT's AArch64 (NEON) build may
+  fuse the last multiply-add, which can change the last bits of an output
+  there: not checked. The golden cases use scales for which both give the
+  same bits. NaN inputs give unspecified values.
 
 ### AVERAGE_POOL_2D, MAX_POOL_2D
 

@@ -32,8 +32,12 @@ activations with zero point 0, int8 weights, int64 biases.
 Avoid these variants:
 
 - **Dynamic range quantization** (int8 weights, float activations,
-  quantized at run time): its hybrid kernels are not supported, and a
-  model converted this way fails to load with `Detail::UnsupportedOp`.
+  quantized at run time): only its hybrid `FULLY_CONNECTED` is supported
+  (feature `float`). A model with a hybrid convolution or any other hybrid
+  operator fails to load with `Detail::UnsupportedOp`. The model is about
+  a quarter of the float32 size, but it computes its activations in f32,
+  so full integer quantization remains the better choice for a
+  microcontroller when it keeps the accuracy of your model.
 - **Float16 weights**: they load (each weight goes through `DEQUANTIZE`
   to f32), but the model then computes in f32, which is slow on a
   microcontroller and needs the `float` feature, and the dequantized
