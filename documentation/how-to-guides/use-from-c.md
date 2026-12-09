@@ -282,7 +282,8 @@ builds a program with the first.
   (see [Keep a state between inferences](#keep-a-state-between-inferences)).
 - The contents of an output (`nanoglia_output()`) hold the result once
   `nanoglia_compute()` succeeds or `nanoglia_step()` sets `done`, until
-  the next inference starts. They are read-only.
+  you write an input that is not pinned or the next inference starts: an
+  output can share memory with such an input. They are read-only.
 - Tensor names (`name`, `name_length`) point into the model bytes and are
   not NUL-terminated.
 - A handle is used by one thread (or task) at a time. Handles in different
@@ -357,8 +358,9 @@ nanoglia_memory_requirements_with_options(model, sizeof model, &options, memory,
                                           &needs, &error);
 nanoglia *nn;
 nanoglia_load_with_options(model, sizeof model, &options, memory, sizeof memory, &nn, &error);
-/* The caches start as zeros. After each nanoglia_compute(), copy the new rows
-   from the outputs into input 2 and input 3; write the other inputs as usual. */
+/* The caches start as zeros. After each nanoglia_compute(), first copy the new
+   rows from the outputs into input 2 and input 3. Then write the other inputs:
+   an output can share memory with an input that is not pinned. */
 ```
 
 A pinned input shares its memory with no other tensor, so the context can

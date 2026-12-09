@@ -402,7 +402,9 @@ fn a_pinned_input_keeps_its_bytes() {
     let needs = unsafe { needs.assume_init() };
     assert!(needs.context_bytes >= requirements(&mut model).context_bytes);
 
+    // Not zeros, so the check below proves that loading clears the pinned input.
     let mut memory = Buffer::zeroed(needs.memory_bytes, 0);
+    memory.bytes_mut().fill(0xA5);
     let mut nn = ptr::null_mut();
     // SAFETY: valid pointers and lengths; the buffers outlive the handle.
     let status = unsafe {

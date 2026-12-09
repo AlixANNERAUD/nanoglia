@@ -333,7 +333,8 @@ typedef struct {
    * (nanoglia_compute(), nanoglia_step()) until you write them. Keep a state there, such as
    * the key/value cache of a language model, and write only the part that changes. A new
    * handle starts with zeros in its pinned inputs. A pinned input shares its memory with no
-   * other tensor, so the context can need up to its size in more bytes.
+   * other tensor, so the context is usually larger, by about the size of the pinned inputs.
+   * The planner does not guarantee a bound: compute the sizes with the same options.
    *
    * An index that is not an input gives `NANOGLIA_STATUS_INVALID_ARGUMENT` with detail
    * `NANOGLIA_DETAIL_INDEX_OUT_OF_RANGE`. The array is read during the call only.
@@ -530,6 +531,7 @@ size_t nanoglia_operator_count(const nanoglia *nn);
  *
  * Write the inputs before each inference (nanoglia_compute(), or the first
  * nanoglia_step()): the memory plan reuses their memory once the operators have read them.
+ * Inputs pinned with nanoglia_load_with_options() keep their contents between inferences.
  * The pointer stays the same until the handle is released.
  *
  * # Safety
@@ -544,7 +546,8 @@ nanoglia_status nanoglia_input(nanoglia *nn, size_t index, nanoglia_tensor *tens
  * Describes output `index` and gives its read-only contents.
  *
  * The contents hold the result once nanoglia_compute() succeeds, or nanoglia_step()
- * reports the end of the inference, and until the next inference starts.
+ * reports the end of the inference, until you write an input that is not pinned or the next
+ * inference starts: an output can share memory with such an input.
  *
  * # Safety
  *

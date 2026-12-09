@@ -727,8 +727,11 @@ impl<'o> LoadOptions<'o> {
     /// only the part that changes. A new context starts with zeros in its pinned inputs.
     ///
     /// The other inputs must still be written before each inference: the planner reuses their
-    /// memory once the operators have read them. A pinned input cannot share memory with any
-    /// other tensor, so each context can need up to its size in more bytes.
+    /// memory once the operators have read them. Read the outputs you need, such as the new
+    /// cache rows, before you write an input that is not pinned: an output can share memory
+    /// with such an input. A pinned input cannot share memory with any other tensor, so each
+    /// context is usually larger, by about the size of the pinned inputs. The planner does not
+    /// guarantee a bound: compute the sizes with the same options.
     ///
     /// Loading fails with [`Detail::IndexOutOfRange`] for an index that is not an input. A
     /// constant input is never written anyway: pinning it changes nothing.

@@ -111,7 +111,8 @@ fn pinning_gives_the_same_outputs_and_keeps_every_input() {
             assert_eq!(kept.input_mut(i).unwrap().bytes_mut(), &data[..], "{name}");
         }
 
-        // A pinned input shares its memory with no other tensor: the context can only grow.
+        // A pinned input shares its memory with no other tensor. The greedy planner does not
+        // guarantee that the context grows, but it does for these models.
         let needs = pinned.memory_requirements();
         assert!(needs.context_bytes >= graph.memory_requirements().context_bytes);
         assert_eq!(needs.graph_bytes, graph.memory_requirements().graph_bytes);
@@ -239,6 +240,15 @@ fn a_key_value_cache_written_one_row_per_token() {
             copied.output(0).unwrap().bytes(),
             "position {position}"
         );
+        // The new rows feed both caches, so check them too: a wrong row would
+        // otherwise go into both contexts and the logits would still agree.
+        for output in [1, 2] {
+            assert_eq!(
+                kept.output(output).unwrap().bytes(),
+                copied.output(output).unwrap().bytes(),
+                "position {position}, output {output}"
+            );
+        }
         let keys = floats(kept.output(1).unwrap().bytes());
         let values = floats(kept.output(2).unwrap().bytes());
         let mut key_input = kept.input_mut(key).unwrap();

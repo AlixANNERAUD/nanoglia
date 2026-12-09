@@ -161,7 +161,12 @@ starts with zeros in its pinned inputs. Write only the part of the state
 that changes, through `input_mut`.
 
 The price is the memory that other tensors can no longer share: each
-context can need up to the size of the pinned inputs in more bytes.
+context is usually larger, by about the size of the pinned inputs. The
+planner does not guarantee a bound, because its placement is greedy.
+Read the outputs you need, such as the new cache rows, before you write an
+input that is not pinned: an output can share memory with such an input.
+In Rust, copy them to a temporary buffer first, because an output and
+`input_mut` cannot be borrowed at the same time.
 Compute the sizes with the same options
 (`MemoryRequirements::compute_with_options`,
 `nanoglia_memory_requirements_with_options()`). `ModelReport` and
