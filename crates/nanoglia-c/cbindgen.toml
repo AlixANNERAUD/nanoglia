@@ -28,6 +28,7 @@ sys_includes = ["stdbool.h", "stddef.h", "stdint.h"]
 "DetailKind" = "nanoglia_detail"
 "ErrorInfo" = "nanoglia_error"
 "Memory" = "nanoglia_memory"
+"LoadOptions" = "nanoglia_load_options"
 "ElementType" = "nanoglia_type"
 "Tensor" = "nanoglia_tensor"
 "Nanoglia" = "nanoglia"

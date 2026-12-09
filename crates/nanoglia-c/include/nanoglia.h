@@ -318,6 +318,35 @@ typedef struct {
 } nanoglia_error;
 
 /**
+ * Options of nanoglia_load_with_options() and nanoglia_memory_requirements_with_options().
+ *
+ * Zero-initialize it (`nanoglia_load_options options = {0};`) for the defaults, which
+ * nanoglia_load() and nanoglia_memory_requirements() use.
+ */
+typedef struct {
+  /**
+   * Indices of the inputs to pin (in the order of nanoglia_input()), or null when
+   * `pinned_input_count` is 0. An index may repeat.
+   *
+   * The memory plan never places another tensor in the memory of a pinned input, so no
+   * operator writes over it: its contents stay unchanged from one inference to the next
+   * (nanoglia_compute(), nanoglia_step()) until you write them. Keep a state there, such as
+   * the key/value cache of a language model, and write only the part that changes. A new
+   * handle starts with zeros in its pinned inputs. A pinned input shares its memory with no
+   * other tensor, so the context is usually larger, by about the size of the pinned inputs.
+   * The planner does not guarantee a bound: compute the sizes with the same options.
+   *
+   * An index that is not an input gives `NANOGLIA_STATUS_INVALID_ARGUMENT` with detail
+   * `NANOGLIA_DETAIL_INDEX_OUT_OF_RANGE`. The array is read during the call only.
+   */
+  const size_t *pinned_inputs;
+  /**
+   * Number of indices in `pinned_inputs`.
+   */
+  size_t pinned_input_count;
+} nanoglia_load_options;
+
+/**
  * An input or output tensor of a loaded model.
  */
 typedef struct {
@@ -391,6 +420,24 @@ nanoglia_status nanoglia_memory_requirements(const uint8_t *model,
                                              nanoglia_error *error);
 
 /**
+ * Computes the memory a model loaded with `options` needs: as nanoglia_memory_requirements(),
+ * for nanoglia_load_with_options() with the same options. Null `options` are the defaults.
+ *
+ * # Safety
+ *
+ * As nanoglia_memory_requirements(), and `options` must be null or point to a readable
+ * `nanoglia_load_options` whose `pinned_inputs` points to `pinned_input_count` readable indices.
+ * A null `pinned_inputs` with a nonzero count returns `NANOGLIA_STATUS_INVALID_ARGUMENT`.
+ */
+nanoglia_status nanoglia_memory_requirements_with_options(const uint8_t *model,
+                                                          size_t model_length,
+                                                          const nanoglia_load_options *options,
+                                                          void *scratch,
+                                                          size_t scratch_length,
+                                                          nanoglia_memory *memory,
+                                                          nanoglia_error *error);
+
+/**
  * Loads a model into `memory` and creates its execution context.
  *
  * Verifies the model, selects its kernels with the default backends of the library and plans
@@ -418,6 +465,27 @@ nanoglia_status nanoglia_load(const uint8_t *model,
                               size_t memory_length,
                               nanoglia **nn,
                               nanoglia_error *error);
+
+/**
+ * Loads a model with `options`, for example inputs that keep their contents between two
+ * inferences (`pinned_inputs`): as nanoglia_load() otherwise. Null `options` are the defaults.
+ *
+ * `memory` needs `memory_bytes` bytes of nanoglia_memory_requirements_with_options() with the
+ * same options.
+ *
+ * # Safety
+ *
+ * As nanoglia_load(), and `options` must be null or point to a readable
+ * `nanoglia_load_options` whose `pinned_inputs` points to `pinned_input_count` readable indices.
+ * A null `pinned_inputs` with a nonzero count returns `NANOGLIA_STATUS_INVALID_ARGUMENT`.
+ */
+nanoglia_status nanoglia_load_with_options(const uint8_t *model,
+                                           size_t model_length,
+                                           const nanoglia_load_options *options,
+                                           void *memory,
+                                           size_t memory_length,
+                                           nanoglia **nn,
+                                           nanoglia_error *error);
 
 /**
  * Releases a handle: the model bytes and the buffer are no longer borrowed, and the handle can
@@ -463,6 +531,7 @@ size_t nanoglia_operator_count(const nanoglia *nn);
  *
  * Write the inputs before each inference (nanoglia_compute(), or the first
  * nanoglia_step()): the memory plan reuses their memory once the operators have read them.
+ * Inputs pinned with nanoglia_load_with_options() keep their contents between inferences.
  * The pointer stays the same until the handle is released.
  *
  * # Safety
@@ -477,7 +546,8 @@ nanoglia_status nanoglia_input(nanoglia *nn, size_t index, nanoglia_tensor *tens
  * Describes output `index` and gives its read-only contents.
  *
  * The contents hold the result once nanoglia_compute() succeeds, or nanoglia_step()
- * reports the end of the inference, and until the next inference starts.
+ * reports the end of the inference, until you write an input that is not pinned or the next
+ * inference starts: an output can share memory with such an input.
  *
  * # Safety
  *
