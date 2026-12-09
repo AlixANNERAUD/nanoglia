@@ -105,6 +105,112 @@ fn asymmetric_input_uses_a_zero_point() {
 }
 
 #[test]
+fn an_all_negative_asymmetric_row_has_zero_point_127() {
+    // The range is [-255, 0]: the scaling factor is 1 and the zero point 127. The quantized row
+    // is [-128, 27, 126, 72], and the products of the zero point cancel: the result is the dot
+    // product of the float row.
+    let op = hybrid_op(
+        &[1, 2, 3, 4],
+        1,
+        4,
+        1,
+        (&[1.0], &[0], 0),
+        None,
+        options(Activation::None, true),
+    );
+    let out = run1::<f32>(&op, &[buf(&[-255.0f32, -100.0, -1.0, -55.0])]);
+    assert_bits(&out, &[-255.0 - 200.0 - 3.0 - 220.0]);
+}
+
+#[test]
+fn a_weight_of_minus_128_keeps_its_sign() {
+    // LiteRT's portable result. 40 columns: more than one block of a vectorized loop.
+    for (asymmetric, input) in [(false, -127.0f32), (true, -255.0)] {
+        let op = hybrid_op(
+            &[-128; 40],
+            1,
+            40,
+            1,
+            (&[1.0], &[0], 0),
+            None,
+            options(Activation::None, asymmetric),
+        );
+        let out = run1::<f32>(&op, &[buf(&[input; 40])]);
+        assert_bits(&out, &[40.0 * -128.0 * input]);
+    }
+}
+
+#[test]
+fn a_nan_bias_follows_the_activation_of_litert() {
+    // `std::max(lo, std::min(x, hi))`: a NaN gives the lower bound. Without an activation LiteRT
+    // does not change the value.
+    for (activation, expected) in [
+        (Activation::Relu, Some(0.0f32)),
+        (Activation::Relu6, Some(0.0)),
+        (Activation::ReluN1To1, Some(-1.0)),
+        (Activation::None, None),
+    ] {
+        let op = hybrid_op(
+            &WEIGHTS,
+            2,
+            4,
+            1,
+            (&[0.5], &[0], 0),
+            Some(&[f32::NAN; 2]),
+            options(activation, false),
+        );
+        // A zero input takes the early return, the other the dot products.
+        for input in [[0.0f32; 4], [1.0, 0.0, 0.0, 0.0]] {
+            let out = run1::<f32>(&op, &[buf(&input)]);
+            match expected {
+                Some(value) => assert_bits(&out, &[value; 2]),
+                None => assert!(out.iter().all(|y| y.is_nan())),
+            }
+        }
+    }
+}
+
+#[test]
+fn sizes_that_do_not_fit_are_refused() {
+    let none = options(Activation::None, false);
+    // 65536 rows of 65537 values: 65536 more than 2^32, which a 32-bit product wraps to the
+    // number of values of the input.
+    let weights = konst(
+        qc(t(1, DataType::I8, &[1, 65537]), &[1.0], &[0], 0),
+        &vec![0i8; 65537],
+    );
+    let hybrid = op(
+        BuiltinOp::FULLY_CONNECTED,
+        none,
+        &[Some(t(0, DataType::F32, &[65536])), Some(weights)],
+        &[t(2, DataType::F32, &[65536, 1])],
+    );
+    assert!(select(&hybrid).is_none());
+    let float = op(
+        BuiltinOp::FULLY_CONNECTED,
+        none,
+        &[
+            Some(t(0, DataType::F32, &[65536])),
+            Some(t(1, DataType::F32, &[1, 65537])),
+        ],
+        &[t(2, DataType::F32, &[65536, 1])],
+    );
+    assert!(select(&float).is_none());
+    // Constant weights with fewer than `units * depth` values.
+    for (dtype, data) in [(DataType::I8, 7), (DataType::F32, 28)] {
+        let mut weights = qc(t(1, dtype, &[2, 4]), &[1.0], &[0], 0);
+        weights.data = Some(&buf(&[0u8; 32])[..data]);
+        let short = op(
+            BuiltinOp::FULLY_CONNECTED,
+            none,
+            &[Some(t(0, DataType::F32, &[1, 4])), Some(weights)],
+            &[t(2, DataType::F32, &[1, 2])],
+        );
+        assert!(select(&short).is_none());
+    }
+}
+
+#[test]
 fn rows_are_quantized_one_by_one() {
     // A second row with a different range does not change the first.
     let op = hybrid_op(

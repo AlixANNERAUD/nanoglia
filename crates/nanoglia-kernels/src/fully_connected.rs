@@ -11,14 +11,37 @@
 
 use crate::math::mul_add;
 use crate::util::{
-    check_aligned, clamp_f32, cmax, elements, expect_type, fixed_kernel, float_activation,
+    check_aligned, clamp_f32, cmax, cmin, elements, expect_type, fixed_kernel, float_activation,
     in_slice, input, out_slice, output, per_tensor, pod_struct, quantized_activation,
     shape_mismatch, size_mismatch, unsupported, unsupported_type,
 };
 use nanoglia_core::backend::{EvalCtx, FnKernel, KernelPlan};
 use nanoglia_core::pod::{self, Layout, Region, cast_slice_mut};
 use nanoglia_core::quant::{self, Multiplier};
-use nanoglia_core::{DataType, OpDesc, OpOptions, Result, TensorDesc};
+use nanoglia_core::{Activation, DataType, OpDesc, OpOptions, Result, TensorDesc};
+
+/// Checks the sizes of a fully-connected layer: the input holds `batches * depth` values and
+/// constant weights hold `units * depth` values. The two products can overflow `usize` on a
+/// 32-bit target: they are checked here, so that `eval` can compute them.
+fn check_sizes(
+    input: &TensorDesc<'_>,
+    weights: &TensorDesc<'_>,
+    batches: usize,
+    depth: usize,
+) -> Result<()> {
+    // `units * depth` is the number of elements of the weights.
+    elements(weights)?;
+    if weights
+        .data
+        .is_some_and(|data| Some(data.len()) < weights.byte_len())
+    {
+        return Err(shape_mismatch(weights));
+    }
+    if batches.checked_mul(depth) != Some(elements(input)?) {
+        return Err(shape_mismatch(input));
+    }
+    Ok(())
+}
 
 pod_struct! {
     /// Parameters of a float fully-connected layer.
@@ -56,9 +79,7 @@ fn fc_params(op: &OpDesc<'_, '_>) -> Result<FullyConnectedParams> {
         return Err(shape_mismatch(output));
     }
     let batches = out_len / units;
-    if elements(input)? != batches * depth {
-        return Err(shape_mismatch(input));
-    }
+    check_sizes(input, weights, batches, depth)?;
     let has_bias = match op.input(2) {
         Some(bias) => {
             expect_type(bias, DataType::F32)?;
@@ -170,9 +191,7 @@ fn fc_16x8_params(
         return Err(shape_mismatch(output));
     }
     let batches = out_len / units;
-    if elements(input)? != batches * depth {
-        return Err(shape_mismatch(input));
-    }
+    check_sizes(input, weights, batches, depth)?;
     let has_bias = match op.input(2) {
         Some(bias) => {
             expect_type(bias, DataType::I64)?;
@@ -345,9 +364,7 @@ fn fc_hybrid_params(op: &OpDesc<'_, '_>) -> Result<FullyConnectedHybridParams> {
         return Err(shape_mismatch(output));
     }
     let batches = out_len / units;
-    if elements(input)? != batches * depth {
-        return Err(shape_mismatch(input));
-    }
+    check_sizes(input, weights, batches, depth)?;
     let has_bias = match op.input(2) {
         Some(bias) => {
             expect_type(bias, DataType::F32)?;
@@ -368,7 +385,14 @@ fn fc_hybrid_params(op: &OpDesc<'_, '_>) -> Result<FullyConnectedHybridParams> {
     {
         return Err(unsupported_type(weights));
     }
-    let (min, max) = float_activation(op, o.activation)?;
+    let (mut min, mut max) = float_activation(op, o.activation)?;
+    // LiteRT's `ApplyActivationToVector` has no bound that the activation does not name.
+    if o.activation == Activation::None {
+        min = f32::NEG_INFINITY;
+    }
+    if matches!(o.activation, Activation::None | Activation::Relu) {
+        max = f32::INFINITY;
+    }
     Ok(FullyConnectedHybridParams {
         batches: batches as u32,
         depth: depth as u32,
@@ -483,12 +507,26 @@ fn quantize_asymmetric(row: &[f32], quantized: &mut [i8]) -> (f32, i32) {
     (factor, offset)
 }
 
-/// The int32 dot product of two int8 vectors, wrapping like the C++ accumulator.
+/// The int32 dot product of the weights `w` and the quantized row `x` without its zero point
+/// `offset`, wrapping like the C++ accumulator. It equals LiteRT's `dot(w, x) - offset * sum(w)`
+/// and reads the weights once.
 #[inline(always)]
-fn dot_i8(a: &[i8], b: &[i8]) -> i32 {
-    a.iter().zip(b).fold(0i32, |sum, (&x, &y)| {
-        sum.wrapping_add(i32::from(x) * i32::from(y))
+fn dot_i8(w: &[i8], x: &[i8], offset: i32) -> i32 {
+    w.iter().zip(x).fold(0i32, |sum, (&w, &x)| {
+        sum.wrapping_add(i32::from(w) * (i32::from(x) - offset))
     })
+}
+
+/// The fused activation of the hybrid kernel. The argument order is that of LiteRT's
+/// `ApplyActivationToVector`: a NaN becomes 0 with ReLU and ReLU6 and -1 with ReLU N1 to 1.
+/// Without an activation (`min` is minus infinity), the value does not change.
+#[inline(always)]
+fn hybrid_activation(x: f32, min: f32, max: f32) -> f32 {
+    if min == f32::NEG_INFINITY {
+        x
+    } else {
+        cmax(min, cmin(x, max))
+    }
 }
 
 fn fc_hybrid_eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
@@ -517,7 +555,7 @@ fn fc_hybrid_eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
     if input.iter().all(|&x| x == 0.0) {
         for y in output.chunks_exact_mut(units) {
             for (c, o) in y.iter_mut().enumerate() {
-                *o = clamp_f32(bias_of(c), p.min, p.max);
+                *o = hybrid_activation(bias_of(c), p.min, p.max);
             }
         }
         return Ok(());
@@ -532,13 +570,14 @@ fn fc_hybrid_eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
             (quantize_symmetric(x, quantized), 0)
         };
         for (c, (o, w)) in y.iter_mut().zip(weights.chunks_exact(depth)).enumerate() {
-            let mut dot = dot_i8(w, quantized);
-            if p.asymmetric != 0 {
-                let row_sum = w.iter().fold(0i32, |s, &v| s.wrapping_add(i32::from(v)));
-                dot = dot.wrapping_sub(row_sum.wrapping_mul(offset));
-            }
+            // Two calls: the symmetric loop then has no subtraction.
+            let dot = if p.asymmetric != 0 {
+                dot_i8(w, quantized, offset)
+            } else {
+                dot_i8(w, quantized, 0)
+            };
             let scale = factor * scales.get(c).copied().unwrap_or(p.weight_scale);
-            *o = clamp_f32(bias_of(c) + dot as f32 * scale, p.min, p.max);
+            *o = hybrid_activation(bias_of(c) + dot as f32 * scale, p.min, p.max);
         }
     }
     Ok(())
