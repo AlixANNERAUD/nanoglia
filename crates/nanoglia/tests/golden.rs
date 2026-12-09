@@ -112,9 +112,13 @@ fn max_diff(dtype: &str, actual: &[u8], expected: &[u8]) -> f64 {
 
 /// The kernel that must run the operator of the per-op case `name`, for the cases whose kernel is
 /// not otherwise pinned down: the int16 cases of operators with a CMSIS-NN kernel, so that the
-/// golden data checks CMSIS-NN rather than a fallback, and the int16 activations.
+/// golden data checks CMSIS-NN rather than a fallback, the int16 activations, and the hybrid
+/// `FULLY_CONNECTED` cases (float32 activations, int8 weights), which only one kernel runs.
 fn expected_kernel(name: &str) -> Option<&'static str> {
     let case = name.strip_prefix("ops/")?;
+    if case.starts_with("fully_connected_hybrid_") {
+        return Some("rust/fully_connected_hybrid");
+    }
     if !case.ends_with("_int16") || !cfg!(feature = "int16") {
         return None;
     }

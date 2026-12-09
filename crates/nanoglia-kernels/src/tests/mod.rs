@@ -19,6 +19,7 @@ mod gather_tests;
 mod golden;
 mod golden_tests;
 mod hand_tests;
+mod hybrid_tests;
 mod layout_tests;
 mod logic_tests;
 mod prelu_tests;

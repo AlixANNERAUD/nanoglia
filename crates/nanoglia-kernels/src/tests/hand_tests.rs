@@ -806,16 +806,6 @@ fn fully_connected_tflm_vectors() {
         run1::<f32>(&op1, &[buf(&input)]),
         [24., 25., 26., 58., 59., 60.]
     );
-
-    // Hybrid layers (int8 weights, f32 input) are refused.
-    let w = konst(q(t(1, DataType::I8, &[3, 10]), 0.1, 0), &[0i8; 30]);
-    let bad = op(
-        BuiltinOp::FULLY_CONNECTED,
-        fc_options(Activation::None),
-        &[Some(t(0, DataType::F32, &[2, 10])), Some(w), None],
-        &[t(3, DataType::F32, &[2, 3])],
-    );
-    assert!(select(&bad).is_none());
 }
 
 #[test]

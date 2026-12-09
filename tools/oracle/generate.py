@@ -1929,6 +1929,179 @@ def transformer_cases():
     l2_normalization("l2_normalization_long_f32", [3, 4, 29])
 
 
+# --------------------------------------------------------------------------
+# Hybrid FULLY_CONNECTED: float32 activations, int8 weights
+# --------------------------------------------------------------------------
+#
+# LiteRT quantizes each input row to int8 on the fly, accumulates the products in int32 and
+# computes `output += float(dot) * scale`. A NEON build (AArch64) can fuse that multiply and add,
+# an x86 build cannot, so a result could differ in its last bit between the two. The cases below
+# avoid that: every scaling factor and weight scale is a power of two, so the product is exact
+# and fusing it changes nothing. No value is near a rounding tie, where the NEON quantization
+# (round, then add the zero point) could differ from the portable one. The data is therefore the
+# same on every architecture (issue #27).
+
+
+def hybrid_weights(rng, units, depth, per_channel):
+    """Int8 weights and their float32 scales, all powers of two (per channel along axis 0).
+
+    The weights are in [-127, 127]. With a weight of -128, LiteRT's x86 SIMD dot product
+    (`_mm_sign_epi8(weight, input)`) wraps its negation, so the product has the wrong sign;
+    nanoglia follows the portable C code. The clip can go when LiteRT no longer negates the
+    weight: https://github.com/google-ai-edge/LiteRT/pull/8426 (not merged) does that.
+    """
+    w = weights(rng, (units, depth), depth, 0)
+    absmax = np.abs(w).max(axis=1) if per_channel else np.array([np.abs(w).max()])
+    scale = (2.0 ** np.ceil(np.log2(absmax / 127.0))).astype(np.float32)
+    q = np.clip(np.round(w / scale.reshape(-1, 1)), -127, 127).astype(np.int8)
+    return q, scale
+
+
+def hybrid_inputs(rng, batches, depth, asymmetric, zero_rows=()):
+    """Float inputs whose rows quantize with a power-of-two scaling factor.
+
+    Symmetric: the largest magnitude of a row is `127 * 2**e`. Asymmetric: the row spans
+    `[-c * 2**e, (255 - c) * 2**e]`, with the two ends present. Every value is `(k + f) * 2**e`
+    with an integer `k` and `|f| <= 0.45`, so that no value is near a rounding tie.
+    """
+    rows = []
+    for b in range(batches):
+        e = int(rng.integers(-5, 1))
+        step = 2.0**e
+        c = int(rng.integers(0, 256)) if asymmetric else 127
+        lowest, highest = -c, (255 - c if asymmetric else 127)
+        k = rng.integers(lowest + 1, highest, size=depth)
+        f = rng.uniform(-0.45, 0.45, size=depth)
+        x = ((k + f) * step).astype(np.float32)
+        ends = rng.permutation(depth)[:2]
+        if asymmetric:
+            x[ends[0]], x[ends[1]] = lowest * step, highest * step
+        else:
+            x[ends[0]] = (highest if rng.integers(0, 2) else lowest) * step
+        rows.append(np.zeros(depth, np.float32) if b in zero_rows else x)
+    return np.stack(rows)
+
+
+def round_half_away(t):
+    """C's `round`: halves go away from zero (NumPy's `round` goes to even)."""
+    whole = np.trunc(t)
+    return np.where(np.abs(t - whole) >= 0.5, whole + np.sign(t), whole)
+
+
+def check_no_tie(t):
+    """No quantized value is near a rounding tie, where LiteRT's NEON build (round, then add the
+    zero point) and its portable code could round differently."""
+    if np.any(np.abs(np.abs(t - np.trunc(t)) - 0.5) < 1e-3):
+        raise AssertionError("a value is near a rounding tie")
+
+
+def hybrid_reference(x, q, weight_scale, bias, asymmetric, low, high):
+    """NumPy model of LiteRT's `EvalHybridDense`, in the same float32 operations."""
+    out = np.zeros((x.shape[0], q.shape[0]), np.float32)
+    base = np.zeros(q.shape[0], np.float32) if bias is None else bias
+    if not x.any():
+        return np.clip(np.broadcast_to(base, out.shape), low, high).astype(np.float32)
+    for b, row in enumerate(x):
+        if asymmetric:
+            lo, hi = float(min(0.0, row.min())), float(max(0.0, row.max()))
+            if lo == hi:
+                factor, offset, qrow = np.float32(1), 0, np.zeros(row.size, np.int64)
+            else:
+                scale = (hi - lo) / 255.0
+                zp = (-128 - lo / scale if 128 + abs(lo / scale) < 127 + abs(hi / scale)
+                      else 127 - hi / scale)
+                offset = -128 if zp <= -128 else 127 if zp >= 127 else int(round_half_away(zp))
+                factor = np.float32(scale)
+                inverse = np.float32(1) / factor
+                check_no_tie(row * inverse)
+                t = np.float32(offset) + row * inverse
+                qrow = np.clip(round_half_away(t), -128, 127)
+        else:
+            largest = max(abs(row.min()), abs(row.max()))
+            if largest == 0:
+                factor, offset, qrow = np.float32(1), 0, np.zeros(row.size, np.int64)
+            else:
+                factor = np.float32(largest / np.float32(127))
+                t = row * (np.float32(127) / largest)
+                check_no_tie(t)
+                qrow = np.clip(round_half_away(t), -127, 127)
+                offset = 0
+        qrow = qrow.astype(np.int64)
+        dot = q.astype(np.int64) @ qrow - q.astype(np.int64).sum(axis=1) * offset
+        scale = (factor * weight_scale).astype(np.float32)
+        out[b] = base + dot.astype(np.float32) * scale
+    return np.clip(out, low, high).astype(np.float32)
+
+
+def fully_connected_hybrid(name, in_shape, units, *, per_channel=True, use_bias=True,
+                           asymmetric=False, keep_num_dims=False, act=Act.NONE,
+                           in_features=None, zero_rows=()):
+    """FULLY_CONNECTED with float32 input and output and int8 weights."""
+    rng = rng_for(name)
+    in_features = in_features or in_shape[-1]
+    batches = int(np.prod(in_shape)) // in_features
+    q, scale = hybrid_weights(rng, units, in_features, per_channel)
+    bias = rng.normal(0.0, 0.2, size=units).astype(np.float32) if use_bias else None
+    x = hybrid_inputs(rng, batches, in_features, asymmetric, zero_rows).reshape(in_shape)
+    out_shape = list(in_shape[:-1]) + [units] if keep_num_dims else [batches, units]
+    bounds = {Act.NONE: (-np.inf, np.inf), Act.RELU: (0.0, np.inf), Act.RELU6: (0.0, 6.0),
+              Act.RELU_N1_TO_1: (-1.0, 1.0)}[act]
+
+    b = ModelBuilder()
+    xi = add_act(b, "input", FLOAT, in_shape)
+    wi = b.add_tensor("weights", np.int8, q.shape, data=q, scale=scale,
+                      zero_point=[0] * scale.size)
+    bi = -1 if bias is None else b.add_tensor("bias", np.float32, bias.shape, data=bias)
+    y = add_act(b, "output", FLOAT, out_shape)
+    opts = schema.FullyConnectedOptionsT(fusedActivationFunction=act, keepNumDims=keep_num_dims,
+                                         asymmetricQuantizeInputs=asymmetric)
+    # The operator version the TensorFlow Lite converter writes for these options.
+    op_version = 6 if bias is None else 5 if keep_num_dims else 9 if asymmetric else 3
+    b.add_operator(Op.FULLY_CONNECTED, [xi, wi, bi], [y], opts, version=op_version)
+    model = b.build([xi], [y])
+
+    expected = hybrid_reference(x.reshape(batches, in_features), q, scale, bias, asymmetric,
+                                *bounds).reshape(out_shape)
+    got = run(model, [x])[0]
+    if not np.array_equal(got.view(np.uint32), expected.view(np.uint32)):
+        raise AssertionError(f"{name}: LiteRT differs from the NumPy model")
+    save_op_case(name, model, [x], tolerance=0)
+
+
+def hybrid_cases():
+    for asymmetric, s in ((False, ""), (True, "_asymmetric")):
+        fully_connected_hybrid("fully_connected_hybrid_per_channel" + s, [2, 16], 8,
+                               asymmetric=asymmetric)
+        fully_connected_hybrid("fully_connected_hybrid_per_tensor" + s, [2, 16], 8,
+                               per_channel=False, asymmetric=asymmetric)
+        fully_connected_hybrid("fully_connected_hybrid_no_bias" + s, [2, 16], 8,
+                               use_bias=False, asymmetric=asymmetric)
+        fully_connected_hybrid("fully_connected_hybrid_keep_num_dims" + s, [1, 3, 16], 8,
+                               keep_num_dims=True, asymmetric=asymmetric)
+        fully_connected_hybrid("fully_connected_hybrid_4d_input" + s, [1, 2, 2, 8], 10,
+                               in_features=32, asymmetric=asymmetric)
+        fully_connected_hybrid("fully_connected_hybrid_relu" + s, [3, 12], 6, act=Act.RELU,
+                               asymmetric=asymmetric)
+        fully_connected_hybrid("fully_connected_hybrid_relu6" + s, [3, 12], 6, act=Act.RELU6,
+                               asymmetric=asymmetric)
+        fully_connected_hybrid("fully_connected_hybrid_relu_n1_to_1" + s, [3, 12], 6,
+                               act=Act.RELU_N1_TO_1, asymmetric=asymmetric)
+        # One row, as in a language model that decodes one token at a time, and a deep one.
+        fully_connected_hybrid("fully_connected_hybrid_single_row" + s, [1, 64], 172,
+                               keep_num_dims=True, use_bias=False, asymmetric=asymmetric)
+        fully_connected_hybrid("fully_connected_hybrid_deep" + s, [5, 509], 33,
+                               asymmetric=asymmetric)
+        fully_connected_hybrid("fully_connected_hybrid_per_tensor_batches" + s, [9, 40], 7,
+                               per_channel=False, asymmetric=asymmetric)
+        # A zero row quantizes with a scaling factor of 1; a zero input skips the products.
+        fully_connected_hybrid("fully_connected_hybrid_zero_row" + s, [3, 16], 8,
+                               zero_rows=[1], asymmetric=asymmetric)
+        fully_connected_hybrid("fully_connected_hybrid_zero_input" + s, [2, 16], 8,
+                               zero_rows=[0, 1], asymmetric=asymmetric)
+        fully_connected_hybrid("fully_connected_hybrid_zero_input_relu" + s, [2, 16], 8,
+                               zero_rows=[0, 1], act=Act.RELU, asymmetric=asymmetric)
+
+
 def extra_cases():
     reduce_cases()
     layout_cases()
@@ -1937,6 +2110,7 @@ def extra_cases():
     binary_cases()
     logic_cases()
     transformer_cases()
+    hybrid_cases()
 
 
 def op_cases():

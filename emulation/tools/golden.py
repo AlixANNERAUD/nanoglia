@@ -56,9 +56,13 @@ def max_diff(dtype: str, actual: bytes, expected: bytes) -> float:
 
 def expected_kernel(name: str) -> str | None:
     """`expected_kernel` of golden.rs, with the firmware's features (cmsis-nn and int16 on)."""
-    if not name.startswith("ops/") or not name.endswith("_int16"):
+    if not name.startswith("ops/"):
         return None
     case = name.removeprefix("ops/")
+    if case.startswith("fully_connected_hybrid_"):
+        return "rust/fully_connected_hybrid"
+    if not case.endswith("_int16"):
+        return None
     kernels = [
         ("conv2d_", "cmsis-nn/conv2d_s16"),
         ("depthwise_conv2d_", "cmsis-nn/depthwise_conv2d_s16"),

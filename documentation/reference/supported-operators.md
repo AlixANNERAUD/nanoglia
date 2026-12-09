@@ -82,6 +82,7 @@ int64 bias.
 | | 16x8, per-tensor weights, small shift, constant bias, bounded accumulators | `cmsis-nn/fully_connected_s16` | int16 |
 | | 16x8, otherwise | `rust/fully_connected_16x8` | int16 |
 | | f32 | `rust/fully_connected_f32` | float |
+| | f32 activations, int8 weights (hybrid) | `rust/fully_connected_hybrid` | float |
 | `AVERAGE_POOL_2D` | int8 | `cmsis-nn/average_pool2d_s8` | — |
 | | int16 | `cmsis-nn/average_pool2d_s16` | int16 |
 | | f32 | `rust/pool_f32` | float |
@@ -307,6 +308,27 @@ contract (`FullyConnectedOptions.quant_spec`) is refused by the reader.
   per tensor or per channel (axis 0), int64 bias, zero points 0, shift up
   to 14.
 - `rust/fully_connected_f32`: f32 weights and bias.
+- `rust/fully_connected_hybrid`: the layer of TFLite's dynamic range
+  quantization. The input, the output and the optional bias are f32; the
+  weights are int8 with zero point 0, with one finite, non-negative scale
+  per tensor or per output channel (axis 0). `asymmetric_quantize_inputs`
+  may be set or not. The kernel quantizes one input row at a time into the
+  scratch buffer (`depth` bytes) and sums the products in `int32_t`, as
+  LiteRT's `EvalHybridDense`; a layer with per-channel weights keeps a copy
+  of its scales (4 bytes per output channel) in the graph block. Weights
+  with a non-zero zero point are refused (LiteRT ignores it, so such a
+  model has no defined result). The kernel follows LiteRT's portable C
+  code (`portable_tensor_utils.cc`). LiteRT's x86 SIMD build differs when a
+  weight is -128: its dot product negates a weight for a negative input,
+  and the negation of -128 wraps in int8, so that product has the wrong
+  sign in the 32- and 16-column blocks.
+  [LiteRT pull request 8426](https://github.com/google-ai-edge/LiteRT/pull/8426)
+  (not merged on 2026-12-09) removes this negation. LiteRT's AArch64 (NEON)
+  build may fuse the last multiply-add, which can change the last bits of
+  an output there: not checked. The golden cases use weights in [-127, 127]
+  and scales for which all builds give the same bits. NaN inputs give
+  unspecified values. A NaN bias gives the same result as in LiteRT: 0 with
+  ReLU and ReLU6, -1 with ReLU N1 to 1, NaN without an activation.
 
 ### AVERAGE_POOL_2D, MAX_POOL_2D
 

@@ -277,6 +277,8 @@ impl RustKernels {
             "op-fully-connected" FULLY_CONNECTED => kernels!(
                 #[cfg(feature = "float")]
                 fully_connected::FULLY_CONNECTED_F32,
+                #[cfg(feature = "float")]
+                fully_connected::FULLY_CONNECTED_HYBRID,
                 #[cfg(feature = "int16")]
                 fully_connected::FULLY_CONNECTED_16X8
             );
