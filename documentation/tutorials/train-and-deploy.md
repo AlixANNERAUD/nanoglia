@@ -20,7 +20,7 @@ step; follow it first if you have never used nanoglia.
 
 - Git, and [uv](https://docs.astral.sh/uv/), which installs Python and
   the training packages.
-- Rust 1.89 or later and a C compiler (`gcc` or `clang`); for the C
+- Rust 1.88 or later and a C compiler (`gcc` or `clang`); for the C
   program of step 7, CMake 3.21 or later.
 - For the PyTorch track, x86_64 Linux or macOS on Apple silicon: the
   converter (`litert-converter`) ships no other wheels. TensorFlow, for

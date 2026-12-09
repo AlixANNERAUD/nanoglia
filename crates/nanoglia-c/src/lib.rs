@@ -444,7 +444,7 @@ fn status(outcome: Result<(), Error>) -> Status {
 ///
 /// `model` is null or points to `length` bytes valid for `'a`.
 unsafe fn model_bytes<'a>(model: *const u8, length: usize) -> Result<&'a [u8], Error> {
-    if model.is_null() || !model.addr().is_multiple_of(MODEL_ALIGNMENT) {
+    if model.is_null() || model.addr() % MODEL_ALIGNMENT != 0 {
         return Err(INVALID);
     }
     // SAFETY: non-null, `length` readable bytes (caller contract).

@@ -13,7 +13,7 @@ memory nanoglia used.
 
 ## What you need
 
-- Rust 1.89 or later (`rustc --version` prints it).
+- Rust 1.85 or later (`rustc --version` prints it).
 - A C compiler: nanoglia compiles the CMSIS-NN kernels, written in C,
   for your computer. `gcc` or `clang` both work (on Debian or Ubuntu,
   the `build-essential` package).

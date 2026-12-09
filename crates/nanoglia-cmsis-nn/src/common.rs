@@ -309,10 +309,10 @@ pub(crate) fn s16_accumulators_exact(
         None => None,
     };
     let weights = filter.data;
-    if let Some(weights) = weights
-        && weights.len() != channels.checked_mul(taps)?
-    {
-        return None;
+    if let Some(weights) = weights {
+        if weights.len() != channels.checked_mul(taps)? {
+            return None;
+        }
     }
     for c in 0..channels {
         let weight_sum = match weights {

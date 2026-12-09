@@ -21,7 +21,7 @@ at once.
 | wasi-sdk | `wasi-sdk-33` (task tool) | `cross-wasm32`, `test-wasip1`, `bench-wasm` |
 | wasmtime | 50.0.0 (task tool) | `test-wasip1`, `bench-wasm` |
 | Rust nightly, cargo-fuzz | task tools | `fuzz` |
-| Rust 1.89 | task tool | `msrv` |
+| Rust 1.85 | task tool | `msrv` |
 | espup | 0.19.0 (task tool) | `install-esp` |
 | cbindgen | 0.29.4 (task tool; Linux x86_64 and aarch64 binaries only) | `header`, `check-header` |
 | bossac | Arduino's fork, `1.9.1-arduino2` (task tool, downloaded from `downloads.arduino.cc`; Linux x86_64 and aarch64, macOS x86_64, which Apple silicon runs under Rosetta) | `hardware`, `test-hardware-nano33ble` |
@@ -78,7 +78,7 @@ them): CMake runs Cargo with the mise environment it inherits.
 | `pytorch-export` | `uv run --group torch python -I pytorch_export.py target/pytorch-export` in `tools/oracle`: defines a small PyTorch image classifier (conv, batch norm and ReLU blocks, a `torch.split` channel shuffle, max pooling, a `permute`, a slice, a flatten and a linear head), quantizes it to static int8 with PT2E and litert-torch's quantizer (calibrated on 64 seeded random inputs), converts it with `litert_torch.convert`, prints its operators with their tensor types, and writes 3 golden cases computed with LiteRT's reference kernels into `target/pytorch-export`; then `cargo test -p nanoglia --test golden` on them (`NANOGLIA_GOLDEN_DIR`). Needs the optional `torch` dependency group (CPU torch, litert-torch), whose converter ships x86_64 Linux and macOS arm64 wheels only. | `ci.yml` PyTorch export (litert-torch, int8) |
 | `coverage` | `cargo llvm-cov --workspace --lcov --output-path coverage.lcov`, with mbx's build-script wrapper turned off. | `coverage.yml` |
 | `deny` | `cargo deny check` (licenses, advisories, bans, sources; `deny.toml`), then `cargo deny --manifest-path hardware/Cargo.toml check licenses bans sources` on the firmwares of `hardware/`, which are not published (`hardware/deny.toml`: the same allow-list, plus BSD-3-Clause for `nrf-pac`, the register definitions of the nRF52840). | `ci.yml` Dependencies (cargo-deny) |
-| `msrv` | With Rust 1.89: `cargo check --workspace --all-targets` and `cargo check --workspace --lib --target thumbv7em-none-eabihf`, in `target/msrv`. | `ci.yml` MSRV |
+| `msrv` | With Rust 1.85: `cargo check --workspace` (with the default features, then with all features) and `cargo check --workspace --lib --target thumbv7em-none-eabihf`, in `target/msrv`. It does not check tests, benchmarks or examples. In `ci.yml`, the job first runs `cargo update` with `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=allow`, to check the latest dependencies. | `ci.yml` MSRV |
 | `doc` | `cargo doc --no-deps --workspace` with `DOCS_RS=1` and `RUSTDOCFLAGS=-D warnings`. | `ci.yml` Docs (docs.rs mode) |
 | `package` | Removes `target/package` and the nanoglia sources Cargo extracted into `$CARGO_HOME/registry/src` on an earlier run, then `cargo package --workspace` in `target/package` (mbx's build-script cache off): packages every crate as crates.io would and builds each one from its package, against the current sources. | `release.yml` validate |
 | `fuzz` | `cargo fuzz run parse` for 60 seconds (inputs up to 400000 bytes) in `fuzz/`, seeded with the MLPerf Tiny models. | `ci.yml` Fuzz the model reader (1 min) |

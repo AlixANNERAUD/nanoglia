@@ -498,10 +498,10 @@ impl<'m, A: Allocator> Graph<'m, A> {
 
     fn find(&self, list: LeSlice<'m, i32>, name: &str) -> Result<usize> {
         for (i, raw) in list.iter().enumerate() {
-            if let Some(t) = tensor_index(raw, self.locations.len)?
-                && self.subgraph.tensor(t)?.name == name
-            {
-                return Ok(i);
+            if let Some(t) = tensor_index(raw, self.locations.len)? {
+                if self.subgraph.tensor(t)?.name == name {
+                    return Ok(i);
+                }
             }
         }
         Err(Error::new(ErrorCode::NotFound, Detail::TensorNotFound))
@@ -773,8 +773,9 @@ pub(crate) fn measure(
     // Reject the models loading would reject for their constants, too.
     for t in 0..subgraph.tensor_count() {
         let desc = subgraph.tensor(t)?;
-        if let Some(data) = desc.data
-            && data.as_ptr().align_offset(desc.dtype.size().unwrap_or(1)) != 0
+        if desc
+            .data
+            .is_some_and(|data| data.as_ptr().align_offset(desc.dtype.size().unwrap_or(1)) != 0)
         {
             return Err(Error::invalid_argument(Detail::Misaligned {
                 tensor: t as u32,
