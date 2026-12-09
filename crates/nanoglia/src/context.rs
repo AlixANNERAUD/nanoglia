@@ -12,8 +12,10 @@ use nanoglia_core::{
 /// The mutable state of one inference: the arena holding the activations and the scratch memory.
 ///
 /// Write the inputs ([`Self::set_input`] or [`Self::input_mut`]) before every
-/// [`Self::compute`]: the memory plan reuses input memory once it has been consumed. Outputs
-/// stay valid until the next call that borrows the context mutably.
+/// [`Self::compute`]: the memory plan reuses input memory once it has been consumed. Inputs
+/// pinned when the graph was loaded ([`LoadOptions::with_pinned_inputs`](crate::LoadOptions::with_pinned_inputs))
+/// are the exception: they keep their contents from one inference to the next. Outputs stay
+/// valid until the next call that borrows the context mutably.
 ///
 /// ```
 /// # #[repr(C, align(16))]
@@ -120,6 +122,10 @@ impl<G: GraphHandle, B: Allocator> GraphExecutionContext<G, B> {
     }
 
     /// A writable view of input `index`, directly in the arena (no copy).
+    ///
+    /// It holds what the application last wrote only for a pinned input
+    /// ([`LoadOptions::with_pinned_inputs`](crate::LoadOptions::with_pinned_inputs)); after an
+    /// inference, the other inputs can hold anything.
     pub fn input_mut(&mut self, index: usize) -> Result<TensorMut<'_>> {
         let (desc, location) = self.graph.graph().input_tensor(index)?;
         let Location::Arena { offset, len } = location else {
@@ -234,7 +240,8 @@ impl<G: GraphHandle, B: Allocator> GraphExecutionContext<G, B> {
     /// (a large convolution) cannot be split.
     ///
     /// Do not change the inputs while an inference is in progress: the operators already run
-    /// would not see the change, and the memory plan may already have reused the inputs' memory.
+    /// would not see the change, and the memory plan may already have reused the memory of the
+    /// inputs that are not pinned.
     /// Outputs hold their final values only once `step` returns [`Step::Done`]. If an operator
     /// fails, its error is returned and the inference is abandoned: the next `step` starts over.
     ///

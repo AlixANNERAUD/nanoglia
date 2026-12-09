@@ -280,6 +280,76 @@ impl<'m, A: Allocator> Graph<'m, A> {
         target: Target,
         alloc: A,
     ) -> Result<Self> {
+        Self::load_with_options(
+            registry,
+            builders,
+            encoding,
+            target,
+            LoadOptions::new(),
+            alloc,
+        )
+    }
+
+    /// Loads a model as [`Self::load_with`] does, with `options`: for example inputs whose
+    /// contents stay in the execution context between two inferences
+    /// ([`LoadOptions::with_pinned_inputs`]).
+    ///
+    /// Size the memory with the same options
+    /// ([`MemoryRequirements::compute_with_options`]): pinned inputs can make each context
+    /// larger.
+    ///
+    /// ```
+    /// # #[repr(C, align(16))]
+    /// # struct Aligned<T: ?Sized>(T);
+    /// # static MODEL: &Aligned<[u8]> = &Aligned(*include_bytes!(concat!(
+    /// #     env!("CARGO_MANIFEST_DIR"),
+    /// #     "/doc/classifier.tflite"
+    /// # )));
+    /// # fn main() -> Result<(), nanoglia::Error> {
+    /// use nanoglia::{Arena, Detail, Encoding, Graph, LoadOptions, Registry, Target};
+    ///
+    /// let mut memory = [0u8; 4 * 1024];
+    /// let arena = Arena::new(&mut memory);
+    /// let options = LoadOptions::new().with_pinned_inputs(&[0]);
+    /// let graph = Graph::load_with_options(
+    ///     &Registry::default(),
+    ///     &[&MODEL.0],
+    ///     Encoding::Autodetect,
+    ///     Target::Auto,
+    ///     options,
+    ///     &arena,
+    /// )?;
+    /// let mut ctx = graph.init_execution_context_in(&arena)?;
+    ///
+    /// // Written once: the input keeps its contents from one inference to the next.
+    /// ctx.input_mut(0)?.as_mut_slice::<i8>()?.fill(10);
+    /// ctx.compute()?;
+    /// let first = ctx.output(0)?.as_slice::<i8>()?.to_vec();
+    /// ctx.compute()?;
+    /// assert_eq!(ctx.output(0)?.as_slice::<i8>()?, &first[..]);
+    ///
+    /// // The model has one input: index 1 does not exist.
+    /// let error = Graph::load_with_options(
+    ///     &Registry::default(),
+    ///     &[&MODEL.0],
+    ///     Encoding::Autodetect,
+    ///     Target::Auto,
+    ///     LoadOptions::new().with_pinned_inputs(&[1]),
+    ///     &arena,
+    /// )
+    /// .unwrap_err();
+    /// assert_eq!(error.detail, Detail::IndexOutOfRange { index: 1 });
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn load_with_options(
+        registry: &Registry<'m>,
+        builders: &[&'m [u8]],
+        encoding: Encoding,
+        target: Target,
+        options: LoadOptions<'_>,
+        alloc: A,
+    ) -> Result<Self> {
         let (bytes, subgraph) = open(builders, encoding)?;
         let sizing = Sizing::compute(registry, target, &subgraph)?;
         let tensor_count = subgraph.tensor_count();
@@ -288,7 +358,7 @@ impl<'m, A: Allocator> Graph<'m, A> {
 
         // Memory plan, in the working sections of the block.
         let (intervals, order) = sizing.sections.working_memory(memory);
-        let activations = plan_activations(&subgraph, intervals, order)?;
+        let activations = plan_activations(&subgraph, options, intervals, order)?;
 
         // Tensor locations.
         for t in 0..tensor_count {
@@ -627,6 +697,47 @@ impl<'a> GraphTensors<'a> {
     }
 }
 
+/// Options of [`Graph::load_with_options`], and of
+/// [`MemoryRequirements::compute_with_options`] to size the same graph.
+///
+/// The default ([`Self::new`]) is what [`Graph::load_in`] and [`Graph::load_with`] use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct LoadOptions<'o> {
+    /// Indices of the graph inputs (in the order of [`Graph::input`]) to pin: see
+    /// [`Self::with_pinned_inputs`]. Empty by default.
+    pub pinned_inputs: &'o [usize],
+}
+
+impl<'o> LoadOptions<'o> {
+    /// The default options: no pinned input.
+    pub const fn new() -> Self {
+        Self { pinned_inputs: &[] }
+    }
+
+    /// Pins the graph inputs whose indices are in `inputs` (in the order of [`Graph::input`];
+    /// an index may repeat).
+    ///
+    /// The memory planner never places another tensor in the memory of a pinned input, so no
+    /// operator writes over it. Its contents stay unchanged from one inference to the next in
+    /// the same execution context ([`ExecutionContext::compute`], `step`, `compute_async`, and
+    /// after an inference that fails) until the application writes them
+    /// ([`ExecutionContext::set_input`], [`ExecutionContext::input_mut`]). The application can
+    /// therefore keep a state there, such as the key/value cache of a language model, and write
+    /// only the part that changes. A new context starts with zeros in its pinned inputs.
+    ///
+    /// The other inputs must still be written before each inference: the planner reuses their
+    /// memory once the operators have read them. A pinned input cannot share memory with any
+    /// other tensor, so each context can need up to its size in more bytes.
+    ///
+    /// Loading fails with [`Detail::IndexOutOfRange`] for an index that is not an input. A
+    /// constant input is never written anyway: pinning it changes nothing.
+    pub const fn with_pinned_inputs(mut self, inputs: &'o [usize]) -> Self {
+        self.pinned_inputs = inputs;
+        self
+    }
+}
+
 /// Memory a model needs, computed without loading it.
 ///
 /// Use it to size a static [`Arena`](nanoglia_core::Arena): compute it once on the host (or in
@@ -702,13 +813,40 @@ impl MemoryRequirements {
         target: Target,
         alloc: A,
     ) -> Result<Self> {
+        Self::compute_with_options(
+            registry,
+            builders,
+            encoding,
+            target,
+            LoadOptions::new(),
+            alloc,
+        )
+    }
+
+    /// Computes the requirements of a model loaded with `options`
+    /// ([`Graph::load_with_options`]), picking kernels from `registry`.
+    pub fn compute_with_options<A: Allocator>(
+        registry: &Registry<'_>,
+        builders: &[&[u8]],
+        encoding: Encoding,
+        target: Target,
+        options: LoadOptions<'_>,
+        alloc: A,
+    ) -> Result<Self> {
         let (_, subgraph) = open(builders, encoding)?;
         // Only the planner's working memory: the intervals and the order, laid out as in the
         // graph block.
         let mut layout = Layout::from_size_align(0, ALIGN).map_err(|_| Error::out_of_memory(0))?;
         let working = WorkingSections::new(&mut layout, subgraph.tensor_count())?;
         let mut block = Block::new_zeroed(layout.size(), alloc)?;
-        let breakdown = measure(registry, target, &subgraph, &working, block.as_mut_slice())?;
+        let breakdown = measure(
+            registry,
+            target,
+            &subgraph,
+            options,
+            &working,
+            block.as_mut_slice(),
+        )?;
         Ok(breakdown.requirements())
     }
 
@@ -763,13 +901,14 @@ pub(crate) fn measure(
     registry: &Registry<'_>,
     target: Target,
     subgraph: &SubGraph<'_>,
+    options: LoadOptions<'_>,
     working: &WorkingSections,
     memory: &mut [u8],
 ) -> Result<MemoryBreakdown> {
     // In the order of loading, so that a model refused for several reasons gets the same error.
     let sizing = Sizing::compute(registry, target, subgraph)?;
     let (intervals, order) = working.working_memory(memory);
-    let activations = plan_activations(subgraph, intervals, order)?;
+    let activations = plan_activations(subgraph, options, intervals, order)?;
     // Reject the models loading would reject for their constants, too.
     for t in 0..subgraph.tensor_count() {
         let desc = subgraph.tensor(t)?;
@@ -950,8 +1089,12 @@ impl Sizing<'_> {
 /// Fills `intervals` (one per tensor: size, first and last operator, offset; `first ==
 /// u32::MAX` for tensors no operator uses) and returns the size of the activation area.
 /// Checks the dataflow: every activation is produced once, before it is consumed.
+///
+/// A pinned input, like a graph output, is alive until after the last operator: no tensor
+/// produced during the inference can share its memory.
 fn plan_activations(
     subgraph: &SubGraph<'_>,
+    options: LoadOptions<'_>,
     intervals: &mut [Interval],
     order: &mut [u32],
 ) -> Result<usize> {
@@ -1007,6 +1150,15 @@ fn plan_activations(
             return Err(malformed());
         }
         iv.last = op_count as u32;
+    }
+    for &index in options.pinned_inputs {
+        let raw = subgraph.inputs().get(index).ok_or_else(|| {
+            Error::invalid_argument(Detail::IndexOutOfRange {
+                index: u32::try_from(index).unwrap_or(u32::MAX),
+            })
+        })?;
+        let t = tensor_index(raw, tensor_count)?.ok_or_else(malformed)?;
+        intervals[t].last = op_count as u32;
     }
     for (t, iv) in intervals.iter_mut().enumerate() {
         if iv.first == u32::MAX {

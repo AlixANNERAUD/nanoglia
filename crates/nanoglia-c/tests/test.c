@@ -307,6 +307,36 @@ static void describes_statuses(void) {
     assert(strcmp(nanoglia_detail_description(-5), "unknown detail") == 0);
 }
 
+static void keeps_pinned_inputs(void) {
+    const size_t pinned[] = {0};
+    nanoglia_load_options options = {0};
+    options.pinned_inputs = pinned;
+    options.pinned_input_count = 1;
+    nanoglia_memory sizes;
+    nanoglia_error error;
+    assert(nanoglia_memory_requirements_with_options(model, model_length, &options, memory, MEMORY_CAPACITY,
+                                                     &sizes, &error) == NANOGLIA_STATUS_OK);
+    assert(sizes.context_bytes >= needs.context_bytes && sizes.memory_bytes <= MEMORY_CAPACITY);
+
+    nanoglia *nn = NULL;
+    assert(nanoglia_load_with_options(model, model_length, &options, memory, sizes.memory_bytes, &nn, &error) ==
+           NANOGLIA_STATUS_OK);
+    /* Written once: the input keeps its contents from one inference to the next. */
+    write_input(nn, 1);
+    for (int i = 0; i < 2; i++) {
+        assert(nanoglia_compute(nn, &error) == NANOGLIA_STATUS_OK);
+        check_output(nn, 1);
+    }
+    assert(nanoglia_release(nn) == NANOGLIA_STATUS_OK);
+
+    /* An index that is not an input. */
+    const size_t outside[] = {1};
+    options.pinned_inputs = outside;
+    assert(nanoglia_load_with_options(model, model_length, &options, memory, MEMORY_CAPACITY, &nn, &error) ==
+           NANOGLIA_STATUS_INVALID_ARGUMENT);
+    assert(error.detail == NANOGLIA_DETAIL_INDEX_OUT_OF_RANGE && error.index == 1);
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) {
         fprintf(stderr, "usage: %s TESTDATA_DIRECTORY\n", argv[0]);
@@ -318,6 +348,7 @@ int main(int argc, char **argv) {
     computes_memory_requirements();
     runs_the_golden_samples();
     cancels();
+    keeps_pinned_inputs();
     needs_exactly_memory_bytes();
     rejects_corrupted_models();
     describes_tensors();

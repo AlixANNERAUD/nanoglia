@@ -1,5 +1,5 @@
 //! Owning graph storage and graph handles for persistent execution contexts.
-use crate::{Encoding, Graph, Target};
+use crate::{Encoding, Graph, LoadOptions, Registry, Target};
 use nanoglia_core::{Allocator, Block, Result};
 
 /// A stable graph reference or owner retained by an execution context.
@@ -65,12 +65,30 @@ impl<A: Allocator, M: Allocator> OwnedGraph<A, M> {
     /// Takes an already aligned model allocation, verifies it and prepares its graph.
     /// On error the model is released. Uses only the default, static kernel registry.
     pub fn load_in(model: Block<M>, encoding: Encoding, target: Target, alloc: A) -> Result<Self> {
+        Self::load_with_options(model, encoding, target, LoadOptions::new(), alloc)
+    }
+
+    /// As [`Self::load_in`], with `options` ([`Graph::load_with_options`]).
+    pub fn load_with_options(
+        model: Block<M>,
+        encoding: Encoding,
+        target: Target,
+        options: LoadOptions<'_>,
+        alloc: A,
+    ) -> Result<Self> {
         // SAFETY: Block owns a stable allocation. It is immutable for the graph's lifetime,
         // and is dropped after the graph. The extended lifetime is private: graph() shortens
         // BOTH the model lifetime and the graph reference lifetime to a borrow of this owner.
         // Default registry kernels are static; no borrowed registry lifetime is extended.
         let bytes = unsafe { core::slice::from_raw_parts(model.as_slice().as_ptr(), model.len()) };
-        let graph = Graph::load_in(&[bytes], encoding, target, alloc)?;
+        let graph = Graph::load_with_options(
+            &Registry::default(),
+            &[bytes],
+            encoding,
+            target,
+            options,
+            alloc,
+        )?;
         Ok(Self { graph, model })
     }
 
