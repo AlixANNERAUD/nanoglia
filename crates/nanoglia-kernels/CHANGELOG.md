@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2](https://github.com/AlixANNERAUD/nanoglia/compare/nanoglia-kernels-v0.2.1...nanoglia-kernels-v0.2.2) - 2026-12-09
+
+### Added
+
+- add the hybrid FULLY_CONNECTED kernel ([#72](https://github.com/AlixANNERAUD/nanoglia/pull/72))
+
+### Documentation
+
+- *(kernels)* explain the two dot product calls in the hybrid kernel ([#77](https://github.com/AlixANNERAUD/nanoglia/pull/77))
+
 ## [0.2.1](https://github.com/AlixANNERAUD/nanoglia/compare/nanoglia-kernels-v0.2.0...nanoglia-kernels-v0.2.1) - 2026-11-14
 
 ### Added

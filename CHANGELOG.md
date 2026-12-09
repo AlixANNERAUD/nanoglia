@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2](https://github.com/AlixANNERAUD/nanoglia/compare/v0.3.1...v0.3.2) - 2026-12-09
+
+### Added
+
+- pin graph inputs so that a state stays in the execution context ([#70](https://github.com/AlixANNERAUD/nanoglia/pull/70))
+- add the hybrid FULLY_CONNECTED kernel ([#72](https://github.com/AlixANNERAUD/nanoglia/pull/72))
+
+### Documentation
+
+- *(kernels)* explain the two dot product calls in the hybrid kernel ([#77](https://github.com/AlixANNERAUD/nanoglia/pull/77))
+
 ## [0.3.1](https://github.com/AlixANNERAUD/nanoglia/compare/v0.3.0...v0.3.1) - 2026-11-14
 
 ### Added

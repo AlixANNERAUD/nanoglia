@@ -81,7 +81,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "nanoglia"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "nanoglia-cmsis-nn",
  "nanoglia-core",
@@ -93,7 +93,7 @@ dependencies = [
 
 [[package]]
 name = "nanoglia-c"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "nanoglia",
 ]
@@ -139,7 +139,7 @@ dependencies = [
 
 [[package]]
 name = "nanoglia-kernels"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "libm",
  "nanoglia-core",
@@ -154,7 +154,7 @@ dependencies = [
 
 [[package]]
 name = "nanoglia-tools"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "nanoglia",
  "nanoglia-cmsis-nn",
