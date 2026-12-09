@@ -62,7 +62,7 @@ with a `_` arm.
 
 ## Which function returns what
 
-### Loading: `Graph::load`, `load_in`, `load_with`, and `MemoryRequirements::compute`, `compute_in`, `compute_with`
+### Loading: `Graph::load`, `load_in`, `load_with`, `load_with_options`, and `MemoryRequirements::compute`, `compute_in`, `compute_with`, `compute_with_options`
 
 | Error | When | What to do |
 | --- | --- | --- |
@@ -75,6 +75,7 @@ with a `_` arm.
 | `UnsupportedOperation` / `UnsupportedOp` | No backend claims operator `op_index`: operator, types, shapes or options outside [Supported operators](supported-operators.md), or a feature that would provide it is off ([Cargo features](features.md)). Option values the reader does not know give the same error. | Check the matrix; enable the feature; change the model. |
 | `UnsupportedOperation` / `ShapeMismatch` | An activation tensor has a dynamic (negative) dimension. | Export with static shapes. |
 | `UnsupportedOperation` / `None` | `Target::Npu` and no operator runs on an NPU backend. | Use `Target::Auto` or `Target::Cpu`. |
+| `InvalidArgument` / `IndexOutOfRange` | An index of `LoadOptions::pinned_inputs` is not below the number of inputs (`index` is that index, saturated at `u32::MAX`). | Pin only inputs of the model (`Graph::input_count`). |
 | `InvalidArgument` / `Misaligned` | A constant buffer of the model is not aligned for its type. | Place the model bytes on a 16-byte boundary ([Memory](memory.md#model-bytes)). |
 | `TooLarge` / `OutOfMemory` | The allocator refused the graph block (`load*`) or the planner's working memory (`compute*`). | Give a larger arena ([Size the memory](../how-to-guides/size-memory.md)). |
 

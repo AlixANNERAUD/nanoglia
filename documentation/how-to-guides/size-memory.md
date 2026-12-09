@@ -123,6 +123,11 @@ rejects its parameters is only reported by `Graph::load_in`, and by
 `ModelReport`, which prepares each kernel
 ([Check whether a model runs](check-whether-a-model-runs.md)).
 
+`ModelReport` and `nanoglia check` give the sizes without pinned inputs. If
+you load with `LoadOptions::with_pinned_inputs`, compute the sizes with
+`MemoryRequirements::compute_with_options` and the same options
+([Memory](../reference/memory.md#pinned-inputs)).
+
 ## See also
 
 - [Check whether a model runs](check-whether-a-model-runs.md): the same

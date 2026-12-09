@@ -1,5 +1,5 @@
 //! The C API called from Rust: memory sizing, loading, the golden keyword-spotting samples with
-//! `compute` and `step`, cancellation, and every invalid argument.
+//! `compute` and `step`, cancellation, pinned inputs, and every invalid argument.
 
 use core::ffi::{CStr, c_void};
 use core::ptr;
@@ -361,6 +361,122 @@ fn tensors_and_lookups() {
     release(nn);
 }
 
+fn input(nn: *mut Nanoglia) -> &'static mut [u8] {
+    let mut tensor = core::mem::MaybeUninit::<Tensor>::uninit();
+    // SAFETY: a live handle and a writable tensor.
+    let status = unsafe { nanoglia_input(nn, 0, tensor.as_mut_ptr()) };
+    assert_eq!(status, Status::Ok);
+    // SAFETY: written on success; `size` writable bytes in the handle's buffer, which each test
+    // keeps until it releases the handle and no longer uses this view.
+    unsafe {
+        let tensor = tensor.assume_init();
+        std::slice::from_raw_parts_mut(tensor.data.cast::<u8>(), tensor.size)
+    }
+}
+
+#[test]
+fn a_pinned_input_keeps_its_bytes() {
+    let mut model = kws();
+    let pinned = [0usize];
+    let options = LoadOptions {
+        pinned_inputs: pinned.as_ptr(),
+        pinned_input_count: pinned.len(),
+    };
+    let mut scratch = vec![0u8; 64 * 1024];
+    let mut needs = core::mem::MaybeUninit::<Memory>::uninit();
+    let mut report = error();
+    // SAFETY: valid pointers and lengths.
+    let status = unsafe {
+        nanoglia_memory_requirements_with_options(
+            model.ptr(),
+            model.len,
+            &options,
+            scratch.as_mut_ptr().cast(),
+            scratch.len(),
+            needs.as_mut_ptr(),
+            &mut report,
+        )
+    };
+    assert_eq!(status, Status::Ok);
+    // SAFETY: written on success.
+    let needs = unsafe { needs.assume_init() };
+    assert!(needs.context_bytes >= requirements(&mut model).context_bytes);
+
+    // Not zeros, so the check below proves that loading clears the pinned input.
+    let mut memory = Buffer::zeroed(needs.memory_bytes, 0);
+    memory.bytes_mut().fill(0xA5);
+    let mut nn = ptr::null_mut();
+    // SAFETY: valid pointers and lengths; the buffers outlive the handle.
+    let status = unsafe {
+        nanoglia_load_with_options(
+            model.ptr(),
+            model.len,
+            &options,
+            memory.ptr().cast(),
+            memory.len,
+            &mut nn,
+            &mut report,
+        )
+    };
+    assert_eq!(status, Status::Ok);
+    assert!(input(nn).iter().all(|&b| b == 0));
+    write_input(nn, 0);
+    let expected = sample(0, "output_0.bin");
+    for _ in 0..2 {
+        // SAFETY: a live handle.
+        assert_eq!(unsafe { nanoglia_compute(nn, &mut report) }, Status::Ok);
+        assert_eq!(input(nn), &sample(0, "input_0.bin")[..]);
+        assert_eq!(output(nn), expected);
+    }
+    release(nn);
+
+    // Null options are the defaults; so are zeroed ones.
+    let defaults = LoadOptions {
+        pinned_inputs: ptr::null(),
+        pinned_input_count: 0,
+    };
+    for options in [ptr::null(), &raw const defaults] {
+        let mut sizes = core::mem::MaybeUninit::<Memory>::uninit();
+        // SAFETY: valid pointers and lengths.
+        let status = unsafe {
+            nanoglia_memory_requirements_with_options(
+                model.ptr(),
+                model.len,
+                options,
+                scratch.as_mut_ptr().cast(),
+                scratch.len(),
+                sizes.as_mut_ptr(),
+                &mut report,
+            )
+        };
+        assert_eq!(status, Status::Ok);
+        // SAFETY: written on success.
+        assert_eq!(unsafe { sizes.assume_init() }, requirements(&mut model));
+    }
+
+    // An index that is not an input.
+    let outside = [0usize, 1];
+    let options = LoadOptions {
+        pinned_inputs: outside.as_ptr(),
+        pinned_input_count: outside.len(),
+    };
+    // SAFETY: valid pointers and lengths.
+    let status = unsafe {
+        nanoglia_load_with_options(
+            model.ptr(),
+            model.len,
+            &options,
+            memory.ptr().cast(),
+            memory.len,
+            &mut nn,
+            &mut report,
+        )
+    };
+    assert_eq!(status, Status::InvalidArgument);
+    assert_eq!(report.detail, DetailKind::IndexOutOfRange);
+    assert_eq!(report.index, 1);
+}
+
 #[test]
 fn invalid_arguments() {
     let mut model = kws();
@@ -412,6 +528,31 @@ fn invalid_arguments() {
             nanoglia_load(
                 m.add(1),
                 n - 1,
+                memory.ptr().cast(),
+                memory.len,
+                &mut nn,
+                &mut report,
+            ),
+            // A count without indices.
+            nanoglia_memory_requirements_with_options(
+                m,
+                n,
+                &LoadOptions {
+                    pinned_inputs: ptr::null(),
+                    pinned_input_count: 1,
+                },
+                s,
+                1024,
+                sizes.as_mut_ptr(),
+                &mut report,
+            ),
+            nanoglia_load_with_options(
+                m,
+                n,
+                &LoadOptions {
+                    pinned_inputs: ptr::null(),
+                    pinned_input_count: 1,
+                },
                 memory.ptr().cast(),
                 memory.len,
                 &mut nn,

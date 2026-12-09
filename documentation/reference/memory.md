@@ -12,11 +12,11 @@ allocations is fixed:
 
 | Call | Allocations | Size |
 | --- | --- | --- |
-| `Graph::load_in` (and `load`, `load_with`) | 1, kept until the graph is dropped | `graph_bytes()` |
+| `Graph::load_in` (and `load`, `load_with`, `load_with_options`) | 1, kept until the graph is dropped | `graph_bytes()` |
 | `Graph::init_execution_context_in` (and `init_execution_context`) | 1 per context, kept until the context is dropped | `context_bytes()` |
 | `ExecutionContext::compute` (and `compute_with`) | none (an `Observer` may allocate on its own) | — |
 | `ExecutionContext::set_input`, `input_mut`, `output`, `output_by_name` | none | — |
-| `MemoryRequirements::compute_in` (and `compute`, `compute_with`) | 1, freed before returning | the planner's working memory: 20 bytes per tensor of the model |
+| `MemoryRequirements::compute_in` (and `compute`, `compute_with`, `compute_with_options`) | 1, freed before returning | the planner's working memory: 20 bytes per tensor of the model |
 | `ModelReport::check_in` (and `check`, `check_with`) | 1, freed before returning (the closure it calls may allocate on its own) | the planner's working memory, rounded up to 16 bytes, plus the largest prepared parameters of an operator: each kernel is prepared there in turn |
 
 The CMSIS-NN C code calls no `malloc`: `mise run no-malloc` checks that
@@ -62,7 +62,8 @@ bytes and prepared parameters can be shared. `input_mut` and `output` access ten
 storage directly; adapters need not allocate staging tensors.
 
 Inputs must be written before every inference: memory planning can reuse their storage.
-After a failed `compute`, the outputs are not valid.
+Pinned inputs are the exception ([below](#pinned-inputs)). After a failed `compute`, the
+outputs are not valid.
 
 ### Allocators
 
@@ -134,6 +135,60 @@ operators may write their outputs over it. Write every input
 (`set_input` or `input_mut`) before each `compute`, even when it has not
 changed. Outputs stay valid until the next call that borrows the context
 mutably (`input_mut`, `set_input`, `compute`).
+
+### Pinned inputs
+
+Some models carry a state from one inference to the next as an input:
+the key/value cache of a language model decoded one token at a time, or
+the hidden state of a recurrent network exported in streaming form. To
+keep such a state in the context instead of in a copy of your own, pin
+the input when the graph is loaded:
+
+```rust
+let options = LoadOptions::new().with_pinned_inputs(&[2, 3]);
+let graph = Graph::load_with_options(
+    &Registry::default(), &[&MODEL.0], Encoding::Autodetect, Target::Auto, options, &arena,
+)?;
+```
+
+(`OwnedGraph::load_with_options`, and `nanoglia_load_with_options()` in
+C, take the same options.) The memory plan then keeps a pinned input
+alive for the whole inference, like a graph output: no other tensor is
+placed in its memory, and no operator writes it. Its contents stay
+unchanged across `compute`, `step` and `compute_async` calls, and after
+a failed inference, until your application writes them. A new context
+starts with zeros in its pinned inputs. Write only the part of the state
+that changes, through `input_mut`.
+
+The price is the memory that other tensors can no longer share: each
+context is usually larger, by about the size of the pinned inputs. The
+planner does not guarantee a bound, because its placement is greedy.
+Read the outputs you need, such as the new cache rows, before you write an
+input that is not pinned: an output can share memory with such an input.
+In Rust, copy them to a temporary buffer first, because an output and
+`input_mut` cannot be borrowed at the same time.
+Compute the sizes with the same options
+(`MemoryRequirements::compute_with_options`,
+`nanoglia_memory_requirements_with_options()`). `ModelReport` and
+`nanoglia check` report the sizes without pinned inputs.
+
+Measured on 2026-12-09 on x86-64 Linux (64-bit build, default features)
+with the ignored test `a_key_value_cache_written_one_row_per_token` of
+`crates/nanoglia/tests/pinned_inputs.rs`, for the decode step of the
+llama2.c `stories260K` language model (260,000 parameters) exported as
+float32 with a cache of 128 positions: two caches of 81,920 bytes as
+inputs, the new rows as outputs. Bytes per context; the graph block does
+not change:
+
+| Export of the attention | Context, caches written before each compute | Copy of the caches outside the context | Context, caches pinned |
+| --- | ---: | ---: | ---: |
+| `FULLY_CONNECTED` with the cache as weights | 214,848 | 163,840 | 215,072 |
+| `MUL` with broadcasting, then `SUM` | 239,200 | 163,840 | 239,424 |
+| `BATCH_MATMUL` (TensorFlow converter) | 246,208 | 163,840 | 320,640 |
+
+Pinned inputs do not cover state that the model keeps itself (variable
+tensors, `VAR_HANDLE`, `READ_VARIABLE`, `ASSIGN_VARIABLE`): such models
+are still refused at load.
 
 ### Several contexts
 

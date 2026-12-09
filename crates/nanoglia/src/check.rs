@@ -1,7 +1,7 @@
 //! Checking whether a model runs, operator by operator, without loading it.
 
 use crate::graph::{self, WorkingSections};
-use crate::{Encoding, MemoryBreakdown, Registry, Target};
+use crate::{Encoding, LoadOptions, MemoryBreakdown, Registry, Target};
 use core::alloc::Layout;
 use nanoglia_core::backend::{BackendKind, KernelPlan};
 use nanoglia_core::{ALIGN, Allocator, Block, Detail, Error, OpCode, Result, TensorDesc, align_up};
@@ -177,8 +177,9 @@ pub struct ModelReport {
     pub operators: usize,
     /// Number of operators without a kernel: those whose [`OperatorReport::kernel`] is an error.
     pub unsupported: usize,
-    /// What loading the model allocates, or the error [`Graph::load_with`](crate::Graph::load_with)
-    /// returns: the one of the first operator no backend runs, or a reason that belongs to the
+    /// What loading the model allocates, without pinned inputs
+    /// ([`LoadOptions::with_pinned_inputs`]), or the error
+    /// [`Graph::load_with`](crate::Graph::load_with) returns: the one of the first operator no backend runs, or a reason that belongs to the
     /// model as a whole (a misaligned constant, a tensor consumed before it is produced,
     /// [`Target::Npu`] without any operator on an accelerator...).
     pub memory: Result<MemoryBreakdown>,
@@ -278,8 +279,15 @@ impl ModelReport {
         }
 
         // The sizes, computed as loading does; then what only preparing a kernel finds.
-        let memory = graph::measure(registry, target, &subgraph, &working, planning)
-            .and_then(|memory| first_error.map_or(Ok(memory), Err));
+        let memory = graph::measure(
+            registry,
+            target,
+            &subgraph,
+            LoadOptions::new(),
+            &working,
+            planning,
+        )
+        .and_then(|memory| first_error.map_or(Ok(memory), Err));
         Ok(Self {
             operators,
             unsupported,

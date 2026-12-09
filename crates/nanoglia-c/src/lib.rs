@@ -33,7 +33,7 @@ use core::ptr;
 use nanoglia::core::ALIGN;
 use nanoglia::{
     Arena, DataType, Detail, Encoding, Error, ErrorCode, ExecutionContext, Graph,
-    MemoryRequirements, Quantization, Step, Target,
+    MemoryRequirements, Quantization, Registry, Step, Target,
 };
 
 /// The most dimensions a tensor has.
@@ -244,6 +244,31 @@ pub struct Memory {
     pub memory_bytes: usize,
 }
 
+/// Options of nanoglia_load_with_options() and nanoglia_memory_requirements_with_options().
+///
+/// Zero-initialize it (`nanoglia_load_options options = {0};`) for the defaults, which
+/// nanoglia_load() and nanoglia_memory_requirements() use.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct LoadOptions {
+    /// Indices of the inputs to pin (in the order of nanoglia_input()), or null when
+    /// `pinned_input_count` is 0. An index may repeat.
+    ///
+    /// The memory plan never places another tensor in the memory of a pinned input, so no
+    /// operator writes over it: its contents stay unchanged from one inference to the next
+    /// (nanoglia_compute(), nanoglia_step()) until you write them. Keep a state there, such as
+    /// the key/value cache of a language model, and write only the part that changes. A new
+    /// handle starts with zeros in its pinned inputs. A pinned input shares its memory with no
+    /// other tensor, so the context is usually larger, by about the size of the pinned inputs.
+    /// The planner does not guarantee a bound: compute the sizes with the same options.
+    ///
+    /// An index that is not an input gives `NANOGLIA_STATUS_INVALID_ARGUMENT` with detail
+    /// `NANOGLIA_DETAIL_INDEX_OUT_OF_RANGE`. The array is read during the call only.
+    pub pinned_inputs: *const usize,
+    /// Number of indices in `pinned_inputs`.
+    pub pinned_input_count: usize,
+}
+
 /// The element type of a tensor. The values are the TensorFlow Lite
 /// `TensorType` codes.
 #[repr(i32)]
@@ -451,6 +476,38 @@ unsafe fn model_bytes<'a>(model: *const u8, length: usize) -> Result<&'a [u8], E
     Ok(unsafe { core::slice::from_raw_parts(model, length) })
 }
 
+/// The options at `options`, checked; the defaults for a null pointer.
+///
+/// # Safety
+///
+/// `options` is null or points to a readable `LoadOptions` whose `pinned_inputs` points to
+/// `pinned_input_count` readable indices valid for `'a`.
+unsafe fn load_options<'a>(
+    options: *const LoadOptions,
+) -> Result<nanoglia::LoadOptions<'a>, Error> {
+    if options.is_null() {
+        return Ok(nanoglia::LoadOptions::new());
+    }
+    // SAFETY: readable (caller contract), at any alignment.
+    let options = unsafe { options.read_unaligned() };
+    let pinned: &'a [usize] = match options.pinned_input_count {
+        0 => &[],
+        count => {
+            let pointer = options.pinned_inputs;
+            if pointer.is_null()
+                || !pointer.is_aligned()
+                || count > isize::MAX as usize / size_of::<usize>()
+            {
+                return Err(INVALID);
+            }
+            // SAFETY: non-null, aligned, `count` readable indices (caller contract), and a size
+            // that fits an `isize`.
+            unsafe { core::slice::from_raw_parts(pointer, count) }
+        }
+    };
+    Ok(nanoglia::LoadOptions::new().with_pinned_inputs(pinned))
+}
+
 /// The live handle at `nn`.
 ///
 /// # Safety
@@ -520,20 +577,56 @@ pub unsafe extern "C" fn nanoglia_memory_requirements(
     memory: *mut Memory,
     error: *mut ErrorInfo,
 ) -> Status {
+    // SAFETY: caller contract; null options are the defaults.
+    unsafe {
+        nanoglia_memory_requirements_with_options(
+            model,
+            model_length,
+            ptr::null(),
+            scratch,
+            scratch_length,
+            memory,
+            error,
+        )
+    }
+}
+
+/// Computes the memory a model loaded with `options` needs: as nanoglia_memory_requirements(),
+/// for nanoglia_load_with_options() with the same options. Null `options` are the defaults.
+///
+/// # Safety
+///
+/// As nanoglia_memory_requirements(), and `options` must be null or point to a readable
+/// `nanoglia_load_options` whose `pinned_inputs` points to `pinned_input_count` readable indices.
+/// A null `pinned_inputs` with a nonzero count returns `NANOGLIA_STATUS_INVALID_ARGUMENT`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nanoglia_memory_requirements_with_options(
+    model: *const u8,
+    model_length: usize,
+    options: *const LoadOptions,
+    scratch: *mut c_void,
+    scratch_length: usize,
+    memory: *mut Memory,
+    error: *mut ErrorInfo,
+) -> Status {
     let outcome = guard(|| {
         if scratch.is_null() || memory.is_null() {
             return Err(INVALID);
         }
         // SAFETY: caller contract.
         let model = unsafe { model_bytes(model, model_length) }?;
+        // SAFETY: caller contract.
+        let options = unsafe { load_options(options) }?;
         // SAFETY: `scratch_length` writable bytes (caller contract), possibly uninitialized.
         let scratch = unsafe {
             core::slice::from_raw_parts_mut(scratch.cast::<MaybeUninit<u8>>(), scratch_length)
         };
-        let needs = MemoryRequirements::compute_in(
+        let needs = MemoryRequirements::compute_with_options(
+            &Registry::default(),
             &[model],
             Encoding::Autodetect,
             Target::Auto,
+            options,
             Arena::new_uninit(scratch),
         )?;
         let memory_bytes = memory_bytes(&needs).ok_or(Error::out_of_memory(usize::MAX))?;
@@ -580,12 +673,49 @@ pub unsafe extern "C" fn nanoglia_load(
     nn: *mut *mut Nanoglia,
     error: *mut ErrorInfo,
 ) -> Status {
+    // SAFETY: caller contract; null options are the defaults.
+    unsafe {
+        nanoglia_load_with_options(
+            model,
+            model_length,
+            ptr::null(),
+            memory,
+            memory_length,
+            nn,
+            error,
+        )
+    }
+}
+
+/// Loads a model with `options`, for example inputs that keep their contents between two
+/// inferences (`pinned_inputs`): as nanoglia_load() otherwise. Null `options` are the defaults.
+///
+/// `memory` needs `memory_bytes` bytes of nanoglia_memory_requirements_with_options() with the
+/// same options.
+///
+/// # Safety
+///
+/// As nanoglia_load(), and `options` must be null or point to a readable
+/// `nanoglia_load_options` whose `pinned_inputs` points to `pinned_input_count` readable indices.
+/// A null `pinned_inputs` with a nonzero count returns `NANOGLIA_STATUS_INVALID_ARGUMENT`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nanoglia_load_with_options(
+    model: *const u8,
+    model_length: usize,
+    options: *const LoadOptions,
+    memory: *mut c_void,
+    memory_length: usize,
+    nn: *mut *mut Nanoglia,
+    error: *mut ErrorInfo,
+) -> Status {
     let outcome = guard(|| {
         if memory.is_null() || nn.is_null() {
             return Err(INVALID);
         }
         // SAFETY: caller contract; the bytes stay valid until the handle is released.
         let model: &'static [u8] = unsafe { model_bytes(model, model_length) }?;
+        // SAFETY: caller contract.
+        let options = unsafe { load_options(options) }?;
 
         let padding = memory.addr().wrapping_neg() % align_of::<Nanoglia>();
         let arena_start = padding
@@ -610,7 +740,14 @@ pub unsafe extern "C" fn nanoglia_load(
             (&raw mut (*handle).magic).write(0);
             (&raw mut (*handle).arena).write(Arena::new_uninit(rest));
             let arena: &'static HandleArena = &(*handle).arena;
-            let graph = Graph::load_in(&[model], Encoding::Autodetect, Target::Auto, arena)?;
+            let graph = Graph::load_with_options(
+                &Registry::default(),
+                &[model],
+                Encoding::Autodetect,
+                Target::Auto,
+                options,
+                arena,
+            )?;
             (&raw mut (*handle).graph).write(graph);
             let graph: &'static HandleGraph = &(*handle).graph;
             match graph.init_execution_context_in(arena) {
@@ -690,6 +827,7 @@ pub unsafe extern "C" fn nanoglia_operator_count(nn: *const Nanoglia) -> usize {
 ///
 /// Write the inputs before each inference (nanoglia_compute(), or the first
 /// nanoglia_step()): the memory plan reuses their memory once the operators have read them.
+/// Inputs pinned with nanoglia_load_with_options() keep their contents between inferences.
 /// The pointer stays the same until the handle is released.
 ///
 /// # Safety
@@ -734,7 +872,8 @@ pub unsafe extern "C" fn nanoglia_input(
 /// Describes output `index` and gives its read-only contents.
 ///
 /// The contents hold the result once nanoglia_compute() succeeds, or nanoglia_step()
-/// reports the end of the inference, and until the next inference starts.
+/// reports the end of the inference, until you write an input that is not pinned or the next
+/// inference starts: an output can share memory with such an input.
 ///
 /// # Safety
 ///
