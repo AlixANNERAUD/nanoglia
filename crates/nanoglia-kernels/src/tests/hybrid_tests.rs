@@ -174,7 +174,8 @@ fn a_nan_bias_follows_the_activation_of_litert() {
 fn sizes_that_do_not_fit_are_refused() {
     let none = options(Activation::None, false);
     // 65536 rows of 65537 values: 65536 more than 2^32, which a 32-bit product wraps to the
-    // number of values of the input.
+    // number of values of the input. Only a 32-bit target, such as the wasm32-wasip1 CI job,
+    // tests the fix: a 64-bit product does not wrap, so the old check also refuses this shape.
     let weights = konst(
         qc(t(1, DataType::I8, &[1, 65537]), &[1.0], &[0], 0),
         &vec![0i8; 65537],
