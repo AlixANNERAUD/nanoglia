@@ -236,6 +236,10 @@ jobs:
   msrv:
     name: MSRV
     runs-on: ubuntu-latest
+    env:
+      # Resolve the latest dependencies, also those that need a newer Rust version. Without this,
+      # Cargo selects older releases and the job does not see the problem.
+      CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: allow
     steps:
       - uses: actions/checkout@v7
         with:
@@ -246,6 +250,8 @@ jobs:
       - uses: jdx/mr-boxington-action@v1
         with:
           cache-key-suffix: msrv
+      # Check the latest releases, which a new user of the crates gets.
+      - run: mise exec -- cargo update
       # The task pins its own toolchain (the root `rust-version`).
       - run: mise run msrv
 

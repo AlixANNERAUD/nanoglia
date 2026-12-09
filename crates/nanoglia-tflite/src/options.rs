@@ -239,10 +239,10 @@ pub(crate) fn decode<'m>(
         ty::FULLY_CONNECTED => {
             // A non-standard quantization contract must be rejected by runtimes that do not
             // understand it (see the schema).
-            if let Some(table) = &f.table
-                && !table.bytes(fully_connected::QUANT_SPEC)?.is_empty()
-            {
-                return Err(f.unsupported);
+            if let Some(table) = &f.table {
+                if !table.bytes(fully_connected::QUANT_SPEC)?.is_empty() {
+                    return Err(f.unsupported);
+                }
             }
             OpOptions::FullyConnected(FullyConnectedOptions {
                 activation: f.activation(fully_connected::FUSED_ACTIVATION_FUNCTION)?,

@@ -64,11 +64,11 @@ fn check(args: &Check) -> ExitCode {
         output::text(&outcome)
     };
     // A reader that closes the pipe early (`| head`) is not an error.
-    if let Err(error) = std::io::stdout().write_all(text.as_bytes())
-        && error.kind() != std::io::ErrorKind::BrokenPipe
-    {
-        eprintln!("nanoglia: {error}");
-        return ExitCode::from(USAGE);
+    if let Err(error) = std::io::stdout().write_all(text.as_bytes()) {
+        if error.kind() != std::io::ErrorKind::BrokenPipe {
+            eprintln!("nanoglia: {error}");
+            return ExitCode::from(USAGE);
+        }
     }
     if outcome.passes() {
         ExitCode::SUCCESS

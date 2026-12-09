@@ -7,7 +7,7 @@ exclude = ["fuzz", "benchmarks/compare"]
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.85"
 authors = ["Alix ANNERAUD <alix@anneraud.fr>"]
 repository = "https://github.com/AlixANNERAUD/nanoglia"
 license = "Apache-2.0"

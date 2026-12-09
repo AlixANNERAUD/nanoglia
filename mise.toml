@@ -303,13 +303,15 @@ run = [
 ]
 
 [tasks.msrv]
-description = "Check the workspace with the minimum Rust version"
+description = "Check the libraries and the command line tool with the minimum Rust version"
 # Keep in sync with `rust-version` in the root Cargo.toml.
-tools = { rust = { version = "1.89", targets = "thumbv7em-none-eabihf" } }
+tools = { rust = { version = "1.85", targets = "thumbv7em-none-eabihf" } }
 env.RUSTFLAGS = "-D warnings"
 env.CARGO_TARGET_DIR = "target/msrv"
+# No tests, benchmarks or examples: the minimum Rust version does not cover the dev-dependencies.
 run = [
-  "cargo check --workspace --all-targets",
+  "cargo check --workspace",
+  "cargo check --workspace --all-features",
   "cargo check --workspace --lib --target thumbv7em-none-eabihf",
 ]
 

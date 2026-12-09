@@ -102,9 +102,9 @@ fn pad_params(op: &OpDesc<'_, '_>) -> Result<PadParams> {
                 DataType::I8 | DataType::U8 | DataType::I16 | DataType::I32 | DataType::I64
             );
             if quantized {
-                if let Some((min, max)) = int_range(input.dtype)
-                    && !(i64::from(min)..=i64::from(max)).contains(&zero_point)
-                {
+                if int_range(input.dtype).is_some_and(|(min, max)| {
+                    !(i64::from(min)..=i64::from(max)).contains(&zero_point)
+                }) {
                     return Err(unsupported(op));
                 }
                 params.value = zero_point.to_le_bytes();

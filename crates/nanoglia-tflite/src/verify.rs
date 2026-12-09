@@ -249,12 +249,12 @@ impl Verifier {
         }
         // The options must be those of the operator, so that `options::decode` cannot fail on
         // the structure later.
-        if ty != 0
-            && let OpCode::Builtin(builtin) = crate::op_code(&code)?
-            && let Some(expected) = options::expected_type(builtin)
-            && ty != expected
-        {
-            return Err(Error::malformed(op.pos()));
+        if ty != 0 {
+            if let OpCode::Builtin(builtin) = crate::op_code(&code)? {
+                if options::expected_type(builtin).is_some_and(|expected| ty != expected) {
+                    return Err(Error::malformed(op.pos()));
+                }
+            }
         }
 
         op.bytes(operator::CUSTOM_OPTIONS)?;
