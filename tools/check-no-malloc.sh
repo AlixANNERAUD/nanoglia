@@ -31,12 +31,16 @@ nm_for() {
 
 checked=0
 failed=0
-# Static libraries built by the build scripts of the cross targets, e.g.
-# target/thumbv7em-none-eabihf/debug/build/nanoglia-cmsis-nn-sys-<hash>/out/libcmsis_nn.a, and the
-# C API, e.g. target/thumbv7em-none-eabihf/release/libnanoglia_c.a.
+# Static libraries built by the build scripts of the cross targets, and the C API, e.g.
+# target/thumbv7em-none-eabihf/release/libnanoglia_c.a. Cargo 1.100 and later put build script
+# outputs in build/<package>/<hash>/out/ (libcmsis_nn.a for example); older versions used
+# build/<package>-<hash>/out/. Look in both.
 for lib in "$target_dir"/thumb*/*/build/*/out/*.a \
+    "$target_dir"/thumb*/*/build/*/*/out/*.a \
     "$target_dir"/riscv*/*/build/*/out/*.a \
+    "$target_dir"/riscv*/*/build/*/*/out/*.a \
     "$target_dir"/xtensa*/*/build/*/out/*.a \
+    "$target_dir"/xtensa*/*/build/*/*/out/*.a \
     "$target_dir"/thumb*/*/libnanoglia_c.a \
     "$target_dir"/riscv*/*/libnanoglia_c.a \
     "$target_dir"/xtensa*/*/libnanoglia_c.a; do
