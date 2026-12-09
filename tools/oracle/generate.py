@@ -1943,7 +1943,13 @@ def transformer_cases():
 
 
 def hybrid_weights(rng, units, depth, per_channel):
-    """Int8 weights and their float32 scales, all powers of two (per channel along axis 0)."""
+    """Int8 weights and their float32 scales, all powers of two (per channel along axis 0).
+
+    The weights are in [-127, 127]. With a weight of -128, LiteRT's x86 SIMD dot product
+    (`_mm_sign_epi8(weight, input)`) wraps its negation, so the product has the wrong sign;
+    nanoglia follows the portable C code. The clip can go when LiteRT no longer negates the
+    weight: https://github.com/google-ai-edge/LiteRT/pull/8426 (not merged) does that.
+    """
     w = weights(rng, (units, depth), depth, 0)
     absmax = np.abs(w).max(axis=1) if per_channel else np.array([np.abs(w).max()])
     scale = (2.0 ** np.ceil(np.log2(absmax / 127.0))).astype(np.float32)

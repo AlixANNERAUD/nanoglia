@@ -287,6 +287,11 @@ code and constants, **the model included**; `data` is 56 bytes and `bss`
   bytes without, for keyword spotting; 264992 and 226040 bytes for the
   gesture classifier.
 
+After the measurement below, the size checks of `FULLY_CONNECTED` and the
+NaN behaviour of the hybrid kernel added 112 to 152 bytes to the `float`
+rows (difference between two builds on one host, keyword-spotting model);
+the table does not include them.
+
 Measured on 2026-12-09, with the change that added the hybrid
 `FULLY_CONNECTED` kernel (about 3.4 KB of the two `float` rows), on top
 of commit `00a9cc8`, on a Linux x86-64 host with rustc 1.100.0 and

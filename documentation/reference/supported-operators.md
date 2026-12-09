@@ -317,11 +317,18 @@ contract (`FullyConnectedOptions.quant_spec`) is refused by the reader.
   LiteRT's `EvalHybridDense`; a layer with per-channel weights keeps a copy
   of its scales (4 bytes per output channel) in the graph block. Weights
   with a non-zero zero point are refused (LiteRT ignores it, so such a
-  model has no defined result). The results are those of LiteRT's
-  reference kernel as built for x86-64. LiteRT's AArch64 (NEON) build may
-  fuse the last multiply-add, which can change the last bits of an output
-  there: not checked. The golden cases use scales for which both give the
-  same bits. NaN inputs give unspecified values.
+  model has no defined result). The kernel follows LiteRT's portable C
+  code (`portable_tensor_utils.cc`). LiteRT's x86 SIMD build differs when a
+  weight is -128: its dot product negates a weight for a negative input,
+  and the negation of -128 wraps in int8, so that product has the wrong
+  sign in the 32- and 16-column blocks.
+  [LiteRT pull request 8426](https://github.com/google-ai-edge/LiteRT/pull/8426)
+  (not merged on 2026-12-09) removes this negation. LiteRT's AArch64 (NEON)
+  build may fuse the last multiply-add, which can change the last bits of
+  an output there: not checked. The golden cases use weights in [-127, 127]
+  and scales for which all builds give the same bits. NaN inputs give
+  unspecified values. A NaN bias gives the same result as in LiteRT: 0 with
+  ReLU and ReLU6, -1 with ReLU N1 to 1, NaN without an activation.
 
 ### AVERAGE_POOL_2D, MAX_POOL_2D
 
