@@ -2102,6 +2102,82 @@ def hybrid_cases():
                                zero_rows=[0, 1], act=Act.RELU, asymmetric=asymmetric)
 
 
+# --------------------------------------------------------------------------
+# EMBEDDING_LOOKUP: row copies and the hybrid (dequantizing) lookup
+# --------------------------------------------------------------------------
+#
+# Out-of-range indices make LiteRT's Invoke fail, so no golden case has one: the unit tests of
+# `nanoglia-kernels` check them. LiteRT reads the int8 and uint8 tables of the hybrid lookup
+# through `int8_t` pointers, so the uint8 cases hold values above 127 that come out negative.
+
+
+def embedding_lookup(name, table, indices, *, scale=None, per_row=False, hybrid=False,
+                     version=1):
+    """EMBEDDING_LOOKUP of `table`, quantized with `scale` (one per row if `per_row`).
+
+    Without `hybrid`, the output has the type and the quantization of the table (a row copy).
+    """
+    quantized = scale is not None
+    scales = np.atleast_1d(np.asarray(scale, np.float32)) if quantized else None
+    zero_point = 0 if hybrid else (-7 if quantized else None)
+    b = ModelBuilder()
+    li = b.add_tensor("lookup", np.int32, indices.shape)
+    vi = b.add_tensor("value", table.dtype, table.shape, data=table, scale=scales,
+                      zero_point=zero_point)
+    out_shape = [indices.size, *table.shape[1:]]
+    if hybrid:
+        yi = b.add_tensor("output", np.float32, out_shape)
+    else:
+        yi = b.add_tensor("output", table.dtype, out_shape, scale=scales, zero_point=zero_point)
+    b.add_operator(Op.EMBEDDING_LOOKUP, [li, vi], [yi], version=version)
+    model = b.build([li], [yi])
+
+    if hybrid:
+        # `value * scaling_factor` in float32, the value read as `int8_t`.
+        factors = scales[indices] if per_row else scales[0]
+        if per_row:
+            factors = factors.reshape(-1, *[1] * (table.ndim - 1))
+        expected = table.view(np.int8)[indices].astype(np.float32) * factors
+        expected = expected.astype(np.float32)
+    else:
+        expected = table[indices]
+    got = run(model, [indices])[0]
+    if got.dtype != expected.dtype or not np.array_equal(got.view(np.uint8),
+                                                          expected.view(np.uint8)):
+        raise AssertionError(f"{name}: LiteRT differs from the NumPy model")
+    save_op_case(name, model, [indices], tolerance=0)
+
+
+def embedding_lookup_cases():
+    rng = rng_for("embedding_lookup")
+    # Repeated indices, the first and the last row.
+    indices = i32([0, 9, 3, 3, 9, 0, 5])
+    table = rng.normal(0.0, 1.0, size=(10, 6)).astype(np.float32)
+    embedding_lookup("embedding_lookup_f32", table, indices)
+    embedding_lookup("embedding_lookup_f32_rank3", table.reshape(10, 2, 3), indices)
+    embedding_lookup("embedding_lookup_f32_single_index", table, i32([4]))
+    embedding_lookup("embedding_lookup_int32",
+                     rng.integers(-100000, 100000, size=(7, 3), dtype=np.int32),
+                     i32([6, 0, 6, 2]))
+    q = rng.integers(-128, 128, size=(10, 6), dtype=np.int8)
+    # A row copy leaves the quantization of the table alone.
+    embedding_lookup("embedding_lookup_int8", q, indices, scale=0.0235, version=2)
+    embedding_lookup("embedding_lookup_hybrid_int8_per_tensor", q, indices, scale=0.0173,
+                     hybrid=True, version=2)
+    embedding_lookup("embedding_lookup_hybrid_int8_per_tensor_rank3", q.reshape(10, 2, 3),
+                     indices, scale=0.0173, hybrid=True, version=2)
+    row_scales = rng.uniform(0.001, 0.05, size=10).astype(np.float32)
+    embedding_lookup("embedding_lookup_hybrid_int8_per_row", q, indices, scale=row_scales,
+                     per_row=True, hybrid=True, version=3)
+    embedding_lookup("embedding_lookup_hybrid_int8_per_row_rank3", q.reshape(10, 2, 3), indices,
+                     scale=row_scales, per_row=True, hybrid=True, version=3)
+    u = rng.integers(0, 256, size=(10, 6), dtype=np.uint8)
+    embedding_lookup("embedding_lookup_hybrid_uint8_per_tensor", u, indices, scale=0.0173,
+                     hybrid=True)
+    embedding_lookup("embedding_lookup_hybrid_uint8_per_row", u, indices, scale=row_scales,
+                     per_row=True, hybrid=True, version=3)
+
+
 def extra_cases():
     reduce_cases()
     layout_cases()
@@ -2111,6 +2187,7 @@ def extra_cases():
     logic_cases()
     transformer_cases()
     hybrid_cases()
+    embedding_lookup_cases()
 
 
 def op_cases():

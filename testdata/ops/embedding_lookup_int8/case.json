@@ -1,0 +1,27 @@
+{
+  "model": "testdata/ops/embedding_lookup_int8/model.tflite",
+  "inputs": [
+    {
+      "name": "lookup",
+      "dtype": "int32",
+      "shape": [
+        7
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    }
+  ],
+  "outputs": [
+    {
+      "name": "output",
+      "dtype": "int8",
+      "shape": [
+        7,
+        6
+      ],
+      "scale": 0.023499999195337296,
+      "zero_point": -7
+    }
+  ],
+  "tolerance": 0
+}

@@ -1,0 +1,27 @@
+{
+  "model": "testdata/ops/embedding_lookup_hybrid_int8_per_tensor/model.tflite",
+  "inputs": [
+    {
+      "name": "lookup",
+      "dtype": "int32",
+      "shape": [
+        7
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    }
+  ],
+  "outputs": [
+    {
+      "name": "output",
+      "dtype": "float32",
+      "shape": [
+        7,
+        6
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    }
+  ],
+  "tolerance": 0
+}
