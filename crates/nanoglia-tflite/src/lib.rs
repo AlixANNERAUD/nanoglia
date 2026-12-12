@@ -66,7 +66,17 @@ impl<'m> Model<'m> {
     /// Verification covers every table reachable from the root: offsets, vtables, vectors and
     /// strings are in bounds, strings are UTF-8, external buffers (`Buffer.offset/size`) fit in
     /// `bytes`, and operator codes, buffers and tensor indices referenced by subgraphs and
-    /// operators are in range. Operator options must have the type of their operator.
+    /// operators are in range. Operator options must have the type of their operator. Also:
+    ///
+    /// - the entry subgraph of each signature is a subgraph of the model, and the tensor
+    ///   indices of its inputs and outputs are tensors of this entry subgraph;
+    /// - the decomposition subgraph index of `STABLEHLO_COMPOSITE` options is a subgraph of the
+    ///   model, on any operator that has these options;
+    /// - each `STABLEHLO_COMPOSITE` operator has its options (`builtin_options_2`).
+    ///
+    /// A work budget proportional to the size of `bytes` bounds the verification time:
+    /// a model that shares one structure (a string, a table) between many tables can fail
+    /// verification for this reason only.
     ///
     /// # Errors
     ///
