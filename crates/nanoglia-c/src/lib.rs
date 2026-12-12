@@ -532,7 +532,7 @@ unsafe fn load_options<'a>(
     let mut checked = nanoglia::LoadOptions::new().with_pinned_inputs(pinned);
     if options.signature.is_null() {
         // A null key with a length is a caller error, as a null `pinned_inputs` with a count:
-        // taking it as "no signature" would load another subgraph without a sign.
+        // taking it as "no signature" would load another subgraph without a signature.
         if options.signature_length != 0 {
             return Err(INVALID);
         }

@@ -49,12 +49,17 @@ impl Outcome<'_> {
     }
 
     /// Why the model does not load or does not fit, with a hint where the command line can
-    /// change the result: `--signature` for a model with signatures and none named.
+    /// change the result: `--signature` when the model has several subgraphs and signatures,
+    /// none named, and no signature that loading selects without a key. Only then is the
+    /// structure error caused by the choice of the subgraph, and not by a variable tensor or
+    /// an operator with too many inputs or outputs.
     fn explain_model(&self, error: Error) -> String {
         let text = explain(error);
         if error.detail == Detail::UnsupportedStructure
             && self.args.signature.is_none()
+            && self.signatures.subgraphs > 1
             && !self.signatures.list.is_empty()
+            && self.signatures.selected(None).is_none()
         {
             format!("{text} (choose a signature with --signature)")
         } else {

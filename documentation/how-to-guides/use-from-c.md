@@ -391,10 +391,10 @@ of 0. A non-null `signature` with a `signature_length` of 0 is the
 empty key.
 
 The inputs and outputs then take the names of the signature in
-`nanoglia_input_index()` and `nanoglia_output_index()`. Without a
-signature, a model with one subgraph keeps the names of its tensors, and
-a model with several subgraphs loads only if it has exactly one
-signature. `nanoglia check` lists the signatures of a model
+`nanoglia_input_index()` and `nanoglia_output_index()`. With a null
+`signature`, a model with one subgraph keeps the names of its tensors,
+and a model with several subgraphs loads its only signature, or fails
+if it has no signature or several. `nanoglia check` lists the signatures of a model
 ([Check whether a model runs](check-whether-a-model-runs.md#models-with-signatures)).
 
 ## Errors

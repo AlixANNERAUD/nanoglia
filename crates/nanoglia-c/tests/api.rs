@@ -624,8 +624,9 @@ fn a_signature_selects_the_entry_subgraph() {
         (b"prefill", [-1.0, -2.0, -3.0, -4.0]),
     ] {
         let needs = requirements_with_signature(&mut model, Some(key)).unwrap();
-        // The sizes computed with the signature are those of its entry subgraph: exact at any
-        // alignment, and one byte less does not fit.
+        // The sizes computed with the signature are those of its entry subgraph: they are
+        // enough in a buffer one byte past an alignment boundary, and one byte less does not
+        // fit.
         let mut memory = Buffer::zeroed(needs.memory_bytes, 1);
         let nn = load_signature(&mut model, &mut memory, Some(key)).unwrap();
         let mut index = usize::MAX;
