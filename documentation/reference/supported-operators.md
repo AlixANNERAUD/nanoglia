@@ -44,9 +44,13 @@ Which kernels exist also depends on the Cargo features
 
 ## Conditions shared by all kernels
 
-- One subgraph, no variable tensors, at most 16 inputs and 8 outputs per
-  operator, static shapes of rank 6 at most. Element counts must fit an
-  `i32`, as in TFLite.
+- One subgraph runs: the only subgraph of the model, or the entry
+  subgraph of a signature (`LoadOptions::with_signature`; a model with
+  several subgraphs and one signature loads that signature). Operators
+  that call another subgraph, such as `STABLEHLO_COMPOSITE`, `WHILE` and
+  `IF`, have no kernel. No variable tensors, at most 16 inputs and 8
+  outputs per operator, static shapes of rank 6 at most. Element counts
+  must fit an `i32`, as in TFLite.
 - Quantized activations are quantized per tensor, with a finite, positive
   scale; the CMSIS-NN kernels and `rust/binary_q` also need the zero point
   inside the range of the type. int16 activations are symmetric: zero

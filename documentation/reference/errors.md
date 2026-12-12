@@ -48,7 +48,7 @@ with a `_` arm.
 | `MalformedModel { offset }` | `InvalidEncoding` | The model failed verification at this byte offset (0 for errors in the dataflow of the graph). |
 | `UnsupportedSchema { version }` | `UnsupportedOperation` | The TFLite schema version is not 3. |
 | `UnknownEncoding` | `InvalidEncoding` | The bytes do not carry the `TFL3` identifier. |
-| `UnsupportedStructure` | `UnsupportedOperation` | Several subgraphs, variable tensors, more than 16 inputs or 8 outputs on an operator, or more than `u32::MAX` operators or tensors. |
+| `UnsupportedStructure` | `UnsupportedOperation` | Several subgraphs and no single signature to select one (or no subgraph), variable tensors, more than 16 inputs or 8 outputs on an operator, or more than `u32::MAX` operators or tensors. |
 | `Misaligned { tensor }` | `InvalidArgument` | A constant buffer is not aligned for its element type. `tensor` is `u32::MAX` when the buffer is not a tensor of the model (a typed view, the scratch buffer). |
 | `UnsupportedOp { op_index, opcode }` | `UnsupportedOperation` | No backend supports this operator with these parameters; `opcode` is the TFLite builtin code (`32` for a custom operator). |
 | `UnsupportedType { tensor }` | `UnsupportedOperation` or `InvalidArgument` | The model reader cannot represent the tensor, or a typed view was asked for the wrong element type. |
@@ -70,7 +70,8 @@ with a `_` arm.
 | `InvalidEncoding` / `UnknownEncoding` | Not a TFLite flatbuffer (with `Encoding::Autodetect` or `Encoding::TensorFlowLite`). | Check that you pass the `.tflite` file. |
 | `InvalidEncoding` / `MalformedModel` | The flatbuffer is truncated or corrupted, or the graph consumes a tensor before producing it, produces it twice, or writes a constant. | Re-export the model; compare the bytes with the file. |
 | `UnsupportedOperation` / `UnsupportedSchema` | Schema version other than 3. | Convert with a current LiteRT converter. |
-| `UnsupportedOperation` / `UnsupportedStructure` | See the table above. | Export a single-subgraph model without state (no control flow, no variables). |
+| `UnsupportedOperation` / `UnsupportedStructure` | See the table above. | Name the signature to load (`LoadOptions::with_signature`) if the model has several subgraphs. Export a model without state (no control flow, no variables). |
+| `NotFound` / `None` | No signature of the model has the key of `LoadOptions::with_signature`. | Use a key that the model has. |
 | `UnsupportedOperation` / `UnsupportedType` | A tensor type nanoglia cannot represent (string, complex, resource...), rank above 6, sparse tensor, data in an external file, non-affine quantization. | Change the export. |
 | `UnsupportedOperation` / `UnsupportedOp` | No backend claims operator `op_index`: operator, types, shapes or options outside [Supported operators](supported-operators.md), or a feature that would provide it is off ([Cargo features](features.md)). Option values the reader does not know give the same error. | Check the matrix; enable the feature; change the model. |
 | `UnsupportedOperation` / `ShapeMismatch` | An activation tensor has a dynamic (negative) dimension. | Export with static shapes. |
@@ -89,7 +90,7 @@ plans differently the second time (a kernel asking for more scratch
 memory or more parameter bytes than in the first pass) makes `load*`
 fail with `Unknown` / `None`; `select` and `plan` must be deterministic.
 
-### Checking: `ModelReport::check`, `check_in`, `check_with`
+### Checking: `ModelReport::check`, `check_in`, `check_with`, `check_with_options`
 
 A check returns an error only when it cannot list the operators; the
 closure is not called then. A model that parses but does not run is not
@@ -98,13 +99,14 @@ an error of the check: the reasons are in the report.
 | Where | Error | When |
 | --- | --- | --- |
 | returned by `check*` | `InvalidArgument` / `None`; `InvalidEncoding` / `UnknownEncoding`, `MalformedModel`; `UnsupportedOperation` / `UnsupportedSchema` | As for loading: the bytes are not one verified TFLite model. |
-| returned by `check*` | `UnsupportedOperation` / `UnsupportedStructure` | The model has several subgraphs (or none). |
+| returned by `check*` | `UnsupportedOperation` / `UnsupportedStructure` | The model has several subgraphs and no single signature to select one, or no subgraph. |
+| returned by `check_with_options` | `NotFound` / `None` | No signature of the model has the key of `LoadOptions::with_signature`. |
 | returned by `check*` | `TooLarge` / `OutOfMemory { requested }` | The allocator refused the working memory, `requested` bytes ([Memory](memory.md#the-contract)). |
 | `OperatorReport::kernel` | `UnsupportedOperation` / `UnsupportedOp`, `UnsupportedType`, `UnsupportedStructure` (a variable tensor, more than 16 inputs or 8 outputs) | The error loading returns for this operator, as in the table above. An operator whose options cannot be decoded is still described (code, version, tensors). |
 | `OperatorReport::kernel` | any | The kernel selected for the operator refused it in `plan` or `prepare`. |
 | `OperatorReport::input`, `output` | `InvalidArgument` / `IndexOutOfRange` | `i` is not below `input_count()` / `output_count()`. An omitted optional input is `Ok(None)`. |
 | `OperatorReport::input`, `output` | `UnsupportedOperation` / `UnsupportedType` | The tensor cannot be represented (see loading). |
-| `ModelReport::memory` | as loading | The error `Graph::load_with` returns for the model with the same registry and target, given enough memory: the error of the first operator without a kernel, or one that belongs to the whole model (`Misaligned`, `MalformedModel` for a graph that consumes a tensor before producing it, `ShapeMismatch` for a dynamic dimension, `None` for `Target::Npu` without an NPU operator), or else the error of the first kernel that failed in `prepare`. |
+| `ModelReport::memory` | as loading | The error `Graph::load_with_options` returns for the model with the same registry, target and options, given enough memory: the error of the first operator without a kernel, or one that belongs to the whole model (`Misaligned`, `MalformedModel` for a graph that consumes a tensor before producing it, `ShapeMismatch` for a dynamic dimension, `None` for `Target::Npu` without an NPU operator), or else the error of the first kernel that failed in `prepare`. |
 
 `crates/nanoglia/tests/check.rs` damages every byte of a small model in
 turn and checks that `ModelReport::memory` and `Graph::load_in` agree on

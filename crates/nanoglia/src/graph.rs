@@ -9,7 +9,7 @@ use nanoglia_core::{
     ALIGN, Allocator, Block, DataType, Detail, Dims, Error, ErrorCode, MAX_OP_INPUTS,
     MAX_OP_OUTPUTS, OpCode, OpDesc, Quantization, Result, TensorDesc, align_up,
 };
-use nanoglia_tflite::{Model, SubGraph};
+use nanoglia_tflite::{Model, Signature, SubGraph};
 
 /// Where a tensor lives at execution time.
 #[derive(Clone, Copy, Debug)]
@@ -119,6 +119,9 @@ impl<T> Section<T> {
 pub struct Graph<'m, A: Allocator> {
     model: &'m [u8],
     subgraph: SubGraph<'m>,
+    /// The signature that named the subgraph, if loading selected one: it gives the names of
+    /// the inputs and outputs.
+    signature: Option<Signature<'m>>,
     block: Block<A>,
     ops: Section<OpEntry<'m>>,
     locations: Section<Location>,
@@ -350,7 +353,11 @@ impl<'m, A: Allocator> Graph<'m, A> {
         options: LoadOptions<'_>,
         alloc: A,
     ) -> Result<Self> {
-        let (bytes, subgraph) = open(builders, encoding)?;
+        let Opened {
+            bytes,
+            subgraph,
+            signature,
+        } = open(builders, encoding, options)?;
         let sizing = Sizing::compute(registry, target, &subgraph)?;
         let tensor_count = subgraph.tensor_count();
         let mut block = Block::new_zeroed(sizing.block_size, alloc)?;
@@ -442,6 +449,7 @@ impl<'m, A: Allocator> Graph<'m, A> {
         Ok(Self {
             model: bytes,
             subgraph,
+            signature,
             block,
             ops: sizing.sections.ops,
             locations: sizing.sections.locations,
@@ -479,14 +487,26 @@ impl<'m, A: Allocator> Graph<'m, A> {
         self.subgraph.outputs().len()
     }
 
-    /// Description of input `index`.
+    /// Description of input `index`, in the order of the inputs of the subgraph.
+    ///
+    /// When the graph was loaded from a signature ([`Self::signature_key`]), its name is the
+    /// name that the signature gives the tensor. The name of the tensor stays when the
+    /// signature does not name the tensor, or gives it an empty name. Operator descriptions
+    /// ([`OpInfo`](crate::OpInfo), [`OperatorReport`](crate::OperatorReport)) always show the
+    /// names of the tensors.
     pub fn input(&self, index: usize) -> Result<TensorDesc<'m>> {
-        self.io_desc(self.subgraph.inputs(), index)
+        self.io_desc(Io::Input, index)
     }
 
-    /// Description of output `index`.
+    /// Description of output `index`, named as [`Self::input`].
     pub fn output(&self, index: usize) -> Result<TensorDesc<'m>> {
-        self.io_desc(self.subgraph.outputs(), index)
+        self.io_desc(Io::Output, index)
+    }
+
+    /// The key of the signature the graph was loaded from, `None` if loading selected no
+    /// signature (see [`LoadOptions::with_signature`]).
+    pub fn signature_key(&self) -> Option<&'m str> {
+        self.signature.map(|signature| signature.key())
     }
 
     /// Descriptions of the inputs, in order.
@@ -526,14 +546,17 @@ impl<'m, A: Allocator> Graph<'m, A> {
         (0..self.output_count()).filter_map(|i| self.output(i).ok())
     }
 
-    /// Index of the input named `name`.
+    /// Index of the first input named `name`, with the names of [`Self::input`].
+    ///
+    /// The names that the signature gives come first: an input that the signature does not
+    /// name, but whose tensor has the same name as an input of the signature, is not found.
     pub fn input_index(&self, name: &str) -> Result<usize> {
-        self.find(self.subgraph.inputs(), name)
+        self.find(Io::Input, name)
     }
 
-    /// Index of the output named `name`.
+    /// Index of the first output named `name`, with the names of [`Self::output`].
     pub fn output_index(&self, name: &str) -> Result<usize> {
-        self.find(self.subgraph.outputs(), name)
+        self.find(Io::Output, name)
     }
 
     /// Bytes of the graph block (kernel table, prepared parameters, memory plan).
@@ -556,22 +579,64 @@ impl<'m, A: Allocator> Graph<'m, A> {
         self.ops().get(index).map(|op| op.kernel.name())
     }
 
-    fn io_desc(&self, list: LeSlice<'m, i32>, index: usize) -> Result<TensorDesc<'m>> {
-        let raw = list.get(index).ok_or_else(|| {
+    fn io_list(&self, io: Io) -> LeSlice<'m, i32> {
+        match io {
+            Io::Input => self.subgraph.inputs(),
+            Io::Output => self.subgraph.outputs(),
+        }
+    }
+
+    fn io_desc(&self, io: Io, index: usize) -> Result<TensorDesc<'m>> {
+        let raw = self.io_list(io).get(index).ok_or_else(|| {
             Error::invalid_argument(Detail::IndexOutOfRange {
                 index: index as u32,
             })
         })?;
         let t = tensor_index(raw, self.locations.len)?.ok_or_else(malformed)?;
-        self.subgraph.tensor(t)
+        let mut desc = self.subgraph.tensor(t)?;
+        if let Some(name) = self.signature_name(io, t)? {
+            desc.name = name;
+        }
+        Ok(desc)
     }
 
-    fn find(&self, list: LeSlice<'m, i32>, name: &str) -> Result<usize> {
-        for (i, raw) in list.iter().enumerate() {
-            if let Some(t) = tensor_index(raw, self.locations.len)?
-                && self.subgraph.tensor(t)?.name == name
-            {
-                return Ok(i);
+    /// The name the signature of the graph gives tensor `t` among its inputs or outputs: the
+    /// first name for this tensor, `None` if the signature gives none or an empty one.
+    fn signature_name(&self, io: Io, t: usize) -> Result<Option<&'m str>> {
+        let Some(signature) = &self.signature else {
+            return Ok(None);
+        };
+        let count = match io {
+            Io::Input => signature.input_count(),
+            Io::Output => signature.output_count(),
+        };
+        for i in 0..count {
+            let map = match io {
+                Io::Input => signature.input(i)?,
+                Io::Output => signature.output(i)?,
+            };
+            if map.tensor == t {
+                return Ok((!map.name.is_empty()).then_some(map.name));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The first input or output named `name`: among the names of the signature first, then
+    /// among the names of the tensors that the signature does not name. A tensor name that is
+    /// also a name of the signature thus never hides the input of the signature.
+    fn find(&self, io: Io, name: &str) -> Result<usize> {
+        let list = self.io_list(io);
+        for from_signature in [true, false] {
+            for (i, raw) in list.iter().enumerate() {
+                let t = tensor_index(raw, self.locations.len)?.ok_or_else(malformed)?;
+                let found = match self.signature_name(io, t)? {
+                    Some(given) => from_signature && given == name,
+                    None => !from_signature && self.subgraph.tensor(t)?.name == name,
+                };
+                if found {
+                    return Ok(i);
+                }
             }
         }
         Err(Error::new(ErrorCode::NotFound, Detail::TensorNotFound))
@@ -619,10 +684,7 @@ impl<'m, A: Allocator> Graph<'m, A> {
                 index: index as u32,
             })
         })?;
-        Ok((
-            self.io_desc(self.subgraph.inputs(), index)?,
-            self.location(raw),
-        ))
+        Ok((self.io_desc(Io::Input, index)?, self.location(raw)))
     }
 
     pub(crate) fn output_tensor(&self, index: usize) -> Result<(TensorDesc<'m>, Location)> {
@@ -631,10 +693,7 @@ impl<'m, A: Allocator> Graph<'m, A> {
                 index: index as u32,
             })
         })?;
-        Ok((
-            self.io_desc(self.subgraph.outputs(), index)?,
-            self.location(raw),
-        ))
+        Ok((self.io_desc(Io::Output, index)?, self.location(raw)))
     }
 }
 
@@ -663,6 +722,13 @@ impl<'m> Graph<'m, nanoglia_core::allocator_api2::alloc::Global> {
     > {
         self.init_execution_context_in(nanoglia_core::allocator_api2::alloc::Global)
     }
+}
+
+/// The inputs or the outputs of a graph.
+#[derive(Clone, Copy)]
+enum Io {
+    Input,
+    Output,
 }
 
 /// The operators and tensors of a graph, without its allocator type: what an
@@ -707,16 +773,65 @@ pub struct LoadOptions<'o> {
     /// Indices of the graph inputs (in the order of [`Graph::input`]) to pin: see
     /// [`Self::with_pinned_inputs`]. Empty by default.
     pub pinned_inputs: &'o [usize],
+    /// The key of the signature to load: see [`Self::with_signature`]. `None` by default.
+    pub signature: Option<&'o str>,
 }
 
 impl<'o> LoadOptions<'o> {
-    /// The default options: no pinned input.
+    /// The default options: no pinned input, no signature named.
     pub const fn new() -> Self {
-        Self { pinned_inputs: &[] }
+        Self {
+            pinned_inputs: &[],
+            signature: None,
+        }
+    }
+
+    /// Loads the signature whose key is `key`, such as `decode` in a language model.
+    ///
+    /// A signature (`SignatureDef` in the TFLite schema) names an entry point of the model:
+    /// an entry subgraph, and names for its inputs and outputs. The graph runs the entry
+    /// subgraph only. Its inputs and outputs keep the order of the subgraph, not the order of
+    /// the signature: the indices of [`Self::with_pinned_inputs`], [`Graph::input`] and
+    /// [`ExecutionContext::input_mut`](crate::ExecutionContext::input_mut) are positions in the
+    /// list of inputs of the subgraph.
+    ///
+    /// The inputs and outputs take the names of the signature ([`Graph::input`],
+    /// [`Graph::output`]):
+    ///
+    /// - an input or output that the signature does not name, or names with an empty name,
+    ///   keeps the name of its tensor;
+    /// - a name of the signature for a tensor that is not an input (or not an output) is
+    ///   ignored;
+    /// - if the signature names a tensor twice, the first name is used;
+    /// - [`Graph::input_index`] and [`Graph::output_index`] return the first match among the
+    ///   names of the signature, then among the tensor names of the inputs or outputs that the
+    ///   signature does not name;
+    /// - operator descriptions ([`OpInfo`](crate::OpInfo),
+    ///   [`OperatorReport`](crate::OperatorReport)) show the names of the tensors.
+    ///
+    /// Without a key, loading selects the subgraph as follows:
+    ///
+    /// - a model with one subgraph loads it, with the names of its tensors, even if the model
+    ///   has signatures;
+    /// - a model with several subgraphs and exactly one signature loads that signature;
+    /// - any other model fails with [`Detail::UnsupportedStructure`]
+    ///   (code [`ErrorCode::UnsupportedOperation`]): name the signature to load.
+    ///
+    /// Loading fails with [`ErrorCode::NotFound`] (detail [`Detail::None`]) if no signature
+    /// has this key. If several signatures have it, the first one is loaded. The subgraphs that
+    /// the entry subgraph does not hold are not loaded: an operator that calls one, such as
+    /// `STABLEHLO_COMPOSITE`, has no kernel.
+    pub const fn with_signature(mut self, key: &'o str) -> Self {
+        self.signature = Some(key);
+        self
     }
 
     /// Pins the graph inputs whose indices are in `inputs` (in the order of [`Graph::input`];
     /// an index may repeat).
+    ///
+    /// The indices are positions in the list of inputs of the subgraph, also when a signature
+    /// is loaded ([`Self::with_signature`]): not positions in the list of the signature, whose
+    /// order can be different. Use [`Graph::input_index`] to find an input by its name.
     ///
     /// The memory planner never places another tensor in the memory of a pinned input, so no
     /// operator writes over it. Its contents stay unchanged from one inference to the next in
@@ -836,7 +951,7 @@ impl MemoryRequirements {
         options: LoadOptions<'_>,
         alloc: A,
     ) -> Result<Self> {
-        let (_, subgraph) = open(builders, encoding)?;
+        let Opened { subgraph, .. } = open(builders, encoding, options)?;
         // Only the planner's working memory: the intervals and the order, laid out as in the
         // graph block.
         let mut layout = Layout::from_size_align(0, ALIGN).map_err(|_| Error::out_of_memory(0))?;
@@ -945,11 +1060,21 @@ const fn round_up_saturating(n: usize) -> usize {
     }
 }
 
-/// Checks the encoding, verifies the model and returns its bytes and its only subgraph.
+/// A verified model and the subgraph to load.
+pub(crate) struct Opened<'m> {
+    pub bytes: &'m [u8],
+    pub subgraph: SubGraph<'m>,
+    /// The signature whose entry subgraph is `subgraph`, if loading selected one.
+    pub signature: Option<Signature<'m>>,
+}
+
+/// Checks the encoding, verifies the model and selects the subgraph to load
+/// ([`LoadOptions::with_signature`]).
 pub(crate) fn open<'m>(
     builders: &[&'m [u8]],
     encoding: Encoding,
-) -> Result<(&'m [u8], SubGraph<'m>)> {
+    options: LoadOptions<'_>,
+) -> Result<Opened<'m>> {
     let [bytes] = builders else {
         return Err(Error::invalid_argument(Detail::None));
     };
@@ -965,15 +1090,27 @@ pub(crate) fn open<'m>(
         }
     }
     let model = Model::parse(bytes)?;
-    if model.subgraph_count() != 1 {
-        return Err(Error::unsupported(Detail::UnsupportedStructure));
-    }
-    let subgraph = model.subgraph(0)?;
+    let signature = match options.signature {
+        Some(key) => Some(
+            model
+                .signature_by_key(key)?
+                .ok_or(Error::new(ErrorCode::NotFound, Detail::None))?,
+        ),
+        None if model.subgraph_count() == 1 => None,
+        None if model.signature_count() == 1 => Some(model.signature(0)?),
+        // No subgraph, or several and no signature to say which one to run.
+        None => return Err(Error::unsupported(Detail::UnsupportedStructure)),
+    };
+    let subgraph = model.subgraph(signature.map_or(0, |signature| signature.subgraph_index()))?;
     if subgraph.operator_count() > u32::MAX as usize || subgraph.tensor_count() > u32::MAX as usize
     {
         return Err(Error::unsupported(Detail::UnsupportedStructure));
     }
-    Ok((bytes, subgraph))
+    Ok(Opened {
+        bytes,
+        subgraph,
+        signature,
+    })
 }
 
 /// The sections of the graph block.
