@@ -45,7 +45,7 @@ nanoglia check [OPTIONS] <MODEL.tflite>
 | Exit status | Meaning |
 | ---: | --- |
 | 0 | The model runs, and fits the budget if one is given. |
-| 1 | It does not: an operator has no kernel, the model cannot be loaded (not a TFLite model, several subgraphs...), or it needs more than the budget. |
+| 1 | It does not: an operator has no kernel, the model cannot be loaded (not a TFLite model, several subgraphs and not exactly one signature...), or it needs more than the budget. |
 | 2 | Wrong arguments, or the file cannot be read (message on the standard error). |
 
 ## What is checked, and with what
