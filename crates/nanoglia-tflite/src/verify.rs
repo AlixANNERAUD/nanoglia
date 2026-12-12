@@ -2,7 +2,8 @@
 //!
 //! Walks every table reachable from the root, following the schema: offsets, vtables, vectors
 //! and strings must be in bounds, strings must be NUL-terminated UTF-8, and the indices nanoglia
-//! follows (operator codes, buffers, tensors) must be in range. The schema has no recursive
+//! follows (operator codes, buffers, tensors, decomposition subgraphs of composite operators) must
+//! be in range. The schema has no recursive
 //! table, so the nesting depth is bounded by construction. A work budget proportional to the
 //! model size bounds the time spent on adversarial models that share structures many times.
 
@@ -115,13 +116,13 @@ impl Verifier {
             Ok(())
         })?;
 
+        let subgraphs = root.tables(model::SUBGRAPHS)?;
         let counts = Counts {
             buffers: buffers.len(),
             opcodes,
+            subgraphs: subgraphs.len(),
         };
-        self.each(root.tables(model::SUBGRAPHS)?, |v, sg| {
-            v.subgraph(&sg, &counts)
-        })?;
+        self.each(subgraphs, |v, sg| v.subgraph(&sg, &counts))?;
 
         root.slice::<i32>(model::METADATA_BUFFER)?;
         self.each(root.tables(model::METADATA)?, |v, m| {
@@ -262,7 +263,23 @@ impl Verifier {
         op.bytes(operator::MUTATING_VARIABLE_INPUTS)?;
         op.slice::<i32>(operator::INTERMEDIATES)?;
         crate::large_custom_options(op)?;
-        self.opaque(op.union(operator::BUILTIN_OPTIONS_2_TYPE)?.1)?;
+
+        let (ty, value) = op.union(operator::BUILTIN_OPTIONS_2_TYPE)?;
+        if let Some(value) = &value {
+            self.visit(value)?;
+            if let Some(index) = options::verify_2(ty, value)?
+                && usize::try_from(index).map_or(true, |index| index >= counts.subgraphs)
+            {
+                return Err(Error::malformed(value.pos()));
+            }
+        }
+        if ty != 0
+            && let OpCode::Builtin(builtin) = crate::op_code(&code)?
+            && let Some(expected) = options::expected_type_2(builtin)
+            && ty != expected
+        {
+            return Err(Error::malformed(op.pos()));
+        }
         op.scalar::<i32>(operator::DEBUG_METADATA_INDEX, -1)?;
         Ok(())
     }
@@ -272,6 +289,7 @@ impl Verifier {
 struct Counts<'m> {
     buffers: usize,
     opcodes: Tables<'m>,
+    subgraphs: usize,
 }
 
 /// Verifies the whole model whose root table is `root`.

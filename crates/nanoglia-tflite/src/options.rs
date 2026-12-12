@@ -1,10 +1,11 @@
-//! Decoding of the `builtin_options` of the operators nanoglia knows into [`OpOptions`].
+//! Decoding of the `builtin_options` and `builtin_options_2` of the operators nanoglia knows
+//! into [`OpOptions`].
 
 use nanoglia_core::le::LeScalar;
 use nanoglia_core::{
-    Activation, BuiltinOp, Conv2DOptions, DataType, DepthwiseConv2DOptions, Detail, Error,
-    FullyConnectedOptions, OpOptions, Padding, Pool2DOptions, Result, StridedSliceOptions,
-    TransposeConvOptions,
+    Activation, BuiltinOp, CompositeOptions, Conv2DOptions, DataType, DepthwiseConv2DOptions,
+    Detail, Error, FullyConnectedOptions, OpOptions, Padding, Pool2DOptions, Result,
+    StridedSliceOptions, TransposeConvOptions,
 };
 
 use crate::fb::Table;
@@ -14,6 +15,7 @@ use crate::schema::{
     resize_nearest_neighbor, softmax, split, squeeze, strided_slice, transpose_conv,
 };
 use crate::schema::{batch_mat_mul, block_size, gelu, l2_norm, pack, unpack};
+use crate::schema::{builtin_options_2 as ty2, stablehlo_composite};
 
 /// The `BuiltinOptions` union type carried by `op`, for the operators whose options are decoded.
 pub(crate) fn expected_type(op: BuiltinOp) -> Option<u8> {
@@ -53,6 +55,32 @@ pub(crate) fn expected_type(op: BuiltinOp) -> Option<u8> {
         BuiltinOp::GELU => ty::GELU,
         _ => return None,
     })
+}
+
+/// The `BuiltinOptions2` union type carried by `op`, for the operators whose options are decoded.
+pub(crate) fn expected_type_2(op: BuiltinOp) -> Option<u8> {
+    match op {
+        BuiltinOp::STABLEHLO_COMPOSITE => Some(ty2::STABLEHLO_COMPOSITE),
+        _ => None,
+    }
+}
+
+/// Checks the fields `decode` reads from an options table of `BuiltinOptions2` union type `ty`,
+/// and returns the decomposition subgraph index of composite options.
+///
+/// The caller checks that the index is a subgraph of the model. Tables of other types are only
+/// checked as tables by the caller: nanoglia never reads them.
+pub(crate) fn verify_2(ty: u8, table: &Table<'_>) -> Result<Option<i32>> {
+    if ty != ty2::STABLEHLO_COMPOSITE {
+        return Ok(None);
+    }
+    table.str(stablehlo_composite::NAME)?;
+    table.bytes(stablehlo_composite::COMPOSITE_ATTRIBUTES)?;
+    table.scalar::<i8>(stablehlo_composite::COMPOSITE_ATTRIBUTES_FORMAT, 0)?;
+    table.scalar::<i32>(stablehlo_composite::VERSION, 0)?;
+    table
+        .scalar(stablehlo_composite::DECOMPOSITION_SUBGRAPH_INDEX, 0)
+        .map(Some)
 }
 
 /// Checks that the fields `decode` reads from an options table of union type `ty` are in bounds.
@@ -202,6 +230,9 @@ pub(crate) fn decode<'m>(
     operator: &Table<'m>,
     op_index: u32,
 ) -> Result<OpOptions<'m>> {
+    if let Some(expected) = expected_type_2(op) {
+        return decode_2(expected, operator);
+    }
     let Some(expected) = expected_type(op) else {
         return Ok(OpOptions::None);
     };
@@ -342,4 +373,29 @@ pub(crate) fn decode<'m>(
         },
         _ => OpOptions::None,
     })
+}
+
+/// Decodes the `builtin_options_2` of type `expected` stored in the `Operator` table `operator`.
+///
+/// Errors: [`Error::malformed`] if the options table has the type of another operator or holds
+/// a negative subgraph index.
+fn decode_2<'m>(expected: u8, operator: &Table<'m>) -> Result<OpOptions<'m>> {
+    let (actual, table) = operator.union(operator::BUILTIN_OPTIONS_2_TYPE)?;
+    let table = match actual {
+        0 => None,
+        actual if actual == expected => table,
+        _ => return Err(Error::malformed(operator.pos())),
+    };
+    let Some(table) = table else {
+        return Ok(OpOptions::Composite(CompositeOptions::default()));
+    };
+    let index: i32 = table.scalar(stablehlo_composite::DECOMPOSITION_SUBGRAPH_INDEX, 0)?;
+    Ok(OpOptions::Composite(CompositeOptions {
+        name: table.str(stablehlo_composite::NAME)?.unwrap_or(""),
+        decomposition_subgraph: usize::try_from(index)
+            .map_err(|_| Error::malformed(table.pos()))?,
+        attributes: table.bytes(stablehlo_composite::COMPOSITE_ATTRIBUTES)?,
+        attributes_format: table.scalar(stablehlo_composite::COMPOSITE_ATTRIBUTES_FORMAT, 0)?,
+        version: table.scalar(stablehlo_composite::VERSION, 0)?,
+    }))
 }

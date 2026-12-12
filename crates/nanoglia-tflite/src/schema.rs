@@ -181,6 +181,20 @@ pub(crate) mod builtin_options {
     pub(crate) const GELU: u8 = 116;
 }
 
+/// `union BuiltinOptions2` type codes of the options nanoglia decodes.
+pub(crate) mod builtin_options_2 {
+    pub(crate) const STABLEHLO_COMPOSITE: u8 = 21;
+}
+
+/// `table StableHLOCompositeOptions`.
+pub(crate) mod stablehlo_composite {
+    pub(crate) const NAME: u16 = 0;
+    pub(crate) const DECOMPOSITION_SUBGRAPH_INDEX: u16 = 1;
+    pub(crate) const COMPOSITE_ATTRIBUTES: u16 = 2;
+    pub(crate) const COMPOSITE_ATTRIBUTES_FORMAT: u16 = 3;
+    pub(crate) const VERSION: u16 = 4;
+}
+
 /// `table Conv2DOptions`.
 pub(crate) mod conv_2d {
     pub(crate) const PADDING: u16 = 0;
