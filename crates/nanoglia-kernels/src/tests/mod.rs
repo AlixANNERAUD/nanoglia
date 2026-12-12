@@ -15,6 +15,7 @@ use std::vec::Vec;
 
 mod arg_min_max_tests;
 mod binary_tests;
+mod broadcast_to_tests;
 mod embedding_tests;
 mod gather_tests;
 mod golden;

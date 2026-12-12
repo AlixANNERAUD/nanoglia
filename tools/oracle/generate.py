@@ -2178,6 +2178,48 @@ def embedding_lookup_cases():
                      per_row=True, hybrid=True, version=3)
 
 
+# --------------------------------------------------------------------------
+# BROADCAST_TO: the input repeated along its axes of one element
+# --------------------------------------------------------------------------
+#
+# LiteRT's kernel copies bytes, so the type only changes the element size. The reference resolver
+# of LiteRT 2.3 registers versions 2 to 4 and refuses version 1. The version does not change the
+# kernel: the cases write 2, and 3 for int16 data.
+
+
+def broadcast_to(name, spec, shape, wanted, shape_type=np.int32):
+    """BROADCAST_TO of a model input of `spec` and `shape` to the constant shape `wanted`."""
+    ver = 3 if spec.dtype == I16 else 2
+    move_case(name, spec, Op.BROADCAST_TO, ver,
+              [("data", shape), ("const", np.array(wanted, dtype=shape_type))], [wanted],
+              None, lambda x, _: np.broadcast_to(x, wanted))
+
+
+def broadcast_to_cases():
+    S = MOVE_SPECS
+    # The repetition of the key and value heads of grouped-query attention.
+    broadcast_to("broadcast_to_attention_heads_f32", S["f32"], [1, 4, 1, 8, 8], [1, 4, 2, 8, 8])
+    broadcast_to("broadcast_to_attention_heads_int8", S["int8"], [1, 4, 1, 8, 8],
+                 [1, 4, 2, 8, 8])
+    # The rank grows: the new axes are the outer ones.
+    broadcast_to("broadcast_to_rank_increase_f32", S["f32"], [3], [2, 3])
+    broadcast_to("broadcast_to_rank_increase_by_three_int8", S["int8"], [2, 3], [4, 2, 2, 3])
+    broadcast_to("broadcast_to_several_axes_f32", S["f32"], [2, 1, 3, 1], [2, 4, 3, 5])
+    broadcast_to("broadcast_to_last_axis_f32", S["f32"], [3, 4, 1], [3, 4, 6])
+    broadcast_to("broadcast_to_first_axis_int8", S["int8"], [1, 5, 4], [3, 5, 4])
+    broadcast_to("broadcast_to_6d_f32", S["f32"], [1, 2, 1, 3, 1, 2], [2, 2, 3, 3, 4, 2])
+    # Elements of 1, 2, 4 and 8 bytes.
+    broadcast_to("broadcast_to_int32", S["int32"], [1, 3, 1], [2, 3, 4])
+    broadcast_to("broadcast_to_int16", S["int16"], [2, 1, 2], [2, 3, 2])
+    broadcast_to("broadcast_to_uint8", S["uint8"], [1, 4], [3, 4])
+    broadcast_to("broadcast_to_int64", Spec("int64"), [2, 1, 2], [2, 2, 2])
+    # An int64 shape, a scalar input, and shapes that change nothing.
+    broadcast_to("broadcast_to_int64_shape_f32", S["f32"], [2, 1], [2, 5], shape_type=np.int64)
+    broadcast_to("broadcast_to_scalar_f32", S["f32"], [], [2, 3])
+    broadcast_to("broadcast_to_same_shape_int8", S["int8"], [2, 3, 4], [2, 3, 4])
+    broadcast_to("broadcast_to_empty_output_f32", S["f32"], [1, 3], [0, 3])
+
+
 def extra_cases():
     reduce_cases()
     layout_cases()
@@ -2188,6 +2230,7 @@ def extra_cases():
     transformer_cases()
     hybrid_cases()
     embedding_lookup_cases()
+    broadcast_to_cases()
 
 
 def op_cases():

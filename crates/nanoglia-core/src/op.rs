@@ -91,6 +91,7 @@ impl BuiltinOp {
     pub const HARD_SWISH: Self = Self(117);
     pub const SELECT_V2: Self = Self(123);
     pub const BATCH_MATMUL: Self = Self(126);
+    pub const BROADCAST_TO: Self = Self(130);
     pub const GELU: Self = Self(150);
 }
 
@@ -180,6 +181,7 @@ impl BuiltinOp {
             Self::AVERAGE_POOL_2D => "op-average-pool-2d",
             Self::BATCH_MATMUL => "op-batch-matmul",
             Self::BATCH_TO_SPACE_ND => "op-batch-to-space-nd",
+            Self::BROADCAST_TO => "op-broadcast-to",
             Self::CAST => "op-cast",
             Self::CONCATENATION => "op-concatenation",
             Self::CONV_2D => "op-conv-2d",
@@ -619,7 +621,7 @@ mod tests {
                 assert_eq!(f, expected, "{feature}");
             }
         }
-        assert_eq!(count, 68);
+        assert_eq!(count, 69);
         assert_eq!(BuiltinOp(-1).feature(), None);
         assert_eq!(BuiltinOp(210).feature(), None);
     }

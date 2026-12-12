@@ -26,6 +26,8 @@ mod activation;
 mod arg_min_max;
 #[cfg(feature = "op-batch-matmul")]
 mod batch_matmul;
+#[cfg(feature = "op-broadcast-to")]
+mod broadcast_to;
 #[cfg(feature = "op-cast")]
 mod cast;
 #[cfg(any(
@@ -236,6 +238,7 @@ impl RustKernels {
             );
             "op-pad" PAD, "op-padv2" PADV2 => kernels!(pad::PAD);
             "op-concatenation" CONCATENATION => kernels!(concat::CONCATENATION);
+            "op-broadcast-to" BROADCAST_TO => kernels!(broadcast_to::BROADCAST_TO);
             "op-transpose" TRANSPOSE => kernels!(transpose::TRANSPOSE);
             "op-slice" SLICE => kernels!(slice::SLICE);
             "op-strided-slice" STRIDED_SLICE => kernels!(slice::STRIDED_SLICE);
