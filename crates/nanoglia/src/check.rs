@@ -177,8 +177,8 @@ pub struct ModelReport {
     pub operators: usize,
     /// Number of operators without a kernel: those whose [`OperatorReport::kernel`] is an error.
     pub unsupported: usize,
-    /// What loading the model allocates, without pinned inputs
-    /// ([`LoadOptions::with_pinned_inputs`]), or the error
+    /// What loading the model allocates, with the options of the check
+    /// ([`Self::check_with_options`]; no pinned input otherwise), or the error
     /// [`Graph::load_with`](crate::Graph::load_with) returns: the one of the first operator no backend runs, or a reason that belongs to the
     /// model as a whole (a misaligned constant, a tensor consumed before it is produced,
     /// [`Target::Npu`] without any operator on an accelerator...).
@@ -203,7 +203,8 @@ impl ModelReport {
     ///
     /// When the operators cannot be walked at all: the bytes are not a TFLite model
     /// ([`Detail::UnknownEncoding`], [`Detail::MalformedModel`], [`Detail::UnsupportedSchema`]),
-    /// the model has several subgraphs ([`Detail::UnsupportedStructure`]), or `alloc` cannot
+    /// the model has several subgraphs and no single signature to select one
+    /// ([`Detail::UnsupportedStructure`]; see [`LoadOptions::with_signature`]), or `alloc` cannot
     /// lend the working memory ([`Detail::OutOfMemory`]). `visit` may have been called for the first operators. A model
     /// that parses but does not run is not an error: see [`Self::memory`].
     pub fn check_in<'m, A: Allocator, F: FnMut(&OperatorReport<'m>)>(
@@ -230,9 +231,33 @@ impl ModelReport {
         encoding: Encoding,
         target: Target,
         alloc: A,
+        visit: F,
+    ) -> Result<Self> {
+        Self::check_with_options(
+            registry,
+            builders,
+            encoding,
+            target,
+            LoadOptions::new(),
+            alloc,
+            visit,
+        )
+    }
+
+    /// Checks a model loaded with `options` ([`Graph::load_with_options`](crate::Graph::load_with_options)),
+    /// picking kernels from `registry`: the subgraph of the signature they name, and the memory
+    /// with their pinned inputs. See [`Self::check_in`]; a signature that the model does not
+    /// have is an error ([`crate::ErrorCode::NotFound`]).
+    pub fn check_with_options<'m, A: Allocator, F: FnMut(&OperatorReport<'m>)>(
+        registry: &Registry<'_>,
+        builders: &[&'m [u8]],
+        encoding: Encoding,
+        target: Target,
+        options: LoadOptions<'_>,
+        alloc: A,
         mut visit: F,
     ) -> Result<Self> {
-        let (_, subgraph) = graph::open(builders, encoding)?;
+        let subgraph = graph::open(builders, encoding, options)?.subgraph;
         let operators = subgraph.operator_count();
 
         // The largest prepared parameters, to prepare each kernel in turn in one buffer.
@@ -279,15 +304,8 @@ impl ModelReport {
         }
 
         // The sizes, computed as loading does; then what only preparing a kernel finds.
-        let memory = graph::measure(
-            registry,
-            target,
-            &subgraph,
-            LoadOptions::new(),
-            &working,
-            planning,
-        )
-        .and_then(|memory| first_error.map_or(Ok(memory), Err));
+        let memory = graph::measure(registry, target, &subgraph, options, &working, planning)
+            .and_then(|memory| first_error.map_or(Ok(memory), Err));
         Ok(Self {
             operators,
             unsupported,
