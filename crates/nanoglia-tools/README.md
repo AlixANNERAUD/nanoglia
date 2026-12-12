@@ -69,7 +69,7 @@ The check runs on your computer, not on the microcontroller:
 | `model` | `path` and size in `bytes` of the file. |
 | `backends` | The backends, in the order they are tried. |
 | `features` | `float`, `int16`, `single-rounding`: whether the tool was built with each. |
-| `signatures` | One object per signature of the model: `key`, `subgraph` (the index of the entry subgraph), `inputs` and `outputs` (the names, in the order of the model). Empty for a model without signatures. |
+| `signatures` | One object per signature of the model: `key`, `subgraph` (the index of the entry subgraph), `inputs` and `outputs` (the names that `Graph::input` and `Graph::output` give, in the order of the entry subgraph: the name of the signature, or the tensor name for an input or output that the signature does not name or names with an empty name). Empty for a model without signatures. |
 | `signature` | The key of the signature whose entry subgraph is checked, `null` when the check walks the only subgraph of the model without a signature. |
 | `pointer_bits` | Pointer width of the build the sizes come from. |
 | `passes` | Whether the exit status is 0. |

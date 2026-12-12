@@ -162,7 +162,10 @@ A signature names an entry point of a model: an entry subgraph, and
 names for its inputs and outputs. Exporters write `serving_default`, or
 `decode` and `prefill` for a language model. The check lists the
 signatures of a model above the table, with the names your application
-gives to `Graph::input_index` and `ExecutionContext::output_by_name`.
+gives to `Graph::input_index` and `ExecutionContext::output_by_name`, in
+the order of the inputs and outputs of the entry subgraph (the indices
+of `Graph::input`). An input that the signature does not name, or names
+with an empty name, keeps the name of its tensor.
 `--signature <KEY>` checks the entry subgraph of a signature, as
 `LoadOptions::with_signature` loads it:
 

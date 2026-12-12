@@ -328,16 +328,18 @@ fn wrong_arguments_and_unreadable_files_exit_with_2() {
 }
 
 /// A model with two subgraphs, each the entry of a signature: `decode` runs a
-/// `STABLEHLO_COMPOSITE` that calls subgraph 1, `prefill` runs `NEG`.
+/// `STABLEHLO_COMPOSITE` that calls subgraph 1, `prefill` runs `NEG`. The signature of
+/// `prefill` gives its input an empty name: the input keeps the name of its tensor.
 fn two_signatures() -> PathBuf {
     use flatbuffer::{Field, Value, finish, id, ints, s, table, tables};
-    let tensor = || {
+    let tensor = |name: &str| {
         vec![
             (id::tensor::SHAPE, ints(&[4])),
             (id::tensor::TYPE, Field::I8(0)),
+            (id::tensor::NAME, s(name)),
         ]
     };
-    let subgraph = |opcode: u32, options: Vec<(u16, Field)>| {
+    let subgraph = |opcode: u32, options: Vec<(u16, Field)>, prefix: &str| {
         let mut operator = vec![
             (id::operator::OPCODE_INDEX, Field::U32(opcode)),
             (id::operator::INPUTS, ints(&[0])),
@@ -348,13 +350,19 @@ fn two_signatures() -> PathBuf {
             operator.push((id::operator::BUILTIN_OPTIONS_2, table(options)));
         }
         vec![
-            (id::subgraph::TENSORS, tables(vec![tensor(), tensor()])),
+            (
+                id::subgraph::TENSORS,
+                tables(vec![
+                    tensor(&format!("{prefix}_x:0")),
+                    tensor(&format!("{prefix}_y:0")),
+                ]),
+            ),
             (id::subgraph::INPUTS, ints(&[0])),
             (id::subgraph::OUTPUTS, ints(&[1])),
             (id::subgraph::OPERATORS, tables(vec![operator])),
         ]
     };
-    let signature = |key: &str, entry: u32| {
+    let signature = |key: &str, entry: u32, input: &str| {
         let map = |name: &str, tensor: u32| {
             tables(vec![vec![
                 (id::tensor_map::NAME, s(name)),
@@ -362,7 +370,7 @@ fn two_signatures() -> PathBuf {
             ]])
         };
         vec![
-            (id::signature_def::INPUTS, map("tokens", 0)),
+            (id::signature_def::INPUTS, map(input, 0)),
             (id::signature_def::OUTPUTS, map("logits", 1)),
             (id::signature_def::SIGNATURE_KEY, s(key)),
             (id::signature_def::SUBGRAPH_INDEX, Field::U32(entry)),
@@ -387,12 +395,18 @@ fn two_signatures() -> PathBuf {
         ),
         (
             id::model::SUBGRAPHS,
-            tables(vec![subgraph(0, composite), subgraph(1, Vec::new())]),
+            tables(vec![
+                subgraph(0, composite, "decode"),
+                subgraph(1, Vec::new(), "prefill"),
+            ]),
         ),
         (id::model::BUFFERS, tables(vec![vec![]])),
         (
             id::model::SIGNATURE_DEFS,
-            tables(vec![signature("decode", 0), signature("prefill", 1)]),
+            tables(vec![
+                signature("decode", 0, "tokens"),
+                signature("prefill", 1, ""),
+            ]),
         ),
     ]));
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("two-signatures.tflite");
@@ -405,7 +419,7 @@ fn signatures_are_listed_and_checked() {
     let model = two_signatures();
     let model = model.to_str().unwrap();
     let decode = "signature decode: subgraph 0, inputs tokens; outputs logits\n";
-    let prefill = "signature prefill: subgraph 1, inputs tokens; outputs logits\n";
+    let prefill = "signature prefill: subgraph 1, inputs prefill_x:0; outputs logits\n";
 
     // Several signatures and none named: the check cannot choose.
     let (status, stdout, stderr) = nanoglia(&["check", model]);
@@ -441,7 +455,7 @@ fn signatures_are_listed_and_checked() {
         json["signatures"],
         serde_json::json!([
             {"key": "decode", "subgraph": 0, "inputs": ["tokens"], "outputs": ["logits"]},
-            {"key": "prefill", "subgraph": 1, "inputs": ["tokens"], "outputs": ["logits"]},
+            {"key": "prefill", "subgraph": 1, "inputs": ["prefill_x:0"], "outputs": ["logits"]},
         ])
     );
     let (_, json) = check_json(model, &[]);

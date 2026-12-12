@@ -2,6 +2,7 @@
 
 use crate::args::Backends;
 use nanoglia::core::backend::Backend;
+use nanoglia::core::le::LeSlice;
 use nanoglia::{
     Arena, DataType, Detail, Encoding, Error, ErrorCode, LoadOptions, MemoryBreakdown, ModelReport,
     OpCode, OperatorReport, Registry, SelectedKernel, Target, TensorDesc,
@@ -51,7 +52,8 @@ pub struct Signature {
     pub key: String,
     /// Index of the entry subgraph.
     pub subgraph: usize,
-    /// The names of the inputs and of the outputs, in the order of the model.
+    /// The names of the inputs and of the outputs, in the order of the entry subgraph (the
+    /// indices of `Graph::input` and `Graph::output`), as `Graph::input` names them.
     pub inputs: Vec<String>,
     pub outputs: Vec<String>,
 }
@@ -75,22 +77,47 @@ impl Signatures {
     }
 }
 
+/// The names of the tensors `list` of `subgraph`, as `Graph::input` gives them when the graph
+/// is loaded from a signature whose names are `maps`: the first name of the signature for the
+/// tensor if it is not empty, the name of the tensor otherwise. Names for tensors that are not
+/// in `list` are ignored.
+fn names(
+    subgraph: &nanoglia_tflite::SubGraph<'_>,
+    list: LeSlice<'_, i32>,
+    maps: &[nanoglia_tflite::TensorMap<'_>],
+) -> Vec<String> {
+    list.iter()
+        .map(|raw| {
+            let tensor = usize::try_from(raw).unwrap_or(usize::MAX);
+            let given = maps.iter().find(|map| map.tensor == tensor);
+            match given {
+                Some(map) if !map.name.is_empty() => map.name,
+                _ => subgraph.tensor(tensor).map_or("", |desc| desc.name),
+            }
+            .to_owned()
+        })
+        .collect()
+}
+
 /// The signatures of `model`, `None` if it is not a TFLite model.
 pub fn signatures(model: &[u8]) -> Option<Signatures> {
     let model = nanoglia_tflite::Model::parse(model).ok()?;
     let list = (0..model.signature_count())
         .filter_map(|i| model.signature(i).ok())
-        .map(|signature| Signature {
-            key: signature.key().to_owned(),
-            subgraph: signature.subgraph_index(),
-            inputs: (0..signature.input_count())
+        .filter_map(|signature| {
+            let entry = model.subgraph(signature.subgraph_index()).ok()?;
+            let inputs: Vec<_> = (0..signature.input_count())
                 .filter_map(|i| signature.input(i).ok())
-                .map(|map| map.name.to_owned())
-                .collect(),
-            outputs: (0..signature.output_count())
+                .collect();
+            let outputs: Vec<_> = (0..signature.output_count())
                 .filter_map(|i| signature.output(i).ok())
-                .map(|map| map.name.to_owned())
-                .collect(),
+                .collect();
+            Some(Signature {
+                key: signature.key().to_owned(),
+                subgraph: signature.subgraph_index(),
+                inputs: names(&entry, entry.inputs(), &inputs),
+                outputs: names(&entry, entry.outputs(), &outputs),
+            })
         })
         .collect();
     Some(Signatures {
