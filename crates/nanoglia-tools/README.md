@@ -39,6 +39,7 @@ nanoglia check [OPTIONS] <MODEL.tflite>
 | --- | --- |
 | `--backends <LIST>` | The backends of your firmware: a comma-separated list of `cmsis-nn`, `esp-nn` and `kernels`, the Cargo features of `nanoglia` with the same names. Default: `cmsis-nn,kernels`, the default features. They are tried in the order of `Registry::default()` (ESP-NN, CMSIS-NN, the Rust kernels), whatever the order of the list. |
 | `--ram <SIZE>` | RAM budget for the graph and one execution context, in bytes or with a binary suffix (`256k`, `1M`). The check fails when `MemoryRequirements::arena_bytes(1)` is larger. The model bytes are not counted: nanoglia borrows them where they are. |
+| `--signature <KEY>` | Check the entry subgraph of the signature with this key, as a firmware that loads this signature runs it. Without it, the check walks the only subgraph of the model, or the entry subgraph of the only signature of a model with several subgraphs. The output lists the signatures of the model in both cases. |
 | `--json` | One JSON document instead of the table. |
 | `-h`, `--help`; `-V`, `--version` | Help; version. |
 
@@ -46,11 +47,11 @@ nanoglia check [OPTIONS] <MODEL.tflite>
 | ---: | --- |
 | 0 | The model runs, and fits the budget if one is given. |
 | 1 | It does not: an operator has no kernel, the model cannot be loaded (not a TFLite model, several subgraphs and not exactly one signature...), or it needs more than the budget. |
-| 2 | Wrong arguments, or the file cannot be read (message on the standard error). |
+| 2 | Wrong arguments, a `--signature` key that the model does not have, or the file cannot be read (message on the standard error). |
 
 ## What is checked, and with what
 
-The tool calls `nanoglia::ModelReport::check_with`, which selects, plans and prepares the kernel of every operator as `Graph::load_with` does: a model that passes loads, given the memory. The verdict depends on what the firmware is built with, and the first lines of the output say what the tool used:
+The tool calls `nanoglia::ModelReport::check_with_options`, which selects, plans and prepares the kernel of every operator as `Graph::load_with_options` does: a model that passes loads, given the memory. The verdict depends on what the firmware is built with, and the first lines of the output say what the tool used:
 
 - **backends**: chosen at run time with `--backends`;
 - **features**: `float`, `int16`, `single-rounding`, `all-ops` and the `op-*` features (one per operator) are Cargo features of the tool, as they are features of `nanoglia`. `float`, `int16` and `all-ops` are on by default, like in `nanoglia`; for an int8-only firmware, run `cargo run -p nanoglia-tools --no-default-features --features all-ops -- check <MODEL.tflite>`. For a firmware built with some operators only, name its `op-*` features in place of `all-ops`: the other operators are then reported without a kernel.
@@ -68,6 +69,8 @@ The check runs on your computer, not on the microcontroller:
 | `model` | `path` and size in `bytes` of the file. |
 | `backends` | The backends, in the order they are tried. |
 | `features` | `float`, `int16`, `single-rounding`: whether the tool was built with each. |
+| `signatures` | One object per signature of the model: `key`, `subgraph` (the index of the entry subgraph), `inputs` and `outputs` (the names that `Graph::input` and `Graph::output` give, in the order of the entry subgraph: the name of the signature, or the tensor name for an input or output that the signature does not name or names with an empty name). Empty for a model without signatures. |
+| `signature` | The key of the signature whose entry subgraph is checked. `null` when the check walks the only subgraph of the model without a signature, and when the model has several subgraphs, no `--signature` is given, and the model has no signature or several (the model then does not load). |
 | `pointer_bits` | Pointer width of the build the sizes come from. |
 | `passes` | Whether the exit status is 0. |
 | `runs` | Whether the model loads. |

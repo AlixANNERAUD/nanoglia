@@ -6,6 +6,9 @@ use core::ptr;
 use nanoglia_c::*;
 use std::path::{Path, PathBuf};
 
+#[path = "../../nanoglia/tests/signature_models/mod.rs"]
+mod signature_models;
+
 fn testdata() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata")
 }
@@ -381,6 +384,8 @@ fn a_pinned_input_keeps_its_bytes() {
     let options = LoadOptions {
         pinned_inputs: pinned.as_ptr(),
         pinned_input_count: pinned.len(),
+        signature: ptr::null(),
+        signature_length: 0,
     };
     let mut scratch = vec![0u8; 64 * 1024];
     let mut needs = core::mem::MaybeUninit::<Memory>::uninit();
@@ -434,6 +439,8 @@ fn a_pinned_input_keeps_its_bytes() {
     let defaults = LoadOptions {
         pinned_inputs: ptr::null(),
         pinned_input_count: 0,
+        signature: ptr::null(),
+        signature_length: 0,
     };
     for options in [ptr::null(), &raw const defaults] {
         let mut sizes = core::mem::MaybeUninit::<Memory>::uninit();
@@ -459,6 +466,8 @@ fn a_pinned_input_keeps_its_bytes() {
     let options = LoadOptions {
         pinned_inputs: outside.as_ptr(),
         pinned_input_count: outside.len(),
+        signature: ptr::null(),
+        signature_length: 0,
     };
     // SAFETY: valid pointers and lengths.
     let status = unsafe {
@@ -475,6 +484,193 @@ fn a_pinned_input_keeps_its_bytes() {
     assert_eq!(status, Status::InvalidArgument);
     assert_eq!(report.detail, DetailKind::IndexOutOfRange);
     assert_eq!(report.index, 1);
+}
+
+/// Loads `model` with the signature `key` (none for `None`) in `memory`.
+fn load_signature(
+    model: &mut Buffer,
+    memory: &mut Buffer,
+    key: Option<&[u8]>,
+) -> Result<*mut Nanoglia, ErrorInfo> {
+    let options = LoadOptions {
+        pinned_inputs: ptr::null(),
+        pinned_input_count: 0,
+        signature: key.map_or(ptr::null(), |key| key.as_ptr().cast()),
+        signature_length: key.map_or(0, <[u8]>::len),
+    };
+    let mut nn = ptr::null_mut();
+    let mut report = error();
+    // SAFETY: valid pointers and lengths; the buffers outlive the handle.
+    let status = unsafe {
+        nanoglia_load_with_options(
+            model.ptr(),
+            model.len,
+            &options,
+            memory.ptr().cast(),
+            memory.len,
+            &mut nn,
+            &mut report,
+        )
+    };
+    assert_eq!(status, report.status);
+    if status == Status::Ok {
+        Ok(nn)
+    } else {
+        Err(report)
+    }
+}
+
+#[test]
+fn a_signature_names_the_inputs_and_outputs() {
+    // The model has one subgraph and the signature `serving_default`.
+    let mut model = Buffer::from(
+        &std::fs::read(testdata().join("mlperf-tiny/str_ww_ref_model.tflite")).unwrap(),
+    );
+    let mut memory = Buffer::zeroed(1 << 20, 0);
+    let mut index = usize::MAX;
+
+    // Not named: the names of the tensors, as before.
+    let nn = load_signature(&mut model, &mut memory, None).unwrap();
+    // SAFETY: a live handle, a name of 7 bytes, a writable index.
+    let status = unsafe { nanoglia_input_index(nn, c"input_1".as_ptr(), 7, &mut index) };
+    assert_eq!(status, Status::NotFound);
+    release(nn);
+
+    // Named: the names of the signature. The key needs no NUL.
+    let nn = load_signature(&mut model, &mut memory, Some(b"serving_default")).unwrap();
+    // SAFETY: as above.
+    unsafe {
+        assert_eq!(
+            nanoglia_input_index(nn, c"input_1".as_ptr(), 7, &mut index),
+            Status::Ok
+        );
+        assert_eq!(index, 0);
+        assert_eq!(
+            nanoglia_output_index(nn, c"dense".as_ptr(), 5, &mut index),
+            Status::Ok
+        );
+        assert_eq!(index, 0);
+    }
+    release(nn);
+
+    // A key the model does not have, or that is not UTF-8.
+    for key in [&b"decode"[..], b"serving", b"", b"\xff"] {
+        let report = load_signature(&mut model, &mut memory, Some(key)).unwrap_err();
+        assert_eq!(report.status, Status::NotFound, "{key:?}");
+        assert_eq!(report.detail, DetailKind::None);
+    }
+}
+
+/// The memory a model loaded with the signature `key` (none for `None`) needs, or the error.
+fn requirements_with_signature(
+    model: &mut Buffer,
+    key: Option<&[u8]>,
+) -> Result<Memory, ErrorInfo> {
+    let options = LoadOptions {
+        pinned_inputs: ptr::null(),
+        pinned_input_count: 0,
+        signature: key.map_or(ptr::null(), |key| key.as_ptr().cast()),
+        signature_length: key.map_or(0, <[u8]>::len),
+    };
+    let mut scratch = vec![0u8; 64 * 1024];
+    let mut needs = core::mem::MaybeUninit::<Memory>::uninit();
+    let mut report = error();
+    // SAFETY: valid pointers and lengths.
+    let status = unsafe {
+        nanoglia_memory_requirements_with_options(
+            model.ptr(),
+            model.len,
+            &options,
+            scratch.as_mut_ptr().cast(),
+            scratch.len(),
+            needs.as_mut_ptr(),
+            &mut report,
+        )
+    };
+    assert_eq!(status, report.status);
+    if status == Status::Ok {
+        // SAFETY: written on success.
+        Ok(unsafe { needs.assume_init() })
+    } else {
+        Err(report)
+    }
+}
+
+#[test]
+fn a_signature_selects_the_entry_subgraph() {
+    use signature_models::{ABS, NEG, graph, model, signature, signature_maps, subgraph};
+    // `decode` runs ABS in subgraph 0; `prefill` runs ABS then NEG in subgraph 1, which has one
+    // tensor and one operator more, so the two signatures need different sizes.
+    let bytes = model(
+        vec![
+            subgraph(["decode_x:0", "decode_y:0"], ABS, None),
+            graph(
+                &["prefill_x:0", "prefill_h:0", "prefill_y:0"],
+                &[0],
+                &[2],
+                &[(ABS, &[0], &[1]), (NEG, &[1], &[2])],
+            ),
+        ],
+        vec![
+            signature("decode", 0, "tokens", "logits"),
+            signature_maps("prefill", 1, &[("tokens", 0)], &[("logits", 2)]),
+        ],
+    );
+    let mut model = Buffer::from(&bytes);
+    let values = [-1.0f32, 2.0, -3.0, 4.0];
+    let mut sizes = Vec::new();
+    for (key, expected) in [
+        (&b"decode"[..], [1.0f32, 2.0, 3.0, 4.0]),
+        (b"prefill", [-1.0, -2.0, -3.0, -4.0]),
+    ] {
+        let needs = requirements_with_signature(&mut model, Some(key)).unwrap();
+        // The sizes computed with the signature are those of its entry subgraph: they are
+        // enough in a buffer one byte past an alignment boundary, and one byte less does not
+        // fit.
+        let mut memory = Buffer::zeroed(needs.memory_bytes, 1);
+        let nn = load_signature(&mut model, &mut memory, Some(key)).unwrap();
+        let mut index = usize::MAX;
+        // SAFETY: a live handle, names of 6 bytes, a writable index.
+        unsafe {
+            assert_eq!(
+                nanoglia_input_index(nn, c"tokens".as_ptr(), 6, &mut index),
+                Status::Ok
+            );
+            assert_eq!(index, 0);
+            assert_eq!(
+                nanoglia_output_index(nn, c"logits".as_ptr(), 6, &mut index),
+                Status::Ok
+            );
+            assert_eq!(index, 0);
+        }
+        let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        input(nn).copy_from_slice(&bytes);
+        // SAFETY: a live handle.
+        assert_eq!(unsafe { nanoglia_compute(nn, ptr::null_mut()) }, Status::Ok);
+        let result: Vec<f32> = output(nn)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&b| f32::from_le_bytes(b))
+            .collect();
+        assert_eq!(result, expected, "{key:?}");
+        release(nn);
+
+        let mut memory = Buffer::zeroed(needs.memory_bytes - 1, 1);
+        let report = load_signature(&mut model, &mut memory, Some(key)).unwrap_err();
+        assert_eq!(report.status, Status::TooLarge, "{key:?}");
+        sizes.push(needs);
+    }
+    assert!(sizes[1].graph_bytes > sizes[0].graph_bytes, "{sizes:?}");
+
+    // Without a signature, the model has two subgraphs and two signatures: none is selected.
+    let report = requirements_with_signature(&mut model, None).unwrap_err();
+    assert_eq!(report.status, Status::UnsupportedOperation);
+    assert_eq!(report.detail, DetailKind::UnsupportedStructure);
+    // A key the model does not have.
+    let report = requirements_with_signature(&mut model, Some(b"verify")).unwrap_err();
+    assert_eq!(report.status, Status::NotFound);
+    assert_eq!(report.detail, DetailKind::None);
 }
 
 #[test]
@@ -540,6 +736,8 @@ fn invalid_arguments() {
                 &LoadOptions {
                     pinned_inputs: ptr::null(),
                     pinned_input_count: 1,
+                    signature: ptr::null(),
+                    signature_length: 0,
                 },
                 s,
                 1024,
@@ -552,6 +750,52 @@ fn invalid_arguments() {
                 &LoadOptions {
                     pinned_inputs: ptr::null(),
                     pinned_input_count: 1,
+                    signature: ptr::null(),
+                    signature_length: 0,
+                },
+                memory.ptr().cast(),
+                memory.len,
+                &mut nn,
+                &mut report,
+            ),
+            // A length without a key.
+            nanoglia_memory_requirements_with_options(
+                m,
+                n,
+                &LoadOptions {
+                    pinned_inputs: ptr::null(),
+                    pinned_input_count: 0,
+                    signature: ptr::null(),
+                    signature_length: 6,
+                },
+                s,
+                1024,
+                sizes.as_mut_ptr(),
+                &mut report,
+            ),
+            nanoglia_load_with_options(
+                m,
+                n,
+                &LoadOptions {
+                    pinned_inputs: ptr::null(),
+                    pinned_input_count: 0,
+                    signature: ptr::null(),
+                    signature_length: 6,
+                },
+                memory.ptr().cast(),
+                memory.len,
+                &mut nn,
+                &mut report,
+            ),
+            // A key longer than any object.
+            nanoglia_load_with_options(
+                m,
+                n,
+                &LoadOptions {
+                    pinned_inputs: ptr::null(),
+                    pinned_input_count: 0,
+                    signature: c"decode".as_ptr(),
+                    signature_length: usize::MAX,
                 },
                 memory.ptr().cast(),
                 memory.len,

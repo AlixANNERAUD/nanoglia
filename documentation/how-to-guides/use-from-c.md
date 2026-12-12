@@ -366,6 +366,37 @@ nanoglia_load_with_options(model, sizeof model, &options, memory, sizeof memory,
 A pinned input shares its memory with no other tensor, so the context can
 be larger ([Memory](../reference/memory.md#pinned-inputs)).
 
+### Load a signature
+
+A model with several subgraphs, such as a language model exported with
+the signatures `decode` and `prefill`, runs one entry subgraph per
+handle. Name its signature in the options. The key needs no NUL
+character. Give the same `signature` to
+`nanoglia_memory_requirements_with_options()`: the entry subgraph
+changes the memory needed.
+
+```c
+nanoglia_load_options options = {0};
+options.signature = "decode";
+options.signature_length = 6;
+
+nanoglia_memory needs;
+nanoglia_memory_requirements_with_options(model, sizeof model, &options, memory, sizeof memory,
+                                          &needs, &error);
+nanoglia_load_with_options(model, sizeof model, &options, memory, sizeof memory, &nn, &error);
+```
+
+A null `signature` means no signature, and needs a `signature_length`
+of 0. A non-null `signature` with a `signature_length` of 0 is the
+empty key.
+
+The inputs and outputs then take the names of the signature in
+`nanoglia_input_index()` and `nanoglia_output_index()`. With a null
+`signature`, a model with one subgraph keeps the names of its tensors,
+and a model with several subgraphs loads its only signature, or fails
+if it has no signature or several. `nanoglia check` lists the signatures of a model
+([Check whether a model runs](check-whether-a-model-runs.md#models-with-signatures)).
+
 ## Errors
 
 Every function checks its pointers (null), its handle and its sizes, and
@@ -397,7 +428,7 @@ The statuses are the wasi-nn error codes, numbered from 1, after
 | `NANOGLIA_STATUS_INVALID_ENCODING` | The bytes are not a valid `.tflite` model (truncated, corrupted, another format) |
 | `NANOGLIA_STATUS_UNSUPPORTED_OPERATION` | No enabled backend supports an operator, a type or the structure of the model |
 | `NANOGLIA_STATUS_TOO_LARGE` | The memory buffer, or the scratch memory of `nanoglia_memory_requirements()`, is too small |
-| `NANOGLIA_STATUS_NOT_FOUND` | No input or output has the name given to `nanoglia_input_index()` or `nanoglia_output_index()` |
+| `NANOGLIA_STATUS_NOT_FOUND` | No input or output has the name given to `nanoglia_input_index()` or `nanoglia_output_index()`, or no signature has the key of `nanoglia_load_options` |
 | `NANOGLIA_STATUS_RUNTIME_ERROR` | A kernel library failed while computing (detail `NANOGLIA_DETAIL_BACKEND`, with its name and status) |
 | `NANOGLIA_STATUS_UNKNOWN` | An internal inconsistency, or a panic caught with `NANOGLIA_STD` |
 | `NANOGLIA_STATUS_TIMEOUT`, `NANOGLIA_STATUS_SECURITY` | Not returned yet |

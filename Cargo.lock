@@ -160,6 +160,7 @@ dependencies = [
  "nanoglia-cmsis-nn",
  "nanoglia-esp-nn",
  "nanoglia-kernels",
+ "nanoglia-tflite",
  "serde_json",
 ]
 

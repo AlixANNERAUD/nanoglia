@@ -9,6 +9,11 @@ use std::process::{Command, Output};
 
 const KWS: &str = "testdata/mlperf-tiny/kws_ref_model.tflite";
 
+#[path = "../../nanoglia/tests/signature_models/mod.rs"]
+mod signature_models;
+
+use signature_models::flatbuffer;
+
 fn repo(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -322,4 +327,340 @@ fn wrong_arguments_and_unreadable_files_exit_with_2() {
     let (status, stdout, _) = nanoglia(&["--version"]);
     assert_eq!(status, 0);
     assert_eq!(stdout, format!("nanoglia {}\n", env!("CARGO_PKG_VERSION")));
+}
+
+/// A model with two subgraphs, each the entry of a signature: `decode` runs a
+/// `STABLEHLO_COMPOSITE` that calls subgraph 1, `prefill` runs `NEG`. The signature of
+/// `prefill` gives its input an empty name: the input keeps the name of its tensor.
+fn two_signatures() -> PathBuf {
+    use flatbuffer::{Field, Value, finish, id, ints, s, table, tables};
+    let tensor = |name: &str| {
+        vec![
+            (id::tensor::SHAPE, ints(&[4])),
+            (id::tensor::TYPE, Field::I8(0)),
+            (id::tensor::NAME, s(name)),
+        ]
+    };
+    let subgraph = |opcode: u32, options: Vec<(u16, Field)>, prefix: &str| {
+        let mut operator = vec![
+            (id::operator::OPCODE_INDEX, Field::U32(opcode)),
+            (id::operator::INPUTS, ints(&[0])),
+            (id::operator::OUTPUTS, ints(&[1])),
+        ];
+        if !options.is_empty() {
+            operator.push((id::operator::BUILTIN_OPTIONS_2_TYPE, Field::U8(21)));
+            operator.push((id::operator::BUILTIN_OPTIONS_2, table(options)));
+        }
+        vec![
+            (
+                id::subgraph::TENSORS,
+                tables(vec![
+                    tensor(&format!("{prefix}_x:0")),
+                    tensor(&format!("{prefix}_y:0")),
+                ]),
+            ),
+            (id::subgraph::INPUTS, ints(&[0])),
+            (id::subgraph::OUTPUTS, ints(&[1])),
+            (id::subgraph::OPERATORS, tables(vec![operator])),
+        ]
+    };
+    let signature = |key: &str, entry: u32, input: &str| {
+        let map = |name: &str, tensor: u32| {
+            tables(vec![vec![
+                (id::tensor_map::NAME, s(name)),
+                (id::tensor_map::TENSOR_INDEX, Field::U32(tensor)),
+            ]])
+        };
+        vec![
+            (id::signature_def::INPUTS, map(input, 0)),
+            (id::signature_def::OUTPUTS, map("logits", 1)),
+            (id::signature_def::SIGNATURE_KEY, s(key)),
+            (id::signature_def::SUBGRAPH_INDEX, Field::U32(entry)),
+        ]
+    };
+    let opcode = |code: i32| {
+        vec![
+            (
+                id::opcode::DEPRECATED_BUILTIN_CODE,
+                Field::I8(code.min(127) as i8),
+            ),
+            (id::opcode::BUILTIN_CODE, Field::I32(code)),
+        ]
+    };
+    let composite = vec![(0, s("odml.rms_norm")), (1, Field::I32(1))];
+    let bytes = finish(&Value::Table(vec![
+        (id::model::VERSION, Field::U32(3)),
+        // STABLEHLO_COMPOSITE, NEG.
+        (
+            id::model::OPERATOR_CODES,
+            tables(vec![opcode(206), opcode(59)]),
+        ),
+        (
+            id::model::SUBGRAPHS,
+            tables(vec![
+                subgraph(0, composite, "decode"),
+                subgraph(1, Vec::new(), "prefill"),
+            ]),
+        ),
+        (id::model::BUFFERS, tables(vec![vec![]])),
+        (
+            id::model::SIGNATURE_DEFS,
+            tables(vec![
+                signature("decode", 0, "tokens"),
+                signature("prefill", 1, ""),
+            ]),
+        ),
+    ]));
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("two-signatures.tflite");
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+#[test]
+fn signatures_are_listed_and_checked() {
+    let model = two_signatures();
+    let model = model.to_str().unwrap();
+    let decode = "signature decode: subgraph 0, inputs tokens; outputs logits\n";
+    let prefill = "signature prefill: subgraph 1, inputs prefill_x:0; outputs logits\n";
+
+    // Several signatures and none named: the check cannot choose.
+    let (status, stdout, stderr) = nanoglia(&["check", model]);
+    assert_eq!((status, stderr.as_str()), (1, ""));
+    assert!(
+        stdout.contains(decode) && stdout.contains(prefill),
+        "{stdout}"
+    );
+    assert!(stdout.contains("DOES NOT RUN: unsupported structure: several subgraphs"));
+    assert!(stdout.contains("--signature"));
+
+    // The composite operator of `decode` has no kernel.
+    let (status, stdout, _) = nanoglia(&["check", model, "--signature", "decode"]);
+    assert_eq!(status, 1);
+    assert!(
+        stdout.contains("signature decode (checked): subgraph 0"),
+        "{stdout}"
+    );
+    assert!(stdout.contains(prefill), "{stdout}");
+    assert!(stdout.contains("STABLEHLO_COMPOSITE v1"), "{stdout}");
+    assert!(stdout.contains("DOES NOT RUN: 1 of 1 operators has no kernel"));
+
+    let (status, stdout, _) = nanoglia(&["check", model, "--signature=prefill"]);
+    assert_eq!(status, 0, "{stdout}");
+    assert!(stdout.contains("signature prefill (checked)"), "{stdout}");
+    assert!(stdout.contains(" NEG v1 "), "{stdout}");
+    assert!(stdout.contains("RUNS: 1 of 1 operators have a kernel."));
+
+    let (status, json) = check_json(model, &["--signature", "prefill"]);
+    assert_eq!(status, 0);
+    assert_eq!(json["signature"], "prefill");
+    assert_eq!(
+        json["signatures"],
+        serde_json::json!([
+            {"key": "decode", "subgraph": 0, "inputs": ["tokens"], "outputs": ["logits"]},
+            {"key": "prefill", "subgraph": 1, "inputs": ["prefill_x:0"], "outputs": ["logits"]},
+        ])
+    );
+    let (_, json) = check_json(model, &[]);
+    assert_eq!(json["signature"], Value::Null);
+    assert_eq!(json["error"]["code"], "unsupported-operation");
+
+    // A model without signatures lists none.
+    let (_, json) = check_json(KWS, &[]);
+    assert_eq!(json["signatures"], serde_json::json!([]));
+    assert_eq!(json["signature"], Value::Null);
+
+    // A key the model does not have is a wrong argument.
+    let (status, stdout, stderr) = nanoglia(&["check", model, "--signature", "verify"]);
+    assert_eq!((status, stdout.as_str()), (2, ""));
+    assert!(
+        stderr.ends_with(": no signature `verify` (the model has decode, prefill)\n"),
+        "{stderr}"
+    );
+    let kws = repo(KWS);
+    let (status, _, stderr) = nanoglia(&["check", kws.to_str().unwrap(), "--signature", "x"]);
+    assert_eq!(status, 2);
+    assert!(stderr.ends_with("(the model has none)\n"), "{stderr}");
+}
+
+/// Writes `bytes` to a file named `name` in the directory of the test files, and returns its path.
+fn write_model(name: &str, bytes: &[u8]) -> PathBuf {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+#[test]
+fn the_only_signature_of_several_subgraphs_is_checked() {
+    use signature_models::{ABS, NEG, model, signature, subgraph};
+    let model = write_model(
+        "one-signature.tflite",
+        &model(
+            vec![
+                subgraph(["x:0", "y:0"], ABS, None),
+                subgraph(["prefill_x:0", "prefill_y:0"], NEG, None),
+            ],
+            vec![signature("prefill", 1, "tokens", "logits")],
+        ),
+    );
+    let model = model.to_str().unwrap();
+    let (status, json) = check_json(model, &[]);
+    assert_eq!(status, 0);
+    assert_eq!(json["signature"], "prefill");
+    let (status, stdout, _) = nanoglia(&["check", model]);
+    assert_eq!(status, 0, "{stdout}");
+    assert!(
+        stdout.contains("signature prefill (checked): subgraph 1, inputs tokens; outputs logits\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains(" NEG v1 "), "{stdout}");
+}
+
+#[test]
+fn signature_names_follow_the_order_of_the_subgraph() {
+    use signature_models::{ABS, ADD, graph, model, signature_maps, subgraph};
+    let model = write_model(
+        "signature-names.tflite",
+        &model(
+            vec![
+                // The signature lists the inputs in the opposite order of the subgraph.
+                graph(
+                    &["a:0", "b:0", "y:0"],
+                    &[0, 1],
+                    &[2],
+                    &[(ADD, &[0, 1], &[2])],
+                ),
+                // The output has an empty name in the signature and in its tensor.
+                subgraph(["x:0", ""], ABS, None),
+            ],
+            vec![
+                signature_maps("sum", 0, &[("second", 1), ("first", 0)], &[("total", 2)]),
+                signature_maps("abs", 1, &[("value", 0)], &[("", 1)]),
+            ],
+        ),
+    );
+    let model = model.to_str().unwrap();
+    let (status, json) = check_json(model, &["--signature", "sum"]);
+    assert_eq!(status, 0);
+    assert_eq!(
+        json["signatures"],
+        serde_json::json!([
+            {"key": "sum", "subgraph": 0, "inputs": ["first", "second"], "outputs": ["total"]},
+            {"key": "abs", "subgraph": 1, "inputs": ["value"], "outputs": [""]},
+        ])
+    );
+    let (status, stdout, _) = nanoglia(&["check", model, "--signature", "abs"]);
+    assert_eq!(status, 0, "{stdout}");
+    assert!(
+        stdout.contains("signature sum: subgraph 0, inputs first, second; outputs total\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("signature abs (checked): subgraph 1, inputs value; outputs \"\"\n"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn duplicate_and_empty_keys() {
+    use signature_models::{ABS, NEG, model, signature, subgraph};
+    let model = write_model(
+        "duplicate-keys.tflite",
+        &model(
+            vec![
+                subgraph(["x:0", "y:0"], ABS, None),
+                subgraph(["prefill_x:0", "prefill_y:0"], NEG, None),
+            ],
+            vec![
+                signature("same", 0, "tokens", "logits"),
+                signature("same", 1, "tokens", "logits"),
+                signature("", 1, "tokens", "logits"),
+            ],
+        ),
+    );
+    let model = model.to_str().unwrap();
+    // The library loads the first signature with the key: only that one is marked.
+    let (status, stdout, _) = nanoglia(&["check", model, "--signature", "same"]);
+    assert_eq!(status, 0, "{stdout}");
+    assert_eq!(stdout.matches("(checked)").count(), 1, "{stdout}");
+    assert!(
+        stdout.contains("signature same (checked): subgraph 0, "),
+        "{stdout}"
+    );
+    assert!(stdout.contains("signature same: subgraph 1, "), "{stdout}");
+    assert!(stdout.contains(" ABS v1 "), "{stdout}");
+    // The empty key is a key, shown as `""`.
+    assert!(stdout.contains("signature \"\": subgraph 1, "), "{stdout}");
+    let (status, stdout, _) = nanoglia(&["check", model, "--signature", ""]);
+    assert_eq!(status, 0, "{stdout}");
+    assert!(
+        stdout.contains("signature \"\" (checked): subgraph 1, "),
+        "{stdout}"
+    );
+
+    let (status, stdout, stderr) = nanoglia(&["check", model, "--signature", "verify"]);
+    assert_eq!((status, stdout.as_str()), (2, ""));
+    assert!(
+        stderr.ends_with(": no signature `verify` (the model has same, same, \"\")\n"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn signature_errors_of_other_files() {
+    // A file that is not a model has no signatures: the check fails as without `--signature`.
+    let not_a_model = write_model("not-a-model-signature.tflite", b"not a model");
+    let not_a_model = not_a_model.to_str().unwrap();
+    let (status, stdout, stderr) = nanoglia(&["check", not_a_model, "--signature", "decode"]);
+    assert_eq!((status, stderr.as_str()), (1, ""));
+    assert!(stdout.contains("not a TensorFlow Lite model"), "{stdout}");
+
+    // An unknown key with `--json` is a wrong argument too: no JSON document.
+    let signed = two_signatures();
+    let (status, stdout, stderr) = nanoglia(&[
+        "check",
+        signed.to_str().unwrap(),
+        "--json",
+        "--signature",
+        "verify",
+    ]);
+    assert_eq!((status, stdout.as_str()), (2, ""));
+    assert!(stderr.contains("no signature `verify`"), "{stderr}");
+
+    // The hint to name a signature is only given for a model with signatures.
+    let (_, json) = check_json(signed.to_str().unwrap(), &[]);
+    let message = json["error"]["message"].as_str().unwrap();
+    assert!(
+        message.ends_with("(choose a signature with --signature)"),
+        "{message}"
+    );
+    use signature_models::{ABS, graph, model, signature_maps, subgraph};
+    let subgraphs = || {
+        vec![
+            subgraph(["x:0", "y:0"], ABS, None),
+            // No output: the signature line says `(none)`.
+            graph(&["z:0"], &[0], &[], &[]),
+        ]
+    };
+    let unsigned = write_model("two-subgraphs.tflite", &model(subgraphs(), Vec::new()));
+    let (status, json) = check_json(unsigned.to_str().unwrap(), &[]);
+    assert_eq!(status, 1);
+    let message = json["error"]["message"].as_str().unwrap();
+    assert!(message.starts_with("unsupported structure: "), "{message}");
+    assert!(!message.contains("--signature"), "{message}");
+
+    let empty = write_model(
+        "no-outputs.tflite",
+        &model(
+            subgraphs(),
+            vec![
+                signature_maps("abs", 0, &[], &[]),
+                signature_maps("empty", 1, &[], &[]),
+            ],
+        ),
+    );
+    let (_, stdout, _) = nanoglia(&["check", empty.to_str().unwrap()]);
+    assert!(
+        stdout.contains("signature empty: subgraph 1, inputs z:0; outputs (none)\n"),
+        "{stdout}"
+    );
 }

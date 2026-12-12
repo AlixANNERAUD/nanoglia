@@ -19,6 +19,9 @@ Options:
       --ram <SIZE>       RAM budget for the graph and one execution context
                          (bytes, or with a binary suffix: 256k, 1M): the check
                          fails if they do not fit
+      --signature <KEY>  Check the entry subgraph of the signature with this
+                         key, as a firmware that loads this signature runs
+                         it. The output lists the signatures of the model
       --json             Print one JSON document instead of the table
   -h, --help             Print this help
   -V, --version          Print the version
@@ -94,6 +97,8 @@ pub struct Check {
     pub backends: Backends,
     /// RAM budget in bytes.
     pub ram: Option<usize>,
+    /// The key of the signature to check.
+    pub signature: Option<String>,
 }
 
 /// What the command line asks for.
@@ -128,6 +133,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
     let mut json = false;
     let mut backends = Backends::default();
     let mut ram = None;
+    let mut signature = None;
     while let Some(arg) = args.next() {
         let Some(text) = arg.to_str() else {
             // Only a path may hold bytes that are not UTF-8.
@@ -153,6 +159,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
             "--json" => json = true,
             "--backends" => backends = Backends::parse(&value(name)?)?,
             "--ram" => ram = Some(parse_size(&value(name)?)?),
+            "--signature" => signature = Some(value(name)?),
             option if option.starts_with('-') && option.len() > 1 => {
                 return Err(format!("unknown option `{option}`"));
             }
@@ -165,6 +172,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
             json,
             backends,
             ram,
+            signature,
         })),
         (Some("check"), None) => Err("`check` needs the path of a model".to_owned()),
         (Some(other), _) => Err(format!("unknown command `{other}` (expected `check`)")),
@@ -220,6 +228,7 @@ mod tests {
                 json: false,
                 backends: Backends::default(),
                 ram: None,
+                signature: None,
             }))
         );
         let Ok(Command::Check(check)) = parse_str(&[
@@ -229,9 +238,11 @@ mod tests {
             "--ram",
             "64k",
             "--json",
+            "--signature=decode",
         ]) else {
             panic!("not a check");
         };
+        assert_eq!(check.signature.as_deref(), Some("decode"));
         assert_eq!(check.backends.names(), ["esp-nn", "kernels"]);
         assert_eq!(check.ram, Some(65536));
         assert!(check.json);
@@ -251,6 +262,7 @@ mod tests {
             &["check", "a.tflite", "--backends", "tflm"],
             &["check", "a.tflite", "--backends", ""],
             &["check", "a.tflite", "--fast"],
+            &["check", "a.tflite", "--signature"],
         ] {
             assert!(parse_str(bad).is_err(), "{bad:?}");
         }
