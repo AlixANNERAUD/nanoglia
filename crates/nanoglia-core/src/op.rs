@@ -16,6 +16,7 @@ impl BuiltinOp {
     pub const DEPTHWISE_CONV_2D: Self = Self(4);
     pub const DEPTH_TO_SPACE: Self = Self(5);
     pub const DEQUANTIZE: Self = Self(6);
+    pub const EMBEDDING_LOOKUP: Self = Self(7);
     pub const FLOOR: Self = Self(8);
     pub const FULLY_CONNECTED: Self = Self(9);
     pub const L2_NORMALIZATION: Self = Self(11);
@@ -186,6 +187,7 @@ impl BuiltinOp {
             Self::DEPTH_TO_SPACE => "op-depth-to-space",
             Self::DEQUANTIZE => "op-dequantize",
             Self::DIV => "op-div",
+            Self::EMBEDDING_LOOKUP => "op-embedding-lookup",
             Self::EQUAL => "op-equal",
             Self::EXP => "op-exp",
             Self::EXPAND_DIMS => "op-expand-dims",
@@ -617,7 +619,7 @@ mod tests {
                 assert_eq!(f, expected, "{feature}");
             }
         }
-        assert_eq!(count, 67);
+        assert_eq!(count, 68);
         assert_eq!(BuiltinOp(-1).feature(), None);
         assert_eq!(BuiltinOp(210).feature(), None);
     }

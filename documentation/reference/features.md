@@ -19,7 +19,7 @@ Default features: `cmsis-nn`, `kernels`, `float`, `int16`, `all-ops`.
 | `single-rounding` | no | Requantizes with a single rounding (`TFLITE_SINGLE_ROUNDING`) in every crate, CMSIS-NN included (`CMSIS_NN_USE_SINGLE_ROUNDING`), instead of the double rounding of TensorFlow Lite Micro, CMSIS-NN and the TFLite reference kernels. Results then differ from the golden data by design ([Bit-exactness](../explanation/bit-exactness.md#single-and-double-rounding)). |
 | `defmt` | no | `defmt::Format` for `Error`, `ErrorCode`, `Detail`, `DataType`, `Dims`, `BuiltinOp`, `Padding`, `Activation` and `BackendKind`. Forwards `nanoglia-core/defmt`. |
 | `all-ops` | yes | Every operator: all the `op-*` features ([Operator features](#operator-features)). |
-| `op-*` (67 features) | yes, through `all-ops` | The kernels of one operator, in every enabled backend that has some: `op-conv-2d` for `CONV_2D`. Without the feature of an operator, no backend claims it. |
+| `op-*` (68 features) | yes, through `all-ops` | The kernels of one operator, in every enabled backend that has some: `op-conv-2d` for `CONV_2D`. Without the feature of an operator, no backend claims it. |
 
 `float` and `int16` only stop the backends from offering kernels: the
 code that is no longer reachable is dropped by the linker. Some f32 and
@@ -130,6 +130,7 @@ op-features` builds and tests each feature alone
 | `DEPTH_TO_SPACE` | `op-depth-to-space` | `nanoglia-kernels` |
 | `DEQUANTIZE` | `op-dequantize` | `nanoglia-kernels` |
 | `DIV` | `op-div` | `nanoglia-kernels` |
+| `EMBEDDING_LOOKUP` | `op-embedding-lookup` | `nanoglia-kernels` |
 | `EQUAL` | `op-equal` | `nanoglia-kernels` |
 | `EXP` | `op-exp` | `nanoglia-kernels` |
 | `EXPAND_DIMS` | `op-expand-dims` | `nanoglia-kernels` |
@@ -224,7 +225,7 @@ or Helium flags of the Arm target.
 | `float` | yes (off through `nanoglia` unless its `float` is on) | The f32 kernels listed for `nanoglia/float`. |
 | `int16` | yes (off through `nanoglia` unless its `int16` is on) | `rust/fully_connected_16x8`, `rust/softmax_i16`, `rust/logistic_i16` and `rust/tanh_i16`. |
 | `single-rounding` | no | `nanoglia-core/single-rounding`. |
-| `all-ops` | yes (off through `nanoglia` unless its `all-ops` is on) | The 67 `op-*` features of the crate. |
+| `all-ops` | yes (off through `nanoglia` unless its `all-ops` is on) | The 68 `op-*` features of the crate. |
 | `op-*` | yes, through `all-ops` | The kernels of one operator, every operator of [Operator features](#operator-features). `RustKernels::has_operator` tells whether one is on. |
 
 ## nanoglia-esp-nn

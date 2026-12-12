@@ -87,6 +87,14 @@ resolver registers `STRIDED_SLICE` versions 1 to 4 only, all with the same
 kernel: the ellipsis, new-axis and offset cases declare version 4 instead of
 the 6 or 8 a converter would write.
 
+`EMBEDDING_LOOKUP` has cases of the row copy (`embedding_lookup_f32`, `_int32`,
+`_int8`, a rank-3 table, one index) and of the hybrid lookup, which dequantizes an
+int8 or uint8 table to float32 (`embedding_lookup_hybrid_*`, per tensor and per row, with
+a rank-3 table). The indices repeat and reach the first and the last row. They all have
+tolerance 0. LiteRT reads a uint8 table through `int8_t` pointers, so the uint8 cases hold
+values above 127 that come out negative: nanoglia does the same. LiteRT fails on an index
+outside the table, so no case has one: the unit tests of `nanoglia-kernels` check it.
+
 The vision operators:
 
 - `ARG_MAX` / `ARG_MIN` (`_f32`, `_int8`, `_uint8`, `_int32` inputs; LiteRT
@@ -175,7 +183,7 @@ Operators covered: `CONV_2D`, `DEPTHWISE_CONV_2D`, `FULLY_CONNECTED`,
 `AVERAGE_POOL_2D`, `MAX_POOL_2D`, `SOFTMAX`, `ADD`, `SUB`, `MUL`, `MAXIMUM`,
 `MINIMUM`, `RESHAPE`, `PAD`, `MEAN`, `LOGISTIC`, `TANH`, `RELU`, `RELU6`,
 `CONCATENATION`, `QUANTIZE`, `DEQUANTIZE`, `TRANSPOSE`, `SLICE`, `STRIDED_SLICE`,
-`GATHER`, `SPLIT`, `SPLIT_V`, `ARG_MAX`, `ARG_MIN`, `RESIZE_NEAREST_NEIGHBOR`,
+`GATHER`, `EMBEDDING_LOOKUP`, `SPLIT`, `SPLIT_V`, `ARG_MAX`, `ARG_MIN`, `RESIZE_NEAREST_NEIGHBOR`,
 `RESIZE_BILINEAR`, `TRANSPOSE_CONV`, `SUM`, `REDUCE_MAX`, `REDUCE_MIN`, `PACK`, `UNPACK`,
 `SPACE_TO_DEPTH`, `DEPTH_TO_SPACE`, `SPACE_TO_BATCH_ND`, `BATCH_TO_SPACE_ND`, `PRELU`, `ABS`, `NEG`, `SQRT`,
 `RSQRT`, `EXP`, `LOG`, `DIV`, `SQUARED_DIFFERENCE`, `EQUAL`, `NOT_EQUAL`, `LESS`,

@@ -61,6 +61,8 @@ def expected_kernel(name: str) -> str | None:
     case = name.removeprefix("ops/")
     if case.startswith("fully_connected_hybrid_"):
         return "rust/fully_connected_hybrid"
+    if case.startswith("embedding_lookup_hybrid_"):
+        return "rust/embedding_lookup_hybrid"
     if not case.endswith("_int16"):
         return None
     kernels = [

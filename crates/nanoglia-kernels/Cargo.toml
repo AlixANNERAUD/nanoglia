@@ -26,7 +26,8 @@ single-rounding = ["nanoglia-core/single-rounding"]
 all-ops = [
   "op-abs", "op-add", "op-arg-max", "op-arg-min", "op-average-pool-2d", "op-batch-matmul",
   "op-batch-to-space-nd", "op-cast", "op-concatenation", "op-conv-2d", "op-depthwise-conv-2d",
-  "op-depth-to-space", "op-dequantize", "op-div", "op-equal", "op-exp", "op-expand-dims",
+  "op-depth-to-space", "op-dequantize", "op-div", "op-embedding-lookup", "op-equal", "op-exp",
+  "op-expand-dims",
   "op-fully-connected", "op-gather", "op-gelu", "op-greater", "op-greater-equal", "op-hard-swish",
   "op-l2-normalization", "op-leaky-relu", "op-less", "op-less-equal", "op-log", "op-logistic",
   "op-maximum", "op-max-pool-2d", "op-mean", "op-minimum", "op-mul", "op-neg", "op-not-equal",
@@ -54,6 +55,7 @@ op-depthwise-conv-2d = []
 op-depth-to-space = []
 op-dequantize = []
 op-div = []
+op-embedding-lookup = []
 op-equal = []
 op-exp = []
 op-expand-dims = []

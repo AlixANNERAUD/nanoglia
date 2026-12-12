@@ -224,6 +224,9 @@ operators: the largest scratch any kernel asks for.
 A hybrid `FULLY_CONNECTED` (f32 activations, int8 weights) with
 per-channel weights keeps one f32 scale per output channel in item 5 of
 the graph block, and asks for one input row of scratch (`depth` bytes).
+A hybrid `EMBEDDING_LOOKUP` (int8 or uint8 table, f32 output) with one scale per
+row of the table keeps one f32 scale per row in item 5 of the graph block, and
+asks for no scratch.
 
 `ModelReport` reports these sizes for a model without loading it, as a
 `MemoryBreakdown`

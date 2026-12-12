@@ -62,6 +62,8 @@ mod eigen;
     feature = "op-squared-difference"
 ))]
 mod elementwise;
+#[cfg(feature = "op-embedding-lookup")]
+mod embedding;
 #[cfg(feature = "op-fully-connected")]
 mod fully_connected;
 #[cfg(feature = "op-gather")]
@@ -237,6 +239,11 @@ impl RustKernels {
             "op-transpose" TRANSPOSE => kernels!(transpose::TRANSPOSE);
             "op-slice" SLICE => kernels!(slice::SLICE);
             "op-strided-slice" STRIDED_SLICE => kernels!(slice::STRIDED_SLICE);
+            "op-embedding-lookup" EMBEDDING_LOOKUP => kernels!(
+                embedding::EMBEDDING_LOOKUP,
+                #[cfg(feature = "float")]
+                embedding::EMBEDDING_LOOKUP_HYBRID
+            );
             "op-gather" GATHER => kernels!(gather::GATHER);
             "op-split" SPLIT, "op-split-v" SPLIT_V => kernels!(split::SPLIT);
             "op-arg-max" ARG_MAX, "op-arg-min" ARG_MIN => kernels!(arg_min_max::ARG_MIN_MAX);
