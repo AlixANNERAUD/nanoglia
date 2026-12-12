@@ -498,10 +498,14 @@ four more cases:
   plans its memory from the shapes of the model.
 - A rank above 6, the limit of every nanoglia tensor. The reference kernel
   of LiteRT has no limit.
-- A negative value in the shape. LiteRT lets it pass when the input
-  dimension is 1 and then fails to resize the output.
+- An output tensor whose declared shape differs from the shape tensor.
+  LiteRT resizes the output from the shape tensor and ignores the declared
+  shape; nanoglia plans its memory from the declared shapes.
 - An int64 value that does not fit in an int32. LiteRT keeps its low 32
   bits.
+
+A negative value in the shape is refused, as LiteRT refuses it when it
+resizes the output.
 
 The copy is the strided copy of `TRANSPOSE` and `SLICE`, with a step of 0 on
 each repeated axis. It needs no scratch memory and 64 bytes of persistent

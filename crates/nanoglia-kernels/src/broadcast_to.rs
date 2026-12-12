@@ -12,15 +12,18 @@
 //!   of nanoglia are static.
 //! - The rank is at most `MAX_RANK`, the limit of every nanoglia tensor.
 //! - The value of an int64 shape must fit in an int32. LiteRT keeps the low 32 bits.
-//! - A negative value in the shape is refused. LiteRT lets a negative value pass when the input
-//!   dimension is 1 and then fails to resize the output.
+//! - The output tensor of the model must have the shape that the shape tensor gives. LiteRT
+//!   resizes the output from the shape tensor and ignores its declared shape; nanoglia plans its
+//!   memory from the declared shapes.
+//!
+//! A negative value in the shape is refused, as LiteRT refuses it when it resizes the output.
 
 use crate::strided::{StridedCopy, row_major_strides, strided_eval};
 use crate::util::{
     constant, elements, expect_arity, fixed_kernel, input, output, read_index, shape_mismatch,
     unsupported, unsupported_type,
 };
-use nanoglia_core::{MAX_RANK, OpDesc, Result};
+use nanoglia_core::{DataType, MAX_RANK, OpDesc, Result};
 
 fn params(op: &OpDesc<'_, '_>) -> Result<StridedCopy> {
     expect_arity(op, 2, 1)?;
@@ -31,6 +34,9 @@ fn params(op: &OpDesc<'_, '_>) -> Result<StridedCopy> {
         return Err(unsupported_type(output));
     }
     let size = input.dtype.size().ok_or_else(|| unsupported_type(input))?;
+    if !matches!(shape.dtype, DataType::I32 | DataType::I64) {
+        return Err(unsupported_type(shape));
+    }
     let shape_len = match shape.dims.as_slice() {
         &[len] => len,
         _ => return Err(shape_mismatch(shape)),
