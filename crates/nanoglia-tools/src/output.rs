@@ -43,12 +43,42 @@ impl Outcome<'_> {
         self.runs() && self.fits() != Some(false)
     }
 
-    /// The key of the signature the check walks, if it walks one.
-    pub fn checked_signature(&self) -> Option<&str> {
-        self.signatures
-            .selected(self.args.signature.as_deref())
-            .map(|signature| signature.key.as_str())
+    /// The position in the list of signatures of the one the check walks, if it walks one.
+    pub fn checked_signature(&self) -> Option<usize> {
+        self.signatures.selected(self.args.signature.as_deref())
     }
+
+    /// Why the model does not load or does not fit, with a hint where the command line can
+    /// change the result: `--signature` for a model with signatures and none named.
+    fn explain_model(&self, error: Error) -> String {
+        let text = explain(error);
+        if error.detail == Detail::UnsupportedStructure
+            && self.args.signature.is_none()
+            && !self.signatures.list.is_empty()
+        {
+            format!("{text} (choose a signature with --signature)")
+        } else {
+            text
+        }
+    }
+}
+
+/// A signature key for the text output: `""` for the empty key, which would be invisible.
+pub fn key_text(key: &str) -> &str {
+    if key.is_empty() { "\"\"" } else { key }
+}
+
+/// A list of input or output names for the text output: `(none)` for an empty list, and `""`
+/// for an empty name.
+fn names_text(names: &[String]) -> String {
+    if names.is_empty() {
+        return "(none)".to_owned();
+    }
+    names
+        .iter()
+        .map(|name| key_text(name))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The Cargo features this build checks with, besides the backends. Without `all-ops`, the tool
@@ -135,19 +165,20 @@ pub fn text(outcome: &Outcome<'_>) -> String {
         args.model.display(),
         outcome.model_bytes
     );
-    for signature in &outcome.signatures.list {
+    let checked = outcome.checked_signature();
+    for (position, signature) in outcome.signatures.list.iter().enumerate() {
         let _ = writeln!(
             out,
             "signature {}{}: subgraph {}, inputs {}; outputs {}",
-            signature.key,
-            if outcome.checked_signature() == Some(signature.key.as_str()) {
+            key_text(&signature.key),
+            if checked == Some(position) {
                 " (checked)"
             } else {
                 ""
             },
             signature.subgraph,
-            signature.inputs.join(", "),
-            signature.outputs.join(", "),
+            names_text(&signature.inputs),
+            names_text(&signature.outputs),
         );
     }
     let _ = writeln!(
@@ -165,7 +196,7 @@ pub fn text(outcome: &Outcome<'_>) -> String {
     let report = match &outcome.report {
         Ok(report) => report,
         Err(error) => {
-            let _ = writeln!(out, "DOES NOT RUN: {}", explain(*error));
+            let _ = writeln!(out, "DOES NOT RUN: {}", outcome.explain_model(*error));
             return out;
         }
     };
@@ -289,7 +320,7 @@ pub fn text(outcome: &Outcome<'_>) -> String {
             );
         }
         Err(error) => {
-            let _ = writeln!(out, "DOES NOT RUN: {}", explain(error));
+            let _ = writeln!(out, "DOES NOT RUN: {}", outcome.explain_model(error));
         }
     }
     out
@@ -326,10 +357,14 @@ fn option(value: Option<String>) -> String {
 }
 
 fn error_json(error: Error) -> String {
+    error_json_with(error, explain(error))
+}
+
+fn error_json_with(error: Error, message: String) -> String {
     format!(
         "{{\"code\": {}, \"message\": {}}}",
         string(code_name(error.code)),
-        string(&explain(error))
+        string(&message)
     )
 }
 
@@ -433,7 +468,12 @@ pub fn json(outcome: &Outcome<'_>) -> String {
     field("signatures", array(signatures), false);
     field(
         "signature",
-        option(outcome.checked_signature().map(string)),
+        option(
+            outcome
+                .checked_signature()
+                .and_then(|position| outcome.signatures.list.get(position))
+                .map(|signature| string(&signature.key)),
+        ),
         false,
     );
     field("pointer_bits", usize::BITS.to_string(), false);
@@ -444,7 +484,11 @@ pub fn json(outcome: &Outcome<'_>) -> String {
         option(report.map(|report| report.unsupported.to_string())),
         false,
     );
-    field("error", option(model_error.map(error_json)), false);
+    field(
+        "error",
+        option(model_error.map(|error| error_json_with(error, outcome.explain_model(error)))),
+        false,
+    );
     field("memory", option(memory), false);
     field(
         "ram_budget_bytes",

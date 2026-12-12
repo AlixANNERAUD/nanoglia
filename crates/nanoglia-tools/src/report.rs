@@ -66,12 +66,16 @@ pub struct Signatures {
 }
 
 impl Signatures {
-    /// The signature a check with `key` walks, as `LoadOptions::with_signature` selects it: the
-    /// one with this key, or without a key the only signature of a model with several subgraphs.
-    pub fn selected(&self, key: Option<&str>) -> Option<&Signature> {
+    /// The position in `list` of the signature a check with `key` walks, as
+    /// `LoadOptions::with_signature` selects it: the first one with this key, or without a key
+    /// the only signature of a model with several subgraphs.
+    ///
+    /// A position, not a key: two signatures can have the same key, and only the first is
+    /// loaded.
+    pub fn selected(&self, key: Option<&str>) -> Option<usize> {
         match key {
-            Some(key) => self.list.iter().find(|signature| signature.key == key),
-            None if self.subgraphs > 1 && self.list.len() == 1 => self.list.first(),
+            Some(key) => self.list.iter().position(|signature| signature.key == key),
+            None if self.subgraphs > 1 && self.list.len() == 1 => Some(0),
             None => None,
         }
     }
@@ -291,9 +295,11 @@ pub fn explain(error: Error) -> String {
             "tensor {tensor} has a type, rank or quantization scheme nanoglia cannot represent"
         ),
         Detail::UnsupportedStructure => "unsupported structure: several subgraphs without a \
-             signature to select one (choose one with --signature), a variable (stateful) tensor, \
-             or an operator with more than 16 inputs or 8 outputs"
+             signature to select one, a variable (stateful) tensor, or an operator with more than \
+             16 inputs or 8 outputs"
             .to_owned(),
+        // Defensive: main exits with status 2 before the check when the model has no signature
+        // with the key of `--signature`, so a check does not return this error today.
         Detail::None if error.code == ErrorCode::NotFound => {
             "the model has no signature with this key".to_owned()
         }

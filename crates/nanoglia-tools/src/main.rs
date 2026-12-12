@@ -58,7 +58,11 @@ fn check(args: &Check) -> ExitCode {
     if let (Some(key), Some(signatures)) = (&args.signature, &signatures)
         && signatures.selected(Some(key)).is_none()
     {
-        let keys: Vec<&str> = signatures.list.iter().map(|s| s.key.as_str()).collect();
+        let keys: Vec<&str> = signatures
+            .list
+            .iter()
+            .map(|s| output::key_text(&s.key))
+            .collect();
         eprintln!(
             "nanoglia: {}: no signature `{key}` (the model has {})",
             args.model.display(),
