@@ -5,9 +5,10 @@ use core::alloc::Layout;
 use core::ptr::NonNull;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use nanoglia::core::allocator_api2::alloc::{AllocError, Allocator, Global};
-use nanoglia::{Arena, Encoding, Graph, MemoryRequirements, Target};
+use nanoglia::{Arena, Encoding, Graph, LoadOptions, MemoryRequirements, Registry, Target};
 
 mod common;
+mod signature_models;
 
 #[derive(Default)]
 struct Counting {
@@ -67,6 +68,44 @@ fn one_allocation_per_graph_and_context_none_in_compute() {
         counting.live_bytes.load(Ordering::SeqCst),
         graph.graph_bytes() + graph.context_bytes()
     );
+
+    drop(ctx);
+    drop(graph);
+    assert_eq!(counting.live_bytes.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_signature_keeps_one_allocation_per_graph_and_context() {
+    let model = common::Aligned::copy(&signature_models::two_signatures());
+    let counting = Counting::default();
+    let graph = Graph::load_with_options(
+        &Registry::default(),
+        &[model.bytes()],
+        Encoding::Autodetect,
+        Target::Auto,
+        LoadOptions::new().with_signature("prefill"),
+        &counting,
+    )
+    .unwrap();
+    assert_eq!(graph.signature_key(), Some("prefill"));
+    assert_eq!(counting.allocations.load(Ordering::SeqCst), 1);
+
+    let mut ctx = graph.init_execution_context_in(&counting).unwrap();
+    assert_eq!(counting.allocations.load(Ordering::SeqCst), 2);
+    ctx.input_mut(0)
+        .unwrap()
+        .as_mut_slice::<f32>()
+        .unwrap()
+        .fill(3.0);
+    ctx.compute().unwrap();
+    assert_eq!(
+        ctx.output_by_name("logits")
+            .unwrap()
+            .as_slice::<f32>()
+            .unwrap(),
+        [-3.0; 4]
+    );
+    assert_eq!(counting.allocations.load(Ordering::SeqCst), 2);
 
     drop(ctx);
     drop(graph);
