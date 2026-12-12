@@ -11,6 +11,9 @@
 //!
 //! An index outside the rows is an error at evaluation, as in LiteRT. LiteRT checks each index
 //! just before it copies the row, so the rows before the bad index are already in the output.
+//! With a table of no row, every index is out of range. LiteRT's row copy (`EvalSimple`) returns
+//! success there without writing the output; nanoglia returns the error instead, so that the
+//! application never reads an output that nothing wrote. LiteRT's hybrid path fails as nanoglia.
 
 use crate::util::{
     dims_product, elements, expect_arity, expect_type, fixed_kernel, in_slice, input, out_slice,
@@ -45,8 +48,11 @@ fn lookup_shape(op: &OpDesc<'_, '_>) -> Result<(u32, u32, u32)> {
     let (lookup, value, output) = (input(op, 0)?, input(op, 1)?, output(op, 0)?);
     expect_type(lookup, DataType::I32)?;
     let (lookup_dims, value_dims) = (lookup.dims.as_slice(), value.dims.as_slice());
-    if lookup_dims.len() != 1 || value_dims.len() < 2 {
+    if lookup_dims.len() != 1 {
         return Err(shape_mismatch(lookup));
+    }
+    if value_dims.len() < 2 {
+        return Err(shape_mismatch(value));
     }
     elements(lookup)?;
     elements(value)?;

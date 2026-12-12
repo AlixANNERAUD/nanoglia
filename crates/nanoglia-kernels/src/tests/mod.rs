@@ -131,6 +131,16 @@ pub(crate) fn select(op: &OpDesc<'_, '_>) -> Option<&'static dyn Kernel> {
 /// Runs `op`: constant inputs come from their tensors, the others from `activations` in order.
 /// Returns the outputs.
 pub(crate) fn run(op: &OpDesc<'_, '_>, activations: &[&[u8]]) -> Result<Vec<&'static mut [u8]>> {
+    let (result, outputs) = run_keeping_outputs(op, activations)?;
+    result.map(|()| outputs)
+}
+
+/// Runs `op` as `run` does, but returns the outputs with the result of `eval`, also when `eval`
+/// fails. Each output byte holds `0x5a` until the kernel writes it.
+pub(crate) fn run_keeping_outputs(
+    op: &OpDesc<'_, '_>,
+    activations: &[&[u8]],
+) -> Result<(Result<()>, Vec<&'static mut [u8]>)> {
     let kernel = select(op).ok_or(Error::unsupported(Detail::None))?;
     let plan = kernel.plan(op)?;
     let persist = zeroed(plan.persistent);
@@ -165,8 +175,9 @@ pub(crate) fn run(op: &OpDesc<'_, '_>, activations: &[&[u8]]) -> Result<Vec<&'st
         persist,
         scratch,
     };
-    kernel.eval(&mut ctx)?;
-    Ok(outputs)
+    let result = kernel.eval(&mut ctx);
+    drop(views);
+    Ok((result, outputs))
 }
 
 /// Runs a single-output operator and returns its output as `T`s.

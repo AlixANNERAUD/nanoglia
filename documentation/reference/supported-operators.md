@@ -453,7 +453,10 @@ below the number of rows of the table makes `compute` fail with
 `InvalidArgument` / `IndexOutOfRange` (`index` is its position in the
 indices tensor), as LiteRT fails. As in LiteRT, the rows before the bad
 index are already in the output then. With no row in the table, every
-index is out of range. The operator has no options.
+index is out of range. There LiteRT's row copy returns success without
+writing the output: nanoglia returns the error instead, so that your
+application never reads an output that nothing wrote. The operator has no
+options.
 
 - `rust/embedding_lookup`: the table and the output have the same type
   (any type of 1, 2, 4 or 8 bytes) and the rows are copied unchanged,

@@ -123,6 +123,25 @@ fn an_index_outside_the_table_is_an_error() {
 }
 
 #[test]
+fn the_rows_before_a_bad_index_are_in_the_output() {
+    for (table, row) in [
+        (f32_table(), [0.0f32, 1.0, 2.0]),
+        (i8_table(&[0.25], &[0]), [0.25, 0.5, 0.75]),
+    ] {
+        let op = lookup_op(table, 3, DataType::F32, &[3, 3]);
+        let (result, outputs) = run_keeping_outputs(&op, &[buf(&[0i32, 4, 1])]).unwrap();
+        assert_eq!(
+            result.unwrap_err().detail,
+            Detail::IndexOutOfRange { index: 1 }
+        );
+        let out = &*outputs[0];
+        assert_bits(&view::<f32>(&out[..12]), &row);
+        // The kernel stops at the bad index: the next rows are not written.
+        assert!(out[12..].iter().all(|&b| b == 0x5a));
+    }
+}
+
+#[test]
 fn every_index_is_outside_an_empty_table() {
     let table = konst::<f32>(t(1, DataType::F32, &[0, 3]), &[]);
     let op = lookup_op(table, 1, DataType::F32, &[1, 3]);
