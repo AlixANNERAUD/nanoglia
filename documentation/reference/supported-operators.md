@@ -108,6 +108,8 @@ int64 bias.
 | `SLICE` | any type of 1, 2, 4 or 8 bytes | `rust/slice` | — |
 | `STRIDED_SLICE` | any type of 1, 2, 4 or 8 bytes | `rust/strided_slice` | — |
 | `GATHER` | f32, f16, bf16, int8, uint8, int16, int32, int64, bool | `rust/gather` | — |
+| `EMBEDDING_LOOKUP` | any type of 1, 2, 4 or 8 bytes, same type for the table and the output | `rust/embedding_lookup` | — |
+| | int8, uint8 table → f32 (hybrid) | `rust/embedding_lookup_hybrid` | float |
 | `SPLIT`, `SPLIT_V` | f32, int8, uint8, int16, int32, int64 | `rust/split` | — |
 | `ARG_MAX`, `ARG_MIN` | f32, int8, uint8, int16, int32, bool → int32, int64 | `rust/arg_min_max` | — |
 | `RESIZE_NEAREST_NEIGHBOR` | f32, int8, uint8, int16, int32, bool | `rust/resize_nearest_neighbor` | — |
@@ -441,6 +443,37 @@ different declared shape is refused).
   int64 sizes, at most one of them -1 (the rest of the axis), the others
   non-negative and summing to the axis.
 
+### EMBEDDING_LOOKUP
+
+The first input holds the indices: an int32 vector, constant or computed
+at run time. The second input is the table, of rank 2 or more. The output
+has the shape `[number of indices, table dimensions after the first]`;
+another declared shape is refused. An index that is negative or not
+below the number of rows of the table makes `compute` fail with
+`InvalidArgument` / `IndexOutOfRange` (`index` is its position in the
+indices tensor), as LiteRT fails. As in LiteRT, the rows before the bad
+index are already in the output then. With no row in the table, every
+index is out of range. The operator has no options.
+
+- `rust/embedding_lookup`: the table and the output have the same type
+  (any type of 1, 2, 4 or 8 bytes) and the rows are copied unchanged,
+  whatever the quantization of the tensors. LiteRT refuses a table
+  quantized per axis here, and so does nanoglia. Packed int4 tables are
+  refused.
+- `rust/embedding_lookup_hybrid`: the layer of TFLite's dynamic range
+  quantization. The table is int8 or uint8 and the output is f32. Each
+  value is `q * scale` in f32, with the scale of the table, or the scale
+  of its row when the table has one scale per row (quantized dimension 0,
+  as many scales as rows; a table with several scales and any other
+  quantized dimension is refused). The first zero point must be 0, as in
+  LiteRT, which ignores the zero points. A table without quantization or
+  without a zero point is refused: LiteRT multiplies by a scale of 0 in the
+  first case and reads outside the zero points in the second. A table with
+  one scale per row keeps a copy of its scales (4 bytes per row) in the
+  graph block. LiteRT reads a uint8 table as `int8_t`, so its values above
+  127 give negative results; nanoglia gives LiteRT's bytes. f16 outputs
+  and int4 or int2 tables are not implemented and are refused.
+
 ### ARG_MAX, ARG_MIN
 
 - `rust/arg_min_max`: a constant int32 or int64 axis tensor of one element
@@ -690,7 +723,7 @@ The golden cases of `testdata/` exercise `CONV_2D`, `DEPTHWISE_CONV_2D`,
 `DIV`, `SQUARED_DIFFERENCE`, `EQUAL`, `NOT_EQUAL`, `LESS`, `LESS_EQUAL`, `GREATER`,
 `GREATER_EQUAL`, `SELECT_V2`, `CAST`, `LOGISTIC`,
 `TANH`, `RELU`, `RELU6`, `CONCATENATION`, `QUANTIZE`, `DEQUANTIZE`,
-`TRANSPOSE`, `SLICE`, `STRIDED_SLICE`, `GATHER`, `SPLIT`, `SPLIT_V`,
+`TRANSPOSE`, `SLICE`, `STRIDED_SLICE`, `GATHER`, `EMBEDDING_LOOKUP`, `SPLIT`, `SPLIT_V`,
 `ARG_MAX`, `ARG_MIN`, `RESIZE_NEAREST_NEIGHBOR`, `RESIZE_BILINEAR`,
 `TRANSPOSE_CONV`, `BATCH_MATMUL`, `GELU` and `L2_NORMALIZATION` against
 LiteRT (see `testdata/README.md`; the last three without tolerance, bit
