@@ -12,6 +12,11 @@ A reader for TensorFlow Lite (`.tflite`) models, used by [nanoglia](https://gith
 Tensors and operators are converted into the [`nanoglia_core`] vocabulary: [`TensorDesc`](nanoglia_core::TensorDesc),
 [`OpCode`](nanoglia_core::OpCode) and [`OpOptions`](nanoglia_core::OpOptions).
 
+A model can have several subgraphs ([`Model::subgraph`]) and signatures ([`Model::signature`]): named entry points, such
+as `decode` in a language model, each with an entry subgraph and names for its inputs and outputs. The options of a
+`STABLEHLO_COMPOSITE` operator ([`CompositeOptions`](nanoglia_core::CompositeOptions)) give the name of the operation
+and the index of its decomposition subgraph; the attributes stay raw FlexBuffer bytes.
+
 ```rust,no_run
 # fn main() -> nanoglia_core::Result<()> {
 # let bytes: &[u8] = &[];

@@ -93,6 +93,7 @@ impl BuiltinOp {
     pub const BATCH_MATMUL: Self = Self(126);
     pub const BROADCAST_TO: Self = Self(130);
     pub const GELU: Self = Self(150);
+    pub const STABLEHLO_COMPOSITE: Self = Self(206);
 }
 
 /// The names of the builtin operators, indexed by code: the `BuiltinOperator` enum of the TFLite
@@ -402,6 +403,51 @@ pub struct TransposeConvOptions {
     pub activation: Activation,
 }
 
+/// Options of `STABLEHLO_COMPOSITE`: a named operation, such as `odml.rms_norm`, whose meaning
+/// is the decomposition subgraph it calls. A runtime may run a fused kernel for the name instead
+/// of the decomposition.
+///
+/// A `STABLEHLO_COMPOSITE` must have these options: the reader rejects an operator without
+/// them, because no default decomposition subgraph exists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct CompositeOptions<'a> {
+    /// Name of the composite operation, empty if absent.
+    pub name: &'a str,
+    /// Index of the subgraph that computes the operation from the operator inputs. It is a
+    /// valid subgraph index of the model. It can be the subgraph that holds the operator, or an
+    /// ancestor: the reader does not check for cycles.
+    pub decomposition_subgraph: usize,
+    /// The attributes of the operation (for example the epsilon of a normalization), not
+    /// decoded: bytes in the format [`Self::attributes_format`].
+    pub attributes: &'a [u8],
+    /// The format of [`Self::attributes`] (`CustomOptionsFormat` in the TFLite schema): `0` is
+    /// a FlexBuffer, the only format the schema defines.
+    pub attributes_format: i8,
+    /// Version of the composite operation.
+    pub version: i32,
+}
+
+impl<'a> CompositeOptions<'a> {
+    /// Options with these fields, for a model reader: the struct is `#[non_exhaustive]`, so
+    /// that new fields of the schema can be added.
+    pub const fn new(
+        name: &'a str,
+        decomposition_subgraph: usize,
+        attributes: &'a [u8],
+        attributes_format: i8,
+        version: i32,
+    ) -> Self {
+        Self {
+            name,
+            decomposition_subgraph,
+            attributes,
+            attributes_format,
+            version,
+        }
+    }
+}
+
 /// Options decoded from the model for the operators nanoglia knows.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 #[non_exhaustive]
@@ -519,6 +565,8 @@ pub enum OpOptions<'a> {
         /// Fused activation.
         activation: Activation,
     },
+    /// `STABLEHLO_COMPOSITE`, from `builtin_options_2`.
+    Composite(CompositeOptions<'a>),
     /// Raw options of a custom operator.
     Custom(&'a [u8]),
 }
@@ -594,6 +642,7 @@ mod tests {
             (BuiltinOp::SELECT_V2, "SELECT_V2"),
             (BuiltinOp::BATCH_MATMUL, "BATCH_MATMUL"),
             (BuiltinOp::GELU, "GELU"),
+            (BuiltinOp::STABLEHLO_COMPOSITE, "STABLEHLO_COMPOSITE"),
         ] {
             assert_eq!(op.name(), Some(name));
         }

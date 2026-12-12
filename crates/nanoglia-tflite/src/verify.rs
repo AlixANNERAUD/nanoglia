@@ -2,19 +2,20 @@
 //!
 //! Walks every table reachable from the root, following the schema: offsets, vtables, vectors
 //! and strings must be in bounds, strings must be NUL-terminated UTF-8, and the indices nanoglia
-//! follows (operator codes, buffers, tensors) must be in range. The schema has no recursive
+//! follows (operator codes, buffers, tensors, subgraphs of signatures and of composite operators)
+//! must be in range. The schema has no recursive
 //! table, so the nesting depth is bounded by construction. A work budget proportional to the
 //! model size bounds the time spent on adversarial models that share structures many times.
 
 use nanoglia_core::le::LeSlice;
-use nanoglia_core::{Error, OpCode, Result};
+use nanoglia_core::{Error, Result};
 
 use crate::fb::{Table, Tables};
 use crate::options;
 use crate::schema::{
     buffer, dimension_metadata, external_buffer, external_buffer_group, metadata, model, operator,
-    operator_code, quantization, signature_def, sparse_index_vector, sparsity, subgraph, tensor,
-    tensor_map, variant_sub_type,
+    operator_code, quantization, signature_def, sparse_index_vector, sparsity, stablehlo_composite,
+    subgraph, tensor, tensor_map, variant_sub_type,
 };
 
 /// Bounds the work done on a model.
@@ -115,13 +116,13 @@ impl Verifier {
             Ok(())
         })?;
 
+        let subgraphs = root.tables(model::SUBGRAPHS)?;
         let counts = Counts {
             buffers: buffers.len(),
             opcodes,
+            subgraphs: subgraphs.len(),
         };
-        self.each(root.tables(model::SUBGRAPHS)?, |v, sg| {
-            v.subgraph(&sg, &counts)
-        })?;
+        self.each(subgraphs, |v, sg| v.subgraph(&sg, &counts))?;
 
         root.slice::<i32>(model::METADATA_BUFFER)?;
         self.each(root.tables(model::METADATA)?, |v, m| {
@@ -130,16 +131,26 @@ impl Verifier {
             Ok(())
         })?;
         self.each(root.tables(model::SIGNATURE_DEFS)?, |v, s| {
+            // The entry subgraph must exist, and the tensors must be tensors of it.
+            let index: u32 = s.scalar(signature_def::SUBGRAPH_INDEX, 0)?;
+            let entry = usize::try_from(index)
+                .ok()
+                .filter(|&index| index < subgraphs.len())
+                .ok_or(Error::malformed(s.pos()))
+                .and_then(|index| subgraphs.get(index))?;
+            let tensor_count = entry.tables(subgraph::TENSORS)?.len();
             for id in [signature_def::INPUTS, signature_def::OUTPUTS] {
                 v.each(s.tables(id)?, |v, m| {
                     v.str(&m, tensor_map::NAME)?;
-                    m.scalar::<u32>(tensor_map::TENSOR_INDEX, 0)?;
+                    let tensor: u32 = m.scalar(tensor_map::TENSOR_INDEX, 0)?;
+                    if usize::try_from(tensor).map_or(true, |tensor| tensor >= tensor_count) {
+                        return Err(Error::malformed(m.pos()));
+                    }
                     Ok(())
                 })?;
             }
             v.str(&s, signature_def::SIGNATURE_KEY)?;
             v.str(&s, signature_def::DEPRECATED_TAG)?;
-            s.scalar::<u32>(signature_def::SUBGRAPH_INDEX, 0)?;
             Ok(())
         })?;
         self.each(root.tables(model::EXTERNAL_BUFFER_GROUPS)?, |v, g| {
@@ -248,9 +259,9 @@ impl Verifier {
             options::verify(ty, value)?;
         }
         // The options must be those of the operator, so that `options::decode` cannot fail on
-        // the structure later.
+        // the structure later. `builtin_op` reads no string: its cost is fixed.
+        let builtin = crate::builtin_op(&code)?;
         if ty != 0
-            && let OpCode::Builtin(builtin) = crate::op_code(&code)?
             && let Some(expected) = options::expected_type(builtin)
             && ty != expected
         {
@@ -262,7 +273,25 @@ impl Verifier {
         op.bytes(operator::MUTATING_VARIABLE_INPUTS)?;
         op.slice::<i32>(operator::INTERMEDIATES)?;
         crate::large_custom_options(op)?;
-        self.opaque(op.union(operator::BUILTIN_OPTIONS_2_TYPE)?.1)?;
+
+        let (ty, value) = op.union(operator::BUILTIN_OPTIONS_2_TYPE)?;
+        if let Some(value) = &value {
+            self.visit(value)?;
+            if let Some(index) = options::verify_2(ty, value)? {
+                // Many operators can share one long name: charge each check of it.
+                self.str(value, stablehlo_composite::NAME)?;
+                if usize::try_from(index).map_or(true, |index| index >= counts.subgraphs) {
+                    return Err(Error::malformed(value.pos()));
+                }
+            }
+        }
+        // An operator whose `builtin_options_2` are decoded must have them, with its type: no
+        // default exists for the decomposition subgraph of a composite operator.
+        if let Some(expected) = options::expected_type_2(builtin)
+            && (ty != expected || value.is_none())
+        {
+            return Err(Error::malformed(op.pos()));
+        }
         op.scalar::<i32>(operator::DEBUG_METADATA_INDEX, -1)?;
         Ok(())
     }
@@ -272,6 +301,7 @@ impl Verifier {
 struct Counts<'m> {
     buffers: usize,
     opcodes: Tables<'m>,
+    subgraphs: usize,
 }
 
 /// Verifies the whole model whose root table is `root`.

@@ -35,6 +35,9 @@ pub enum Field {
     F32(f32),
     /// An offset to another object.
     Ref(Value),
+    /// An offset to the shared object at this index of the list given to [`finish_shared`],
+    /// written after the root: several fields can point to the same object.
+    Shared(usize),
 }
 
 impl Field {
@@ -46,7 +49,7 @@ impl Field {
             Field::U32(v) => v.to_le_bytes().to_vec(),
             Field::U64(v) => v.to_le_bytes().to_vec(),
             Field::F32(v) => v.to_le_bytes().to_vec(),
-            Field::Ref(_) => vec![0; 4],
+            Field::Ref(_) | Field::Shared(_) => vec![0; 4],
         }
     }
 }
@@ -75,6 +78,8 @@ pub fn tables(values: Vec<Vec<(u16, Field)>>) -> Field {
 
 struct Writer {
     out: Vec<u8>,
+    /// The slots of `Field::Shared` fields, with the index of their object.
+    shared: Vec<(usize, usize)>,
 }
 
 impl Writer {
@@ -104,8 +109,10 @@ impl Writer {
                 for (id, field) in fields {
                     let voffset = 4 + body.len();
                     voffsets[usize::from(*id)] = voffset as u16;
-                    if let Field::Ref(child) = field {
-                        refs.push((table + voffset, child));
+                    match field {
+                        Field::Ref(child) => refs.push((table + voffset, child)),
+                        Field::Shared(index) => self.shared.push((table + voffset, *index)),
+                        _ => {}
                     }
                     body.extend(field.inline());
                 }
@@ -154,11 +161,22 @@ impl Writer {
 
 /// Serializes `root` as a TFLite file (with the `TFL3` identifier).
 pub fn finish(root: &Value) -> Vec<u8> {
+    finish_shared(root, &[])
+}
+
+/// Serializes `root` as a TFLite file, followed by the objects `shared` that the
+/// [`Field::Shared`] fields of `root` point to.
+pub fn finish_shared(root: &Value, shared: &[Value]) -> Vec<u8> {
     let mut w = Writer {
         out: b"\0\0\0\0TFL3".to_vec(),
+        shared: Vec::new(),
     };
     let pos = w.write(root);
     w.patch(0, pos);
+    let targets: Vec<usize> = shared.iter().map(|value| w.write(value)).collect();
+    for (slot, index) in core::mem::take(&mut w.shared) {
+        w.patch(slot, targets[index]);
+    }
     w.out
 }
 
@@ -170,6 +188,7 @@ pub mod id {
         pub const SUBGRAPHS: u16 = 2;
         pub const DESCRIPTION: u16 = 3;
         pub const BUFFERS: u16 = 4;
+        pub const SIGNATURE_DEFS: u16 = 7;
     }
     pub mod opcode {
         pub const DEPRECATED_BUILTIN_CODE: u16 = 0;
@@ -210,6 +229,25 @@ pub mod id {
         pub const CUSTOM_OPTIONS: u16 = 5;
         pub const LARGE_CUSTOM_OPTIONS_OFFSET: u16 = 9;
         pub const LARGE_CUSTOM_OPTIONS_SIZE: u16 = 10;
+        pub const BUILTIN_OPTIONS_2_TYPE: u16 = 11;
+        pub const BUILTIN_OPTIONS_2: u16 = 12;
+    }
+    pub mod signature_def {
+        pub const INPUTS: u16 = 0;
+        pub const OUTPUTS: u16 = 1;
+        pub const SIGNATURE_KEY: u16 = 2;
+        pub const SUBGRAPH_INDEX: u16 = 4;
+    }
+    pub mod tensor_map {
+        pub const NAME: u16 = 0;
+        pub const TENSOR_INDEX: u16 = 1;
+    }
+    pub mod composite {
+        pub const NAME: u16 = 0;
+        pub const DECOMPOSITION_SUBGRAPH_INDEX: u16 = 1;
+        pub const COMPOSITE_ATTRIBUTES: u16 = 2;
+        pub const COMPOSITE_ATTRIBUTES_FORMAT: u16 = 3;
+        pub const VERSION: u16 = 4;
     }
     pub mod buffer {
         pub const DATA: u16 = 0;
