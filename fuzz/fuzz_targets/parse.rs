@@ -6,7 +6,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use nanoglia_core::{Detail, Error};
+use nanoglia_core::{Detail, Error, OpOptions};
 use nanoglia_tflite::Model;
 
 fn not_malformed(err: Error) {
@@ -21,6 +21,33 @@ fuzz_target!(|bytes: &[u8]| {
         return;
     };
     let _ = model.description().len();
+    for s in 0..model.signature_count() {
+        let signature = match model.signature(s) {
+            Ok(signature) => signature,
+            Err(err) => return not_malformed(err),
+        };
+        let _ = signature.key().len();
+        let entry = match model.subgraph(signature.subgraph_index()) {
+            Ok(entry) => entry,
+            Err(err) => return not_malformed(err),
+        };
+        let maps = (0..signature.input_count())
+            .map(|i| signature.input(i))
+            .chain((0..signature.output_count()).map(|i| signature.output(i)));
+        for map in maps {
+            match map {
+                Ok(map) => {
+                    let _ = map.name.len();
+                    assert!(map.tensor < entry.tensor_count());
+                }
+                Err(err) => not_malformed(err),
+            }
+        }
+        match model.signature_by_key(signature.key()) {
+            Ok(found) => assert!(found.is_some()),
+            Err(err) => not_malformed(err),
+        }
+    }
     for s in 0..model.subgraph_count() {
         let graph = match model.subgraph(s) {
             Ok(graph) => graph,
@@ -60,6 +87,9 @@ fuzz_target!(|bytes: &[u8]| {
                     }
                     for t in op.outputs.iter() {
                         assert!(t >= 0 && (t as usize) < graph.tensor_count());
+                    }
+                    if let OpOptions::Composite(composite) = op.options {
+                        assert!(composite.decomposition_subgraph < model.subgraph_count());
                     }
                     assert_eq!(op.code, header.code);
                     assert_eq!(op.version, header.version);

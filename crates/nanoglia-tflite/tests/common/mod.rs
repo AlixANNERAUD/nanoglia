@@ -170,6 +170,7 @@ pub mod id {
         pub const SUBGRAPHS: u16 = 2;
         pub const DESCRIPTION: u16 = 3;
         pub const BUFFERS: u16 = 4;
+        pub const SIGNATURE_DEFS: u16 = 7;
     }
     pub mod opcode {
         pub const DEPRECATED_BUILTIN_CODE: u16 = 0;
@@ -210,6 +211,25 @@ pub mod id {
         pub const CUSTOM_OPTIONS: u16 = 5;
         pub const LARGE_CUSTOM_OPTIONS_OFFSET: u16 = 9;
         pub const LARGE_CUSTOM_OPTIONS_SIZE: u16 = 10;
+        pub const BUILTIN_OPTIONS_2_TYPE: u16 = 11;
+        pub const BUILTIN_OPTIONS_2: u16 = 12;
+    }
+    pub mod signature_def {
+        pub const INPUTS: u16 = 0;
+        pub const OUTPUTS: u16 = 1;
+        pub const SIGNATURE_KEY: u16 = 2;
+        pub const SUBGRAPH_INDEX: u16 = 4;
+    }
+    pub mod tensor_map {
+        pub const NAME: u16 = 0;
+        pub const TENSOR_INDEX: u16 = 1;
+    }
+    pub mod composite {
+        pub const NAME: u16 = 0;
+        pub const DECOMPOSITION_SUBGRAPH_INDEX: u16 = 1;
+        pub const COMPOSITE_ATTRIBUTES: u16 = 2;
+        pub const COMPOSITE_ATTRIBUTES_FORMAT: u16 = 3;
+        pub const VERSION: u16 = 4;
     }
     pub mod buffer {
         pub const DATA: u16 = 0;
