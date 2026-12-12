@@ -272,7 +272,10 @@ pub struct LoadOptions {
     ///
     /// A signature names an entry point of the model: an entry subgraph, and names for its
     /// inputs and outputs. The handle runs the entry subgraph only, and nanoglia_input_index()
-    /// and nanoglia_output_index() take the names of the signature. With null, a model with
+    /// and nanoglia_output_index() take the names of the signature first, then the tensor
+    /// names of the inputs or outputs that the signature does not name or names with an empty
+    /// name. Input and output indices, `pinned_inputs` included, stay positions in the inputs
+    /// and outputs of the entry subgraph, not in the signature. With null, a model with
     /// one subgraph loads it with the names of its tensors, a model with several subgraphs and
     /// exactly one signature loads that signature, and any other model gives
     /// `NANOGLIA_STATUS_UNSUPPORTED_OPERATION` with detail `NANOGLIA_DETAIL_UNSUPPORTED_STRUCTURE`.
