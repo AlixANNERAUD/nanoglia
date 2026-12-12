@@ -30,7 +30,8 @@ single-rounding = ["nanoglia/single-rounding", "nanoglia-cmsis-nn/single-roundin
 ## by default.
 all-ops = [
   "op-abs", "op-add", "op-arg-max", "op-arg-min", "op-average-pool-2d", "op-batch-matmul",
-  "op-batch-to-space-nd", "op-cast", "op-concatenation", "op-conv-2d", "op-depthwise-conv-2d",
+  "op-batch-to-space-nd", "op-broadcast-to", "op-cast", "op-concatenation", "op-conv-2d",
+  "op-depthwise-conv-2d",
   "op-depth-to-space", "op-dequantize", "op-div", "op-embedding-lookup", "op-equal", "op-exp",
   "op-expand-dims",
   "op-fully-connected", "op-gather", "op-gelu", "op-greater", "op-greater-equal", "op-hard-swish",
@@ -52,6 +53,7 @@ op-arg-min = ["nanoglia-kernels/op-arg-min"]
 op-average-pool-2d = ["nanoglia-cmsis-nn/op-average-pool-2d", "nanoglia-esp-nn/op-average-pool-2d", "nanoglia-kernels/op-average-pool-2d"]
 op-batch-matmul = ["nanoglia-kernels/op-batch-matmul"]
 op-batch-to-space-nd = ["nanoglia-kernels/op-batch-to-space-nd"]
+op-broadcast-to = ["nanoglia-kernels/op-broadcast-to"]
 op-cast = ["nanoglia-kernels/op-cast"]
 op-concatenation = ["nanoglia-kernels/op-concatenation"]
 op-conv-2d = ["nanoglia-cmsis-nn/op-conv-2d", "nanoglia-esp-nn/op-conv-2d", "nanoglia-kernels/op-conv-2d"]

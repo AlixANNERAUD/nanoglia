@@ -19,6 +19,7 @@ extern crate alloc as _;
         feature = "op-average-pool-2d",
         feature = "op-batch-matmul",
         feature = "op-batch-to-space-nd",
+        feature = "op-broadcast-to",
         feature = "op-cast",
         feature = "op-concatenation",
         feature = "op-conv-2d",

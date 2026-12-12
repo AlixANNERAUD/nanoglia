@@ -30,6 +30,7 @@ const FEATURES: &[(&str, bool)] = &[
         "op-batch-to-space-nd",
         cfg!(feature = "op-batch-to-space-nd"),
     ),
+    ("op-broadcast-to", cfg!(feature = "op-broadcast-to")),
     ("op-cast", cfg!(feature = "op-cast")),
     ("op-concatenation", cfg!(feature = "op-concatenation")),
     ("op-conv-2d", cfg!(feature = "op-conv-2d")),
