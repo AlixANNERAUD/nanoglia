@@ -38,7 +38,8 @@ defmt = ["nanoglia-core/defmt"]
 all-ops = [
   "op-abs", "op-add", "op-arg-max", "op-arg-min", "op-average-pool-2d", "op-batch-matmul",
   "op-batch-to-space-nd", "op-cast", "op-concatenation", "op-conv-2d", "op-depthwise-conv-2d",
-  "op-depth-to-space", "op-dequantize", "op-div", "op-equal", "op-exp", "op-expand-dims",
+  "op-depth-to-space", "op-dequantize", "op-div", "op-embedding-lookup", "op-equal", "op-exp",
+  "op-expand-dims",
   "op-fully-connected", "op-gather", "op-gelu", "op-greater", "op-greater-equal", "op-hard-swish",
   "op-l2-normalization", "op-leaky-relu", "op-less", "op-less-equal", "op-log", "op-logistic",
   "op-maximum", "op-max-pool-2d", "op-mean", "op-minimum", "op-mul", "op-neg", "op-not-equal",
@@ -68,6 +69,7 @@ op-depthwise-conv-2d = ["nanoglia-cmsis-nn?/op-depthwise-conv-2d", "nanoglia-esp
 op-depth-to-space = ["nanoglia-kernels?/op-depth-to-space"]
 op-dequantize = ["nanoglia-kernels?/op-dequantize"]
 op-div = ["nanoglia-kernels?/op-div"]
+op-embedding-lookup = ["nanoglia-kernels?/op-embedding-lookup"]
 op-equal = ["nanoglia-kernels?/op-equal"]
 op-exp = ["nanoglia-kernels?/op-exp"]
 op-expand-dims = ["nanoglia-kernels?/op-expand-dims"]

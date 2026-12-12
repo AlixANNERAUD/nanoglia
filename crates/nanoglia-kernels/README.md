@@ -35,6 +35,7 @@ They cover what the optimized C libraries lack: shape, data-movement and quantiz
 | `CONCATENATION` | any (quantized inputs must share the output's parameters) |
 | `TRANSPOSE`, `SLICE`, `STRIDED_SLICE` | any type of 1, 2, 4 or 8 bytes, rank up to 6, constant indices |
 | `GATHER` | `f32`, `f16`, `bf16`, `i8`, `u8`, `i16`, `i32`, `i64`, `bool`; `i16`/`i32`/`i64` indices, possibly computed at run time |
+| `EMBEDDING_LOOKUP` | a table of any type of 1, 2, 4 or 8 bytes (rows copied), or an `i8`/`u8` table with an `f32` output (dequantized per tensor or per row); `i32` indices, possibly computed at run time |
 | `SPLIT`, `SPLIT_V` | `f32`, `i8`, `u8`, `i16`, `i32`, `i64`, constant axis and sizes, up to 8 outputs |
 | `ARG_MAX`, `ARG_MIN` | `f32`, `i8`, `u8`, `i16`, `i32`, `bool` → `i32`/`i64` indices, constant axis |
 | `RESIZE_NEAREST_NEIGHBOR` | `f32`, `i8`, `u8`, `i16`, `i32`, `bool`, constant size, `align_corners`, `half_pixel_centers` |
@@ -55,4 +56,4 @@ One source file, `src/eigen.rs` (the Eigen functions of the float `GELU`, compil
 
 ## Operator features
 
-Each operator has a Cargo feature (`op-reshape`, `op-mean`, `op-conv-2d`...: its name in lower case with dashes after `op-`, 67 in this crate), all on by default through `all-ops`. Without the default features, the backend only has the operators whose feature is named: the others are not claimed and their kernels are not linked, which saves flash when the models are known. `RustKernels::has_operator` tells whether a build has an operator. The [`nanoglia`](https://crates.io/crates/nanoglia) crate forwards these features.
+Each operator has a Cargo feature (`op-reshape`, `op-mean`, `op-conv-2d`...: its name in lower case with dashes after `op-`, 68 in this crate), all on by default through `all-ops`. Without the default features, the backend only has the operators whose feature is named: the others are not claimed and their kernels are not linked, which saves flash when the models are known. `RustKernels::has_operator` tells whether a build has an operator. The [`nanoglia`](https://crates.io/crates/nanoglia) crate forwards these features.
