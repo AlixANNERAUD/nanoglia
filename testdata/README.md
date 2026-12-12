@@ -95,6 +95,13 @@ tolerance 0. LiteRT reads a uint8 table through `int8_t` pointers, so the uint8 
 values above 127 that come out negative: nanoglia does the same. LiteRT fails on an index
 outside the table, so no case has one: the unit tests of `nanoglia-kernels` check it.
 
+`BROADCAST_TO` has cases of the repetition of the heads of grouped-query attention (float32
+and int8, a rank-5 shape), a rank increase, several broadcast axes, the first and the last
+axis, rank 6, elements of 1, 2, 4 and 8 bytes, an int64 shape tensor, a scalar input, a shape
+that changes nothing and an empty output. They all have tolerance 0. LiteRT 2.3's reference
+resolver registers versions 2 to 4 only, so the cases declare version 2 (3 for int16): the
+version does not change the kernel.
+
 The vision operators:
 
 - `ARG_MAX` / `ARG_MIN` (`_f32`, `_int8`, `_uint8`, `_int32` inputs; LiteRT
@@ -183,7 +190,7 @@ Operators covered: `CONV_2D`, `DEPTHWISE_CONV_2D`, `FULLY_CONNECTED`,
 `AVERAGE_POOL_2D`, `MAX_POOL_2D`, `SOFTMAX`, `ADD`, `SUB`, `MUL`, `MAXIMUM`,
 `MINIMUM`, `RESHAPE`, `PAD`, `MEAN`, `LOGISTIC`, `TANH`, `RELU`, `RELU6`,
 `CONCATENATION`, `QUANTIZE`, `DEQUANTIZE`, `TRANSPOSE`, `SLICE`, `STRIDED_SLICE`,
-`GATHER`, `EMBEDDING_LOOKUP`, `SPLIT`, `SPLIT_V`, `ARG_MAX`, `ARG_MIN`, `RESIZE_NEAREST_NEIGHBOR`,
+`GATHER`, `EMBEDDING_LOOKUP`, `BROADCAST_TO`, `SPLIT`, `SPLIT_V`, `ARG_MAX`, `ARG_MIN`, `RESIZE_NEAREST_NEIGHBOR`,
 `RESIZE_BILINEAR`, `TRANSPOSE_CONV`, `SUM`, `REDUCE_MAX`, `REDUCE_MIN`, `PACK`, `UNPACK`,
 `SPACE_TO_DEPTH`, `DEPTH_TO_SPACE`, `SPACE_TO_BATCH_ND`, `BATCH_TO_SPACE_ND`, `PRELU`, `ABS`, `NEG`, `SQRT`,
 `RSQRT`, `EXP`, `LOG`, `DIV`, `SQUARED_DIFFERENCE`, `EQUAL`, `NOT_EQUAL`, `LESS`,
