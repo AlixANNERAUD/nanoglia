@@ -6,6 +6,9 @@ use core::ptr;
 use nanoglia_c::*;
 use std::path::{Path, PathBuf};
 
+#[path = "../../nanoglia/tests/signature_models/mod.rs"]
+mod signature_models;
+
 fn testdata() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata")
 }
@@ -381,7 +384,6 @@ fn a_pinned_input_keeps_its_bytes() {
     let options = LoadOptions {
         pinned_inputs: pinned.as_ptr(),
         pinned_input_count: pinned.len(),
-
         signature: ptr::null(),
         signature_length: 0,
     };
@@ -437,7 +439,6 @@ fn a_pinned_input_keeps_its_bytes() {
     let defaults = LoadOptions {
         pinned_inputs: ptr::null(),
         pinned_input_count: 0,
-
         signature: ptr::null(),
         signature_length: 0,
     };
@@ -465,7 +466,6 @@ fn a_pinned_input_keeps_its_bytes() {
     let options = LoadOptions {
         pinned_inputs: outside.as_ptr(),
         pinned_input_count: outside.len(),
-
         signature: ptr::null(),
         signature_length: 0,
     };
@@ -561,6 +561,117 @@ fn a_signature_names_the_inputs_and_outputs() {
     }
 }
 
+/// The memory a model loaded with the signature `key` (none for `None`) needs, or the error.
+fn requirements_with_signature(
+    model: &mut Buffer,
+    key: Option<&[u8]>,
+) -> Result<Memory, ErrorInfo> {
+    let options = LoadOptions {
+        pinned_inputs: ptr::null(),
+        pinned_input_count: 0,
+        signature: key.map_or(ptr::null(), |key| key.as_ptr().cast()),
+        signature_length: key.map_or(0, <[u8]>::len),
+    };
+    let mut scratch = vec![0u8; 64 * 1024];
+    let mut needs = core::mem::MaybeUninit::<Memory>::uninit();
+    let mut report = error();
+    // SAFETY: valid pointers and lengths.
+    let status = unsafe {
+        nanoglia_memory_requirements_with_options(
+            model.ptr(),
+            model.len,
+            &options,
+            scratch.as_mut_ptr().cast(),
+            scratch.len(),
+            needs.as_mut_ptr(),
+            &mut report,
+        )
+    };
+    assert_eq!(status, report.status);
+    if status == Status::Ok {
+        // SAFETY: written on success.
+        Ok(unsafe { needs.assume_init() })
+    } else {
+        Err(report)
+    }
+}
+
+#[test]
+fn a_signature_selects_the_entry_subgraph() {
+    use signature_models::{ABS, NEG, graph, model, signature, signature_maps, subgraph};
+    // `decode` runs ABS in subgraph 0; `prefill` runs ABS then NEG in subgraph 1, which has one
+    // tensor and one operator more, so the two signatures need different sizes.
+    let bytes = model(
+        vec![
+            subgraph(["decode_x:0", "decode_y:0"], ABS, None),
+            graph(
+                &["prefill_x:0", "prefill_h:0", "prefill_y:0"],
+                &[0],
+                &[2],
+                &[(ABS, &[0], &[1]), (NEG, &[1], &[2])],
+            ),
+        ],
+        vec![
+            signature("decode", 0, "tokens", "logits"),
+            signature_maps("prefill", 1, &[("tokens", 0)], &[("logits", 2)]),
+        ],
+    );
+    let mut model = Buffer::from(&bytes);
+    let values = [-1.0f32, 2.0, -3.0, 4.0];
+    let mut sizes = Vec::new();
+    for (key, expected) in [
+        (&b"decode"[..], [1.0f32, 2.0, 3.0, 4.0]),
+        (b"prefill", [-1.0, -2.0, -3.0, -4.0]),
+    ] {
+        let needs = requirements_with_signature(&mut model, Some(key)).unwrap();
+        // The sizes computed with the signature are those of its entry subgraph: exact at any
+        // alignment, and one byte less does not fit.
+        let mut memory = Buffer::zeroed(needs.memory_bytes, 1);
+        let nn = load_signature(&mut model, &mut memory, Some(key)).unwrap();
+        let mut index = usize::MAX;
+        // SAFETY: a live handle, names of 6 bytes, a writable index.
+        unsafe {
+            assert_eq!(
+                nanoglia_input_index(nn, c"tokens".as_ptr(), 6, &mut index),
+                Status::Ok
+            );
+            assert_eq!(index, 0);
+            assert_eq!(
+                nanoglia_output_index(nn, c"logits".as_ptr(), 6, &mut index),
+                Status::Ok
+            );
+            assert_eq!(index, 0);
+        }
+        let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        input(nn).copy_from_slice(&bytes);
+        // SAFETY: a live handle.
+        assert_eq!(unsafe { nanoglia_compute(nn, ptr::null_mut()) }, Status::Ok);
+        let result: Vec<f32> = output(nn)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&b| f32::from_le_bytes(b))
+            .collect();
+        assert_eq!(result, expected, "{key:?}");
+        release(nn);
+
+        let mut memory = Buffer::zeroed(needs.memory_bytes - 1, 1);
+        let report = load_signature(&mut model, &mut memory, Some(key)).unwrap_err();
+        assert_eq!(report.status, Status::TooLarge, "{key:?}");
+        sizes.push(needs);
+    }
+    assert!(sizes[1].graph_bytes > sizes[0].graph_bytes, "{sizes:?}");
+
+    // Without a signature, the model has two subgraphs and two signatures: none is selected.
+    let report = requirements_with_signature(&mut model, None).unwrap_err();
+    assert_eq!(report.status, Status::UnsupportedOperation);
+    assert_eq!(report.detail, DetailKind::UnsupportedStructure);
+    // A key the model does not have.
+    let report = requirements_with_signature(&mut model, Some(b"verify")).unwrap_err();
+    assert_eq!(report.status, Status::NotFound);
+    assert_eq!(report.detail, DetailKind::None);
+}
+
 #[test]
 fn invalid_arguments() {
     let mut model = kws();
@@ -624,7 +735,6 @@ fn invalid_arguments() {
                 &LoadOptions {
                     pinned_inputs: ptr::null(),
                     pinned_input_count: 1,
-
                     signature: ptr::null(),
                     signature_length: 0,
                 },
@@ -639,7 +749,6 @@ fn invalid_arguments() {
                 &LoadOptions {
                     pinned_inputs: ptr::null(),
                     pinned_input_count: 1,
-
                     signature: ptr::null(),
                     signature_length: 0,
                 },
