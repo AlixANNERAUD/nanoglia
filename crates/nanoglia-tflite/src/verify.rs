@@ -285,9 +285,10 @@ impl Verifier {
                 }
             }
         }
-        if ty != 0
-            && let Some(expected) = options::expected_type_2(builtin)
-            && ty != expected
+        // An operator whose `builtin_options_2` are decoded must have them, with its type: no
+        // default exists for the decomposition subgraph of a composite operator.
+        if let Some(expected) = options::expected_type_2(builtin)
+            && (ty != expected || value.is_none())
         {
             return Err(Error::malformed(op.pos()));
         }

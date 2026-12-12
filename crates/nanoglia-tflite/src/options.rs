@@ -378,25 +378,20 @@ pub(crate) fn decode<'m>(
 
 /// Decodes the `builtin_options_2` of type `expected` stored in the `Operator` table `operator`.
 ///
-/// Errors: [`Error::malformed`] if the options table has the type of another operator or holds
-/// a negative subgraph index.
+/// Errors: [`Error::malformed`] if the options table is absent, has the type of another
+/// operator or holds a negative subgraph index. The verifier rejects these models first.
 fn decode_2<'m>(expected: u8, operator: &Table<'m>) -> Result<OpOptions<'m>> {
     let (actual, table) = operator.union(operator::BUILTIN_OPTIONS_2_TYPE)?;
-    let table = match actual {
-        0 => None,
-        actual if actual == expected => table,
+    let table = match table {
+        Some(table) if actual == expected => table,
         _ => return Err(Error::malformed(operator.pos())),
     };
-    let Some(table) = table else {
-        return Ok(OpOptions::Composite(CompositeOptions::default()));
-    };
     let index: i32 = table.scalar(stablehlo_composite::DECOMPOSITION_SUBGRAPH_INDEX, 0)?;
-    Ok(OpOptions::Composite(CompositeOptions {
-        name: table.str(stablehlo_composite::NAME)?.unwrap_or(""),
-        decomposition_subgraph: usize::try_from(index)
-            .map_err(|_| Error::malformed(table.pos()))?,
-        attributes: table.bytes(stablehlo_composite::COMPOSITE_ATTRIBUTES)?,
-        attributes_format: table.scalar(stablehlo_composite::COMPOSITE_ATTRIBUTES_FORMAT, 0)?,
-        version: table.scalar(stablehlo_composite::VERSION, 0)?,
-    }))
+    Ok(OpOptions::Composite(CompositeOptions::new(
+        table.str(stablehlo_composite::NAME)?.unwrap_or(""),
+        usize::try_from(index).map_err(|_| Error::malformed(table.pos()))?,
+        table.bytes(stablehlo_composite::COMPOSITE_ATTRIBUTES)?,
+        table.scalar(stablehlo_composite::COMPOSITE_ATTRIBUTES_FORMAT, 0)?,
+        table.scalar(stablehlo_composite::VERSION, 0)?,
+    )))
 }

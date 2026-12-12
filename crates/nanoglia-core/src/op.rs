@@ -406,7 +406,11 @@ pub struct TransposeConvOptions {
 /// Options of `STABLEHLO_COMPOSITE`: a named operation, such as `odml.rms_norm`, whose meaning
 /// is the decomposition subgraph it calls. A runtime may run a fused kernel for the name instead
 /// of the decomposition.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+///
+/// A `STABLEHLO_COMPOSITE` must have these options: the reader rejects an operator without
+/// them, because no default decomposition subgraph exists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct CompositeOptions<'a> {
     /// Name of the composite operation, empty if absent.
     pub name: &'a str,
@@ -422,6 +426,26 @@ pub struct CompositeOptions<'a> {
     pub attributes_format: i8,
     /// Version of the composite operation.
     pub version: i32,
+}
+
+impl<'a> CompositeOptions<'a> {
+    /// Options with these fields, for a model reader: the struct is `#[non_exhaustive]`, so
+    /// that new fields of the schema can be added.
+    pub const fn new(
+        name: &'a str,
+        decomposition_subgraph: usize,
+        attributes: &'a [u8],
+        attributes_format: i8,
+        version: i32,
+    ) -> Self {
+        Self {
+            name,
+            decomposition_subgraph,
+            attributes,
+            attributes_format,
+            version,
+        }
+    }
 }
 
 /// Options decoded from the model for the operators nanoglia knows.
