@@ -74,9 +74,10 @@ impl<'m> Model<'m> {
     ///   model, on any operator that has these options;
     /// - each `STABLEHLO_COMPOSITE` operator has its options (`builtin_options_2`).
     ///
-    /// A work budget proportional to the size of `bytes` bounds the verification time:
-    /// a model that shares one structure (a string, a table) between many tables can fail
-    /// verification for this reason only.
+    /// A work budget proportional to the size of `bytes` bounds the verification time. A
+    /// model in which no structure is shared always stays within the budget. Only a model
+    /// that shares one structure (a string, a table) between many tables can exceed it, and
+    /// then verification fails.
     ///
     /// # Errors
     ///
