@@ -371,14 +371,24 @@ be larger ([Memory](../reference/memory.md#pinned-inputs)).
 A model with several subgraphs, such as a language model exported with
 the signatures `decode` and `prefill`, runs one entry subgraph per
 handle. Name its signature in the options. The key needs no NUL
-character:
+character. Give the same `signature` to
+`nanoglia_memory_requirements_with_options()`: the entry subgraph
+changes the memory needed.
 
 ```c
 nanoglia_load_options options = {0};
 options.signature = "decode";
 options.signature_length = 6;
+
+nanoglia_memory needs;
+nanoglia_memory_requirements_with_options(model, sizeof model, &options, memory, sizeof memory,
+                                          &needs, &error);
 nanoglia_load_with_options(model, sizeof model, &options, memory, sizeof memory, &nn, &error);
 ```
+
+A null `signature` means no signature, and needs a `signature_length`
+of 0. A non-null `signature` with a `signature_length` of 0 is the
+empty key.
 
 The inputs and outputs then take the names of the signature in
 `nanoglia_input_index()` and `nanoglia_output_index()`. Without a

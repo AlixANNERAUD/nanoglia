@@ -39,7 +39,7 @@ nanoglia check [OPTIONS] <MODEL.tflite>
 | --- | --- |
 | `--backends <LIST>` | The backends of your firmware: a comma-separated list of `cmsis-nn`, `esp-nn` and `kernels`, the Cargo features of `nanoglia` with the same names. Default: `cmsis-nn,kernels`, the default features. They are tried in the order of `Registry::default()` (ESP-NN, CMSIS-NN, the Rust kernels), whatever the order of the list. |
 | `--ram <SIZE>` | RAM budget for the graph and one execution context, in bytes or with a binary suffix (`256k`, `1M`). The check fails when `MemoryRequirements::arena_bytes(1)` is larger. The model bytes are not counted: nanoglia borrows them where they are. |
-| `--signature <KEY>` | Check the entry subgraph of this signature, as `LoadOptions::with_signature` loads it. Without it, the check walks the only subgraph of the model, or the entry subgraph of the only signature of a model with several subgraphs. The output lists the signatures of the model in both cases. |
+| `--signature <KEY>` | Check the entry subgraph of the signature with this key, as a firmware that loads this signature runs it. Without it, the check walks the only subgraph of the model, or the entry subgraph of the only signature of a model with several subgraphs. The output lists the signatures of the model in both cases. |
 | `--json` | One JSON document instead of the table. |
 | `-h`, `--help`; `-V`, `--version` | Help; version. |
 
@@ -70,7 +70,7 @@ The check runs on your computer, not on the microcontroller:
 | `backends` | The backends, in the order they are tried. |
 | `features` | `float`, `int16`, `single-rounding`: whether the tool was built with each. |
 | `signatures` | One object per signature of the model: `key`, `subgraph` (the index of the entry subgraph), `inputs` and `outputs` (the names that `Graph::input` and `Graph::output` give, in the order of the entry subgraph: the name of the signature, or the tensor name for an input or output that the signature does not name or names with an empty name). Empty for a model without signatures. |
-| `signature` | The key of the signature whose entry subgraph is checked, `null` when the check walks the only subgraph of the model without a signature. |
+| `signature` | The key of the signature whose entry subgraph is checked. `null` when the check walks the only subgraph of the model without a signature, and when the model has several subgraphs and several signatures and no `--signature` is given (the model then does not load). |
 | `pointer_bits` | Pointer width of the build the sizes come from. |
 | `passes` | Whether the exit status is 0. |
 | `runs` | Whether the model loads. |

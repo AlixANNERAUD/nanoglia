@@ -19,9 +19,9 @@ Options:
       --ram <SIZE>       RAM budget for the graph and one execution context
                          (bytes, or with a binary suffix: 256k, 1M): the check
                          fails if they do not fit
-      --signature <KEY>  Check the entry subgraph of this signature, as
-                         LoadOptions::with_signature loads it. The output
-                         lists the signatures of the model
+      --signature <KEY>  Check the entry subgraph of the signature with this
+                         key, as a firmware that loads this signature runs
+                         it. The output lists the signatures of the model
       --json             Print one JSON document instead of the table
   -h, --help             Print this help
   -V, --version          Print the version
