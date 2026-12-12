@@ -65,16 +65,17 @@ pub(crate) fn expected_type_2(op: BuiltinOp) -> Option<u8> {
     }
 }
 
-/// Checks the fields `decode` reads from an options table of `BuiltinOptions2` union type `ty`,
-/// and returns the decomposition subgraph index of composite options.
+/// Checks the fields of fixed size `decode` reads from an options table of `BuiltinOptions2`
+/// union type `ty`, and returns the decomposition subgraph index of composite options.
 ///
-/// The caller checks that the index is a subgraph of the model. Tables of other types are only
+/// Only reads a fixed amount of data. The caller checks the name of composite options as a
+/// string, with a cost against its work budget, because operators can share one long name. The
+/// caller also checks that the index is a subgraph of the model. Tables of other types are only
 /// checked as tables by the caller: nanoglia never reads them.
 pub(crate) fn verify_2(ty: u8, table: &Table<'_>) -> Result<Option<i32>> {
     if ty != ty2::STABLEHLO_COMPOSITE {
         return Ok(None);
     }
-    table.str(stablehlo_composite::NAME)?;
     table.bytes(stablehlo_composite::COMPOSITE_ATTRIBUTES)?;
     table.scalar::<i8>(stablehlo_composite::COMPOSITE_ATTRIBUTES_FORMAT, 0)?;
     table.scalar::<i32>(stablehlo_composite::VERSION, 0)?;

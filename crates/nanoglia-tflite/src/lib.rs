@@ -486,11 +486,18 @@ pub(crate) fn external(bytes: &[u8], offset: u64, size: u64) -> Option<&[u8]> {
     bytes.get(start..end)
 }
 
-/// Decodes an `OperatorCode` table.
-pub(crate) fn op_code<'m>(code: &Table<'m>) -> Result<OpCode<'m>> {
+/// The builtin operator of an `OperatorCode` table, [`BuiltinOp::CUSTOM`] for a custom operator.
+///
+/// Reads only scalars: unlike [`op_code`], it does not check the custom code string.
+pub(crate) fn builtin_op(code: &Table<'_>) -> Result<BuiltinOp> {
     let deprecated: i8 = code.scalar(operator_code::DEPRECATED_BUILTIN_CODE, 0)?;
     let builtin: i32 = code.scalar(operator_code::BUILTIN_CODE, 0)?;
-    let builtin = BuiltinOp(i32::from(deprecated).max(builtin));
+    Ok(BuiltinOp(i32::from(deprecated).max(builtin)))
+}
+
+/// Decodes an `OperatorCode` table.
+pub(crate) fn op_code<'m>(code: &Table<'m>) -> Result<OpCode<'m>> {
+    let builtin = builtin_op(code)?;
     if builtin == BuiltinOp::CUSTOM {
         let name = code
             .str(operator_code::CUSTOM_CODE)?

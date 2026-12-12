@@ -8,14 +8,14 @@
 //! model size bounds the time spent on adversarial models that share structures many times.
 
 use nanoglia_core::le::LeSlice;
-use nanoglia_core::{Error, OpCode, Result};
+use nanoglia_core::{Error, Result};
 
 use crate::fb::{Table, Tables};
 use crate::options;
 use crate::schema::{
     buffer, dimension_metadata, external_buffer, external_buffer_group, metadata, model, operator,
-    operator_code, quantization, signature_def, sparse_index_vector, sparsity, subgraph, tensor,
-    tensor_map, variant_sub_type,
+    operator_code, quantization, signature_def, sparse_index_vector, sparsity, stablehlo_composite,
+    subgraph, tensor, tensor_map, variant_sub_type,
 };
 
 /// Bounds the work done on a model.
@@ -259,9 +259,9 @@ impl Verifier {
             options::verify(ty, value)?;
         }
         // The options must be those of the operator, so that `options::decode` cannot fail on
-        // the structure later.
+        // the structure later. `builtin_op` reads no string: its cost is fixed.
+        let builtin = crate::builtin_op(&code)?;
         if ty != 0
-            && let OpCode::Builtin(builtin) = crate::op_code(&code)?
             && let Some(expected) = options::expected_type(builtin)
             && ty != expected
         {
@@ -277,14 +277,15 @@ impl Verifier {
         let (ty, value) = op.union(operator::BUILTIN_OPTIONS_2_TYPE)?;
         if let Some(value) = &value {
             self.visit(value)?;
-            if let Some(index) = options::verify_2(ty, value)?
-                && usize::try_from(index).map_or(true, |index| index >= counts.subgraphs)
-            {
-                return Err(Error::malformed(value.pos()));
+            if let Some(index) = options::verify_2(ty, value)? {
+                // Many operators can share one long name: charge each check of it.
+                self.str(value, stablehlo_composite::NAME)?;
+                if usize::try_from(index).map_or(true, |index| index >= counts.subgraphs) {
+                    return Err(Error::malformed(value.pos()));
+                }
             }
         }
         if ty != 0
-            && let OpCode::Builtin(builtin) = crate::op_code(&code)?
             && let Some(expected) = options::expected_type_2(builtin)
             && ty != expected
         {

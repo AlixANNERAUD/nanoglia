@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Field, Value, finish, id, ints, s, table, tables};
+use common::{Field, Value, finish, finish_shared, id, ints, s, table, tables};
 use nanoglia_core::{BuiltinOp, CompositeOptions, Detail, ErrorCode, OpCode, OpOptions};
 use nanoglia_tflite::{Model, TensorMap};
 
@@ -339,4 +339,69 @@ fn rejects_malformed_signatures_and_options() {
         ..Spec::default()
     };
     malformed(&spec.bytes());
+}
+
+/// A model whose entry subgraph has `count` composite operators that share one name of `len`
+/// bytes.
+fn shared_name(count: usize, len: usize) -> Vec<u8> {
+    let opcode = |code: BuiltinOp| {
+        vec![
+            (
+                id::opcode::DEPRECATED_BUILTIN_CODE,
+                Field::I8(code.0.min(127) as i8),
+            ),
+            (id::opcode::VERSION, Field::I32(1)),
+            (id::opcode::BUILTIN_CODE, Field::I32(code.0)),
+        ]
+    };
+    let operator = vec![
+        (id::operator::OPCODE_INDEX, Field::U32(0)),
+        (id::operator::INPUTS, ints(&[0])),
+        (id::operator::OUTPUTS, ints(&[1])),
+        (id::operator::BUILTIN_OPTIONS_2_TYPE, Field::U8(COMPOSITE)),
+        (
+            id::operator::BUILTIN_OPTIONS_2,
+            table(vec![
+                (id::composite::NAME, Field::Shared(0)),
+                (id::composite::DECOMPOSITION_SUBGRAPH_INDEX, Field::I32(1)),
+            ]),
+        ),
+    ];
+    let mut entry = subgraph("decode", ["x", "y"], 0, None);
+    entry[3] = (id::subgraph::OPERATORS, tables(vec![operator; count]));
+    let root = Value::Table(vec![
+        (id::model::VERSION, Field::U32(3)),
+        (
+            id::model::OPERATOR_CODES,
+            tables(vec![
+                opcode(BuiltinOp::STABLEHLO_COMPOSITE),
+                opcode(BuiltinOp::ABS),
+            ]),
+        ),
+        (
+            id::model::SUBGRAPHS,
+            tables(vec![entry, subgraph("norm", ["a", "b"], 1, None)]),
+        ),
+        (id::model::BUFFERS, tables(vec![vec![]])),
+    ]);
+    finish_shared(&root, &[Value::Str(vec![b'n'; len])])
+}
+
+#[test]
+fn shared_composite_names_spend_the_budget() {
+    // The verifier checks the name once for each operator that points to it. A few operators
+    // stay within the budget (twice the size of the model).
+    let bytes = shared_name(2, 64 * 1024);
+    let model = Model::parse(&bytes).unwrap();
+    let op = model.subgraph(0).unwrap().operator(1).unwrap();
+    let OpOptions::Composite(options) = op.options else {
+        panic!("{:?}", op.options);
+    };
+    assert_eq!(options.name.len(), 64 * 1024);
+
+    // Many operators that share one long name exhaust the budget: 256 checks of 64 KiB for a
+    // model of about 80 KiB.
+    let bytes = shared_name(256, 64 * 1024);
+    assert!(bytes.len() < 128 * 1024, "{}", bytes.len());
+    malformed(&bytes);
 }
