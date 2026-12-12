@@ -9,6 +9,9 @@ use std::process::{Command, Output};
 
 const KWS: &str = "testdata/mlperf-tiny/kws_ref_model.tflite";
 
+#[path = "../../nanoglia-tflite/tests/common/mod.rs"]
+mod flatbuffer;
+
 fn repo(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -322,4 +325,143 @@ fn wrong_arguments_and_unreadable_files_exit_with_2() {
     let (status, stdout, _) = nanoglia(&["--version"]);
     assert_eq!(status, 0);
     assert_eq!(stdout, format!("nanoglia {}\n", env!("CARGO_PKG_VERSION")));
+}
+
+/// A model with two subgraphs, each the entry of a signature: `decode` runs a
+/// `STABLEHLO_COMPOSITE` that calls subgraph 1, `prefill` runs `NEG`.
+fn two_signatures() -> PathBuf {
+    use flatbuffer::{Field, Value, finish, id, ints, s, table, tables};
+    let tensor = || {
+        vec![
+            (id::tensor::SHAPE, ints(&[4])),
+            (id::tensor::TYPE, Field::I8(0)),
+        ]
+    };
+    let subgraph = |opcode: u32, options: Vec<(u16, Field)>| {
+        let mut operator = vec![
+            (id::operator::OPCODE_INDEX, Field::U32(opcode)),
+            (id::operator::INPUTS, ints(&[0])),
+            (id::operator::OUTPUTS, ints(&[1])),
+        ];
+        if !options.is_empty() {
+            operator.push((id::operator::BUILTIN_OPTIONS_2_TYPE, Field::U8(21)));
+            operator.push((id::operator::BUILTIN_OPTIONS_2, table(options)));
+        }
+        vec![
+            (id::subgraph::TENSORS, tables(vec![tensor(), tensor()])),
+            (id::subgraph::INPUTS, ints(&[0])),
+            (id::subgraph::OUTPUTS, ints(&[1])),
+            (id::subgraph::OPERATORS, tables(vec![operator])),
+        ]
+    };
+    let signature = |key: &str, entry: u32| {
+        let map = |name: &str, tensor: u32| {
+            tables(vec![vec![
+                (id::tensor_map::NAME, s(name)),
+                (id::tensor_map::TENSOR_INDEX, Field::U32(tensor)),
+            ]])
+        };
+        vec![
+            (id::signature_def::INPUTS, map("tokens", 0)),
+            (id::signature_def::OUTPUTS, map("logits", 1)),
+            (id::signature_def::SIGNATURE_KEY, s(key)),
+            (id::signature_def::SUBGRAPH_INDEX, Field::U32(entry)),
+        ]
+    };
+    let opcode = |code: i32| {
+        vec![
+            (
+                id::opcode::DEPRECATED_BUILTIN_CODE,
+                Field::I8(code.min(127) as i8),
+            ),
+            (id::opcode::BUILTIN_CODE, Field::I32(code)),
+        ]
+    };
+    let composite = vec![(0, s("odml.rms_norm")), (1, Field::I32(1))];
+    let bytes = finish(&Value::Table(vec![
+        (id::model::VERSION, Field::U32(3)),
+        // STABLEHLO_COMPOSITE, NEG.
+        (
+            id::model::OPERATOR_CODES,
+            tables(vec![opcode(206), opcode(59)]),
+        ),
+        (
+            id::model::SUBGRAPHS,
+            tables(vec![subgraph(0, composite), subgraph(1, Vec::new())]),
+        ),
+        (id::model::BUFFERS, tables(vec![vec![]])),
+        (
+            id::model::SIGNATURE_DEFS,
+            tables(vec![signature("decode", 0), signature("prefill", 1)]),
+        ),
+    ]));
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("two-signatures.tflite");
+    std::fs::write(&path, bytes).unwrap();
+    path
+}
+
+#[test]
+fn signatures_are_listed_and_checked() {
+    let model = two_signatures();
+    let model = model.to_str().unwrap();
+    let decode = "signature decode: subgraph 0, inputs tokens; outputs logits\n";
+    let prefill = "signature prefill: subgraph 1, inputs tokens; outputs logits\n";
+
+    // Several signatures and none named: the check cannot choose.
+    let (status, stdout, stderr) = nanoglia(&["check", model]);
+    assert_eq!((status, stderr.as_str()), (1, ""));
+    assert!(
+        stdout.contains(decode) && stdout.contains(prefill),
+        "{stdout}"
+    );
+    assert!(stdout.contains("DOES NOT RUN: unsupported structure: several subgraphs"));
+    assert!(stdout.contains("--signature"));
+
+    // The composite operator of `decode` has no kernel.
+    let (status, stdout, _) = nanoglia(&["check", model, "--signature", "decode"]);
+    assert_eq!(status, 1);
+    assert!(
+        stdout.contains("signature decode (checked): subgraph 0"),
+        "{stdout}"
+    );
+    assert!(stdout.contains(prefill), "{stdout}");
+    assert!(stdout.contains("STABLEHLO_COMPOSITE v1"), "{stdout}");
+    assert!(stdout.contains("DOES NOT RUN: 1 of 1 operators has no kernel"));
+
+    let (status, stdout, _) = nanoglia(&["check", model, "--signature=prefill"]);
+    assert_eq!(status, 0, "{stdout}");
+    assert!(stdout.contains("signature prefill (checked)"), "{stdout}");
+    assert!(stdout.contains(" NEG v1 "), "{stdout}");
+    assert!(stdout.contains("RUNS: 1 of 1 operators have a kernel."));
+
+    let (status, json) = check_json(model, &["--signature", "prefill"]);
+    assert_eq!(status, 0);
+    assert_eq!(json["signature"], "prefill");
+    assert_eq!(
+        json["signatures"],
+        serde_json::json!([
+            {"key": "decode", "subgraph": 0, "inputs": ["tokens"], "outputs": ["logits"]},
+            {"key": "prefill", "subgraph": 1, "inputs": ["tokens"], "outputs": ["logits"]},
+        ])
+    );
+    let (_, json) = check_json(model, &[]);
+    assert_eq!(json["signature"], Value::Null);
+    assert_eq!(json["error"]["code"], "unsupported-operation");
+
+    // A model without signatures lists none.
+    let (_, json) = check_json(KWS, &[]);
+    assert_eq!(json["signatures"], serde_json::json!([]));
+    assert_eq!(json["signature"], Value::Null);
+
+    // A key the model does not have is a wrong argument.
+    let (status, stdout, stderr) = nanoglia(&["check", model, "--signature", "verify"]);
+    assert_eq!((status, stdout.as_str()), (2, ""));
+    assert!(
+        stderr.ends_with(": no signature `verify` (the model has decode, prefill)\n"),
+        "{stderr}"
+    );
+    let kws = repo(KWS);
+    let (status, _, stderr) = nanoglia(&["check", kws.to_str().unwrap(), "--signature", "x"]);
+    assert_eq!(status, 2);
+    assert!(stderr.ends_with("(the model has none)\n"), "{stderr}");
 }

@@ -3,8 +3,8 @@
 use crate::args::Backends;
 use nanoglia::core::backend::Backend;
 use nanoglia::{
-    Arena, DataType, Detail, Encoding, Error, ErrorCode, MemoryBreakdown, ModelReport, OpCode,
-    OperatorReport, Registry, SelectedKernel, Target, TensorDesc,
+    Arena, DataType, Detail, Encoding, Error, ErrorCode, LoadOptions, MemoryBreakdown, ModelReport,
+    OpCode, OperatorReport, Registry, SelectedKernel, Target, TensorDesc,
 };
 
 /// A tensor of an operator.
@@ -43,6 +43,60 @@ pub struct Operator {
     pub outputs: Vec<Slot>,
     /// The kernel that runs it, or why none does.
     pub kernel: Result<SelectedKernel, Error>,
+}
+
+/// A signature of the model: a named entry point.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Signature {
+    pub key: String,
+    /// Index of the entry subgraph.
+    pub subgraph: usize,
+    /// The names of the inputs and of the outputs, in the order of the model.
+    pub inputs: Vec<String>,
+    pub outputs: Vec<String>,
+}
+
+/// The signatures of a model and its number of subgraphs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Signatures {
+    pub list: Vec<Signature>,
+    pub subgraphs: usize,
+}
+
+impl Signatures {
+    /// The signature a check with `key` walks, as `LoadOptions::with_signature` selects it: the
+    /// one with this key, or without a key the only signature of a model with several subgraphs.
+    pub fn selected(&self, key: Option<&str>) -> Option<&Signature> {
+        match key {
+            Some(key) => self.list.iter().find(|signature| signature.key == key),
+            None if self.subgraphs > 1 && self.list.len() == 1 => self.list.first(),
+            None => None,
+        }
+    }
+}
+
+/// The signatures of `model`, `None` if it is not a TFLite model.
+pub fn signatures(model: &[u8]) -> Option<Signatures> {
+    let model = nanoglia_tflite::Model::parse(model).ok()?;
+    let list = (0..model.signature_count())
+        .filter_map(|i| model.signature(i).ok())
+        .map(|signature| Signature {
+            key: signature.key().to_owned(),
+            subgraph: signature.subgraph_index(),
+            inputs: (0..signature.input_count())
+                .filter_map(|i| signature.input(i).ok())
+                .map(|map| map.name.to_owned())
+                .collect(),
+            outputs: (0..signature.output_count())
+                .filter_map(|i| signature.output(i).ok())
+                .map(|map| map.name.to_owned())
+                .collect(),
+        })
+        .collect();
+    Some(Signatures {
+        list,
+        subgraphs: model.subgraph_count(),
+    })
 }
 
 /// What the library reports for a model.
@@ -126,9 +180,12 @@ const MAX_WORKING_BYTES: usize = 1 << 30;
 /// Checks `model` (aligned to 16 bytes) against `backends`, tried in the order of nanoglia's
 /// default registry: ESP-NN, CMSIS-NN, then the Rust kernels.
 ///
-/// An error means the operators could not be walked at all: not a TFLite model, or several
-/// subgraphs.
-pub fn check(model: &[u8], backends: Backends) -> Result<Report, Error> {
+/// With `signature`, the entry subgraph of that signature is checked
+/// ([`LoadOptions::with_signature`]).
+///
+/// An error means the operators could not be walked at all: not a TFLite model, several
+/// subgraphs and no single signature to select one, or no signature with the key `signature`.
+pub fn check(model: &[u8], backends: Backends, signature: Option<&str>) -> Result<Report, Error> {
     let mut list: Vec<&dyn Backend> = Vec::new();
     if backends.esp_nn {
         list.push(&nanoglia_esp_nn::BACKEND);
@@ -140,6 +197,10 @@ pub fn check(model: &[u8], backends: Backends) -> Result<Report, Error> {
         list.push(&nanoglia_kernels::BACKEND);
     }
     let registry = Registry::new(&list);
+    let options = match signature {
+        Some(key) => LoadOptions::new().with_signature(key),
+        None => LoadOptions::new(),
+    };
 
     // The check only borrows working memory, from a buffer as a firmware would give it. Its size
     // depends on the model: when the buffer is too small, the check says how much it asked for
@@ -149,11 +210,12 @@ pub fn check(model: &[u8], backends: Backends) -> Result<Report, Error> {
         let mut buffer = vec![0u8; size];
         let arena = Arena::new(&mut buffer);
         let mut operators = Vec::new();
-        let result = ModelReport::check_with(
+        let result = ModelReport::check_with_options(
             &registry,
             &[model],
             Encoding::Autodetect,
             Target::Auto,
+            options,
             &arena,
             |op| operators.push(operator(op)),
         );
@@ -201,9 +263,13 @@ pub fn explain(error: Error) -> String {
         Detail::UnsupportedType { tensor } => format!(
             "tensor {tensor} has a type, rank or quantization scheme nanoglia cannot represent"
         ),
-        Detail::UnsupportedStructure => "unsupported structure: several subgraphs, a variable \
-             (stateful) tensor, or an operator with more than 16 inputs or 8 outputs"
+        Detail::UnsupportedStructure => "unsupported structure: several subgraphs without a \
+             signature to select one (choose one with --signature), a variable (stateful) tensor, \
+             or an operator with more than 16 inputs or 8 outputs"
             .to_owned(),
+        Detail::None if error.code == ErrorCode::NotFound => {
+            "the model has no signature with this key".to_owned()
+        }
         Detail::ShapeMismatch { tensor } => {
             format!("tensor {tensor} does not have a shape the operator accepts")
         }

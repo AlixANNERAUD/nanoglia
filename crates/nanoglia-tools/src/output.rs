@@ -1,7 +1,7 @@
 //! The two renderings of a check: a table for people, JSON for programs.
 
 use crate::args::Check;
-use crate::report::{Operator, Report, Slot, Tensor, code_name, explain};
+use crate::report::{Operator, Report, Signatures, Slot, Tensor, code_name, explain};
 use nanoglia::{Detail, Error, MemoryBreakdown};
 use std::fmt::Write as _;
 
@@ -10,6 +10,8 @@ pub struct Outcome<'a> {
     pub args: &'a Check,
     /// Size of the model file.
     pub model_bytes: usize,
+    /// The signatures of the model, empty if it has none or is not a TFLite model.
+    pub signatures: Signatures,
     /// The report, or why the operators could not be walked.
     pub report: Result<Report, Error>,
 }
@@ -39,6 +41,13 @@ impl Outcome<'_> {
     /// Whether the check passes: the model runs, within the budget if there is one.
     pub fn passes(&self) -> bool {
         self.runs() && self.fits() != Some(false)
+    }
+
+    /// The key of the signature the check walks, if it walks one.
+    pub fn checked_signature(&self) -> Option<&str> {
+        self.signatures
+            .selected(self.args.signature.as_deref())
+            .map(|signature| signature.key.as_str())
     }
 }
 
@@ -126,6 +135,21 @@ pub fn text(outcome: &Outcome<'_>) -> String {
         args.model.display(),
         outcome.model_bytes
     );
+    for signature in &outcome.signatures.list {
+        let _ = writeln!(
+            out,
+            "signature {}{}: subgraph {}, inputs {}; outputs {}",
+            signature.key,
+            if outcome.checked_signature() == Some(signature.key.as_str()) {
+                " (checked)"
+            } else {
+                ""
+            },
+            signature.subgraph,
+            signature.inputs.join(", "),
+            signature.outputs.join(", "),
+        );
+    }
     let _ = writeln!(
         out,
         "checked with: backends {}; features {}",
@@ -395,6 +419,21 @@ pub fn json(outcome: &Outcome<'_>) -> String {
                 .map(|(name, on)| format!("{}: {on}", string(name)))
                 .join(", ")
         ),
+        false,
+    );
+    let signatures = outcome.signatures.list.iter().map(|signature| {
+        format!(
+            "{{\"key\": {}, \"subgraph\": {}, \"inputs\": {}, \"outputs\": {}}}",
+            string(&signature.key),
+            signature.subgraph,
+            array(signature.inputs.iter().map(|name| string(name))),
+            array(signature.outputs.iter().map(|name| string(name))),
+        )
+    });
+    field("signatures", array(signatures), false);
+    field(
+        "signature",
+        option(outcome.checked_signature().map(string)),
         false,
     );
     field("pointer_bits", usize::BITS.to_string(), false);

@@ -53,10 +53,28 @@ fn check(args: &Check) -> ExitCode {
             return ExitCode::from(USAGE);
         }
     };
+    let signatures = report::signatures(model.bytes());
+    // A key the model does not have is a wrong argument, not a model that does not run.
+    if let (Some(key), Some(signatures)) = (&args.signature, &signatures)
+        && signatures.selected(Some(key)).is_none()
+    {
+        let keys: Vec<&str> = signatures.list.iter().map(|s| s.key.as_str()).collect();
+        eprintln!(
+            "nanoglia: {}: no signature `{key}` (the model has {})",
+            args.model.display(),
+            if keys.is_empty() {
+                "none".to_owned()
+            } else {
+                keys.join(", ")
+            }
+        );
+        return ExitCode::from(USAGE);
+    }
     let outcome = Outcome {
         args,
         model_bytes: model.len,
-        report: report::check(model.bytes(), args.backends),
+        signatures: signatures.unwrap_or_default(),
+        report: report::check(model.bytes(), args.backends, args.signature.as_deref()),
     };
     let text = if args.json {
         output::json(&outcome)

@@ -156,6 +156,34 @@ by the reason: not a TFLite model, a truncated file, or several
 subgraphs and not exactly one signature to select one. [Errors](../reference/errors.md#checking-modelreportcheck-check_in-check_with-check_with_options)
 lists them.
 
+### Models with signatures
+
+A signature names an entry point of a model: an entry subgraph, and
+names for its inputs and outputs. Exporters write `serving_default`, or
+`decode` and `prefill` for a language model. The check lists the
+signatures of a model above the table, with the names your application
+gives to `Graph::input_index` and `ExecutionContext::output_by_name`.
+`--signature <KEY>` checks the entry subgraph of a signature, as
+`LoadOptions::with_signature` loads it:
+
+```sh
+cargo run -p nanoglia-tools -- check testdata/mlperf-tiny/str_ww_ref_model.tflite --signature serving_default
+```
+
+```text
+model: testdata/mlperf-tiny/str_ww_ref_model.tflite (74520 bytes)
+signature serving_default (checked): subgraph 0, inputs input_1; outputs dense
+checked with: backends cmsis-nn, kernels; features float, int16, all-ops
+```
+
+Without `--signature`, the check walks the only subgraph of a model,
+with the names of its tensors, or the entry subgraph of the only
+signature of a model with several subgraphs. A model with several
+subgraphs and several signatures does not run until you name one. A key
+that the model does not have exits with status 2. Only the entry
+subgraph is checked: an operator that calls another subgraph, such as
+`STABLEHLO_COMPOSITE`, has no kernel.
+
 ## 4. Give a RAM budget
 
 `--ram` fails the check when the graph and one execution context need
@@ -263,7 +291,8 @@ Like the rest of the library it needs no heap: `ModelReport::check_in`
 takes its working memory from any allocator, such as an `Arena` (one
 block of 20 bytes per tensor plus the largest prepared parameters of an
 operator, freed before returning), and `check_with` takes a `Registry`
-of your own. So the check also runs on the device, for a model received
+of your own. `check_with_options` also takes the `LoadOptions` of your
+firmware: the signature to load and the pinned inputs. So the check also runs on the device, for a model received
 at run time, before loading it.
 
 ## What the check cannot tell
