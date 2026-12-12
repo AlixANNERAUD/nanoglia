@@ -17,7 +17,7 @@ allocations is fixed:
 | `ExecutionContext::compute` (and `compute_with`) | none (an `Observer` may allocate on its own) | — |
 | `ExecutionContext::set_input`, `input_mut`, `output`, `output_by_name` | none | — |
 | `MemoryRequirements::compute_in` (and `compute`, `compute_with`, `compute_with_options`) | 1, freed before returning | the planner's working memory: 20 bytes per tensor of the model |
-| `ModelReport::check_in` (and `check`, `check_with`) | 1, freed before returning (the closure it calls may allocate on its own) | the planner's working memory, rounded up to 16 bytes, plus the largest prepared parameters of an operator: each kernel is prepared there in turn |
+| `ModelReport::check_in` (and `check`, `check_with`, `check_with_options`) | 1, freed before returning (the closure it calls may allocate on its own) | the planner's working memory, rounded up to 16 bytes, plus the largest prepared parameters of an operator: each kernel is prepared there in turn |
 
 The CMSIS-NN C code calls no `malloc`: `mise run no-malloc` checks that
 the C libraries built for the Arm and RISC-V targets reference no C heap

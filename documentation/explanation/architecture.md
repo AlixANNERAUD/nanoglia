@@ -52,8 +52,9 @@ these steps (`crates/nanoglia/src/graph.rs`):
    `nanoglia_tflite::Model::parse` verifies the whole flatbuffer once:
    offsets, vtables, vectors, strings and indices. After this, every
    read stays in bounds, so a corrupted or hostile model gives an
-   `Error`, never a panic or an out-of-bounds read. Only one subgraph is
-   supported.
+   `Error`, never a panic or an out-of-bounds read. One subgraph is
+   loaded: the only one, or the entry subgraph of a signature
+   (`LoadOptions::with_signature`). The other subgraphs are ignored.
 2. **Select kernels and size the graph.** For each operator, nanoglia
    builds an `OpDesc` on the stack (its code, options and the
    descriptions of its tensors, borrowed from the model) and asks the
