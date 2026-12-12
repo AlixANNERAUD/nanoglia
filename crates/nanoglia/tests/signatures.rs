@@ -1,8 +1,5 @@
 //! Models with several subgraphs and signatures (`LoadOptions::with_signature`): the subgraph
 //! that loading selects, and the names of its inputs and outputs.
-//!
-//! The models are built by hand: LiteRT writes models with several signatures only from the
-//! TensorFlow converter, which the oracle does not use.
 
 use nanoglia::core::allocator_api2::alloc::Global;
 use nanoglia::{
@@ -10,99 +7,13 @@ use nanoglia::{
     ModelReport, OpCode, Registry, Target,
 };
 
-#[path = "../../nanoglia-tflite/tests/common/mod.rs"]
-mod flatbuffer;
+mod signature_models;
 
-use flatbuffer::{Field, Value, finish, id, ints, s, table, tables};
-
-type Fields = Vec<(u16, Field)>;
-
-/// A subgraph of two `[4]` float32 tensors and one operator from the first to the second.
-fn subgraph(tensors: [&str; 2], opcode: u32, options: Option<Fields>) -> Fields {
-    let tensor = |name: &str| {
-        vec![
-            (id::tensor::SHAPE, ints(&[4])),
-            (id::tensor::TYPE, Field::I8(0)),
-            (id::tensor::NAME, s(name)),
-        ]
-    };
-    let mut operator = vec![
-        (id::operator::OPCODE_INDEX, Field::U32(opcode)),
-        (id::operator::INPUTS, ints(&[0])),
-        (id::operator::OUTPUTS, ints(&[1])),
-    ];
-    if let Some(options) = options {
-        // `StableHLOCompositeOptions`.
-        operator.push((id::operator::BUILTIN_OPTIONS_2_TYPE, Field::U8(21)));
-        operator.push((id::operator::BUILTIN_OPTIONS_2, table(options)));
-    }
-    vec![
-        (
-            id::subgraph::TENSORS,
-            tables(vec![tensor(tensors[0]), tensor(tensors[1])]),
-        ),
-        (id::subgraph::INPUTS, ints(&[0])),
-        (id::subgraph::OUTPUTS, ints(&[1])),
-        (id::subgraph::OPERATORS, tables(vec![operator])),
-    ]
-}
-
-fn signature(key: &str, entry: u32, input: &str, output: &str) -> Fields {
-    let map = |name: &str, tensor: u32| {
-        tables(vec![vec![
-            (id::tensor_map::NAME, s(name)),
-            (id::tensor_map::TENSOR_INDEX, Field::U32(tensor)),
-        ]])
-    };
-    vec![
-        (id::signature_def::INPUTS, map(input, 0)),
-        (id::signature_def::OUTPUTS, map(output, 1)),
-        (id::signature_def::SIGNATURE_KEY, s(key)),
-        (id::signature_def::SUBGRAPH_INDEX, Field::U32(entry)),
-    ]
-}
-
-/// Operator codes of the models: index 0 `ABS`, 1 `NEG`, 2 `STABLEHLO_COMPOSITE`.
-fn model(subgraphs: Vec<Fields>, signatures: Vec<Fields>) -> Vec<u8> {
-    let opcode = |code: BuiltinOp| {
-        vec![
-            (
-                id::opcode::DEPRECATED_BUILTIN_CODE,
-                Field::I8(code.0.min(127) as i8),
-            ),
-            (id::opcode::VERSION, Field::I32(1)),
-            (id::opcode::BUILTIN_CODE, Field::I32(code.0)),
-        ]
-    };
-    finish(&Value::Table(vec![
-        (id::model::VERSION, Field::U32(3)),
-        (
-            id::model::OPERATOR_CODES,
-            tables(vec![
-                opcode(BuiltinOp::ABS),
-                opcode(BuiltinOp::NEG),
-                opcode(BuiltinOp::STABLEHLO_COMPOSITE),
-            ]),
-        ),
-        (id::model::SUBGRAPHS, tables(subgraphs)),
-        (id::model::BUFFERS, tables(vec![vec![]])),
-        (id::model::SIGNATURE_DEFS, tables(signatures)),
-    ]))
-}
-
-/// Two subgraphs, `ABS` then `NEG`, each the entry of a signature: `decode` and `prefill`.
-fn two_signatures() -> Vec<u8> {
-    model(
-        vec![
-            subgraph(["serving_tokens:0", "Identity:0"], 0, None),
-            subgraph(["prefill_tokens:0", "Identity_1:0"], 1, None),
-        ],
-        vec![
-            signature("decode", 0, "tokens", "logits"),
-            signature("prefill", 1, "tokens", "logits"),
-        ],
-    )
-}
+use signature_models::flatbuffer::{Field, s};
+use signature_models::{
+    ABS, ADD, COMPOSITE, Fields, NEG, graph, model, signature, signature_maps, subgraph,
+    two_signatures,
+};
 
 fn load<'m>(model: &'m [u8], options: LoadOptions<'_>) -> nanoglia::Result<Graph<'m, Global>> {
     Graph::load_with_options(
@@ -178,7 +89,10 @@ fn selects_the_subgraph_without_a_name() {
 
     // Several subgraphs and one signature: that one.
     let bytes = model(
-        vec![subgraph(["x", "y"], 0, None), subgraph(["a", "b"], 1, None)],
+        vec![
+            subgraph(["x", "y"], ABS, None),
+            subgraph(["a", "b"], NEG, None),
+        ],
         vec![signature("prefill", 1, "tokens", "logits")],
     );
     let graph = load(&bytes, LoadOptions::new()).unwrap();
@@ -187,7 +101,10 @@ fn selects_the_subgraph_without_a_name() {
 
     // Several subgraphs and no signature.
     let bytes = model(
-        vec![subgraph(["x", "y"], 0, None), subgraph(["a", "b"], 1, None)],
+        vec![
+            subgraph(["x", "y"], ABS, None),
+            subgraph(["a", "b"], NEG, None),
+        ],
         vec![],
     );
     assert_eq!(
@@ -205,7 +122,7 @@ fn selects_the_subgraph_without_a_name() {
 #[test]
 fn one_subgraph_keeps_its_tensor_names() {
     let bytes = model(
-        vec![subgraph(["serving_default_x:0", "Identity:0"], 0, None)],
+        vec![subgraph(["serving_default_x:0", "Identity:0"], ABS, None)],
         vec![signature("serving_default", 0, "x", "logits")],
     );
     // Without a name: as before signatures were read, the names of the tensors.
@@ -230,8 +147,8 @@ fn a_composite_operator_has_no_kernel() {
     ];
     let bytes = model(
         vec![
-            subgraph(["x", "y"], 2, Some(composite)),
-            subgraph(["a", "b"], 0, None),
+            subgraph(["x", "y"], COMPOSITE, Some(composite)),
+            subgraph(["a", "b"], ABS, None),
         ],
         vec![signature("decode", 0, "tokens", "logits")],
     );
@@ -312,4 +229,205 @@ fn checks_and_sizes_the_same_signature() {
     )
     .unwrap_err();
     assert_eq!(error.code, ErrorCode::NotFound);
+}
+
+/// One subgraph `y = abs(x0) + x1`: inputs `x0` and `x1` (tensors 0 and 1, or the names
+/// `tensors` gives), intermediate tensor 2, output `y` (tensor 3); and the signatures
+/// `signatures`.
+fn two_inputs(tensors: [&str; 4], signatures: Vec<Fields>) -> Vec<u8> {
+    model(
+        vec![graph(
+            &tensors,
+            &[0, 1],
+            &[3],
+            &[(ABS, &[0], &[2]), (ADD, &[2, 1], &[3])],
+        )],
+        signatures,
+    )
+}
+
+const TENSORS: [&str; 4] = ["x0", "x1", "t2", "y"];
+
+fn main_signature() -> LoadOptions<'static> {
+    LoadOptions::new().with_signature("main")
+}
+
+fn input_names<'m>(graph: &Graph<'m, Global>) -> Vec<&'m str> {
+    graph.inputs().map(|input| input.name).collect()
+}
+
+fn not_found(error: Error) {
+    assert_eq!(error.code, ErrorCode::NotFound, "{error}");
+    assert_eq!(error.detail, Detail::TensorNotFound, "{error}");
+}
+
+#[test]
+fn unnamed_inputs_keep_their_tensor_names() {
+    // The signature names one input of two, and tensor 2, which is not an input: that name is
+    // ignored.
+    let bytes = two_inputs(
+        TENSORS,
+        vec![signature_maps(
+            "main",
+            0,
+            &[("b", 1), ("t", 2)],
+            &[("out", 3)],
+        )],
+    );
+    let graph = load(&bytes, main_signature()).unwrap();
+    assert_eq!(input_names(&graph), ["x0", "b"]);
+    assert_eq!(graph.output(0).unwrap().name, "out");
+    assert_eq!(graph.input_index("x0").unwrap(), 0);
+    assert_eq!(graph.input_index("b").unwrap(), 1);
+    // A tensor name hidden by a name of the signature, and a name for a tensor that is not an
+    // input.
+    not_found(graph.input_index("x1").unwrap_err());
+    not_found(graph.input_index("t").unwrap_err());
+    not_found(graph.output_index("y").unwrap_err());
+}
+
+#[test]
+fn signature_names_come_before_tensor_names() {
+    // Input 0 is not in the signature, and its tensor has the name the signature gives input 1.
+    let bytes = two_inputs(
+        ["b", "x1", "t2", "y"],
+        vec![signature_maps("main", 0, &[("b", 1)], &[("out", 3)])],
+    );
+    let graph = load(&bytes, main_signature()).unwrap();
+    assert_eq!(input_names(&graph), ["b", "b"]);
+    assert_eq!(graph.input_index("b").unwrap(), 1);
+
+    // Without the signature, the names of the tensors only.
+    let graph = load(&bytes, LoadOptions::new()).unwrap();
+    assert_eq!(input_names(&graph), ["b", "x1"]);
+    assert_eq!(graph.input_index("b").unwrap(), 0);
+}
+
+#[test]
+fn an_empty_name_keeps_the_tensor_name() {
+    let bytes = two_inputs(
+        TENSORS,
+        vec![signature_maps("main", 0, &[("", 0), ("b", 1)], &[("", 3)])],
+    );
+    let graph = load(&bytes, main_signature()).unwrap();
+    assert_eq!(input_names(&graph), ["x0", "b"]);
+    assert_eq!(graph.output(0).unwrap().name, "y");
+    assert_eq!(graph.input_index("x0").unwrap(), 0);
+    assert_eq!(graph.output_index("y").unwrap(), 0);
+    not_found(graph.input_index("").unwrap_err());
+    let ctx = graph.init_execution_context_in(Global).unwrap();
+    assert_eq!(ctx.output_by_name("y").unwrap().name(), "y");
+}
+
+#[test]
+fn duplicate_keys_and_names_take_the_first() {
+    let bytes = model(
+        vec![
+            graph(
+                &TENSORS,
+                &[0, 1],
+                &[3],
+                &[(ABS, &[0], &[2]), (ADD, &[2, 1], &[3])],
+            ),
+            subgraph(["p", "q"], NEG, None),
+        ],
+        vec![
+            // Tensor 0 named twice, and two inputs named `a`.
+            signature_maps("main", 0, &[("a", 0), ("c", 0), ("a", 1)], &[("out", 3)]),
+            signature("main", 1, "p", "q"),
+        ],
+    );
+    let graph = load(&bytes, main_signature()).unwrap();
+    assert_eq!(graph.operator_count(), 2);
+    assert_eq!(input_names(&graph), ["a", "a"]);
+    assert_eq!(graph.input_index("a").unwrap(), 0);
+    not_found(graph.input_index("c").unwrap_err());
+}
+
+#[test]
+fn pinned_indices_are_positions_in_the_subgraph() {
+    // The signature lists the inputs in the reverse order of the subgraph.
+    let bytes = two_inputs(
+        TENSORS,
+        vec![signature_maps(
+            "main",
+            0,
+            &[("b", 1), ("a", 0)],
+            &[("out", 3)],
+        )],
+    );
+    let a = [1.0, 2.0, 3.0, 4.0];
+    let b = [10.0, 20.0, 30.0, 40.0];
+    let run = |pinned: &[usize]| {
+        let graph = load(&bytes, main_signature().with_pinned_inputs(pinned)).unwrap();
+        assert_eq!(input_names(&graph), ["a", "b"]);
+        let mut ctx = graph.init_execution_context_in(Global).unwrap();
+        for (index, values) in [(0, &a), (1, &b)] {
+            ctx.input_mut(index)
+                .unwrap()
+                .as_mut_slice::<f32>()
+                .unwrap()
+                .copy_from_slice(values);
+        }
+        ctx.compute().unwrap();
+        let output = ctx.output(0).unwrap().as_slice::<f32>().unwrap().to_vec();
+        assert_eq!(output, [11.0, 22.0, 33.0, 44.0]);
+        let input = ctx
+            .input_mut(0)
+            .unwrap()
+            .as_mut_slice::<f32>()
+            .unwrap()
+            .to_vec();
+        input == a
+    };
+    // Index 0 is `a`, input 0 of the subgraph, not `b`, input 0 of the signature: pinned, it
+    // keeps its values.
+    assert!(run(&[0]));
+    // Not pinned, the output takes the memory of `a` once `abs` has read it.
+    assert!(
+        !run(&[1]),
+        "the planner no longer reuses the memory of input 0: change the model"
+    );
+}
+
+#[test]
+fn a_key_needs_a_signature() {
+    // One subgraph and no signature: a key names nothing.
+    let bytes = model(vec![subgraph(["x", "y"], ABS, None)], vec![]);
+    let error = load(&bytes, LoadOptions::new().with_signature("serving_default")).unwrap_err();
+    assert_eq!(error, Error::new(ErrorCode::NotFound, Detail::None));
+}
+
+#[test]
+fn a_check_without_options_selects_the_only_signature() {
+    let bytes = model(
+        vec![
+            subgraph(["x", "y"], ABS, None),
+            subgraph(["a", "b"], NEG, None),
+        ],
+        vec![signature("prefill", 1, "tokens", "logits")],
+    );
+    let mut opcodes = Vec::new();
+    let report = ModelReport::check_in(
+        &[&bytes],
+        Encoding::Autodetect,
+        Target::Auto,
+        Global,
+        |op| opcodes.push(op.opcode()),
+    )
+    .unwrap();
+    assert_eq!(opcodes, [OpCode::Builtin(BuiltinOp::NEG)]);
+    assert_eq!((report.operators, report.unsupported), (1, 0));
+    assert!(report.memory.is_ok());
+
+    let bytes = two_signatures();
+    let error = ModelReport::check_in(
+        &[&bytes],
+        Encoding::Autodetect,
+        Target::Auto,
+        Global,
+        |_| {},
+    )
+    .unwrap_err();
+    assert_eq!(error, UNSUPPORTED_STRUCTURE);
 }
