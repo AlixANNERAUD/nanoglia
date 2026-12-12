@@ -337,6 +337,18 @@ static void keeps_pinned_inputs(void) {
     assert(error.detail == NANOGLIA_DETAIL_INDEX_OUT_OF_RANGE && error.index == 1);
 }
 
+static void names_a_signature(void) {
+    /* The model has no signature: a key is not found. */
+    nanoglia_load_options options = {0};
+    options.signature = "decode";
+    options.signature_length = 6;
+    nanoglia *nn = NULL;
+    nanoglia_error error;
+    assert(nanoglia_load_with_options(model, model_length, &options, memory, MEMORY_CAPACITY, &nn, &error) ==
+           NANOGLIA_STATUS_NOT_FOUND);
+    assert(error.detail == NANOGLIA_DETAIL_NONE && nn == NULL);
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) {
         fprintf(stderr, "usage: %s TESTDATA_DIRECTORY\n", argv[0]);
@@ -349,6 +361,7 @@ int main(int argc, char **argv) {
     runs_the_golden_samples();
     cancels();
     keeps_pinned_inputs();
+    names_a_signature();
     needs_exactly_memory_bytes();
     rejects_corrupted_models();
     describes_tensors();

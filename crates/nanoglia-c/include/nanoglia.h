@@ -344,6 +344,25 @@ typedef struct {
    * Number of indices in `pinned_inputs`.
    */
   size_t pinned_input_count;
+  /**
+   * The key of the signature to load (`signature_length` bytes, not necessarily
+   * NUL-terminated), such as `decode` in a language model, or null for none.
+   *
+   * A signature names an entry point of the model: an entry subgraph, and names for its
+   * inputs and outputs. The handle runs the entry subgraph only, and nanoglia_input_index()
+   * and nanoglia_output_index() take the names of the signature. With null, a model with
+   * one subgraph loads it with the names of its tensors, a model with several subgraphs and
+   * exactly one signature loads that signature, and any other model gives
+   * `NANOGLIA_STATUS_UNSUPPORTED_OPERATION` with detail `NANOGLIA_DETAIL_UNSUPPORTED_STRUCTURE`.
+   *
+   * A key that no signature has, or that is not UTF-8, gives `NANOGLIA_STATUS_NOT_FOUND` with
+   * detail `NANOGLIA_DETAIL_NONE`. The key is read during the call only.
+   */
+  const char *signature;
+  /**
+   * Number of bytes in `signature`.
+   */
+  size_t signature_length;
 } nanoglia_load_options;
 
 /**
@@ -426,8 +445,9 @@ nanoglia_status nanoglia_memory_requirements(const uint8_t *model,
  * # Safety
  *
  * As nanoglia_memory_requirements(), and `options` must be null or point to a readable
- * `nanoglia_load_options` whose `pinned_inputs` points to `pinned_input_count` readable indices.
- * A null `pinned_inputs` with a nonzero count returns `NANOGLIA_STATUS_INVALID_ARGUMENT`.
+ * `nanoglia_load_options` whose `pinned_inputs` points to `pinned_input_count` readable indices
+ * and whose `signature` is null or points to `signature_length` readable bytes. A null
+ * `pinned_inputs` with a nonzero count returns `NANOGLIA_STATUS_INVALID_ARGUMENT`.
  */
 nanoglia_status nanoglia_memory_requirements_with_options(const uint8_t *model,
                                                           size_t model_length,
@@ -468,7 +488,8 @@ nanoglia_status nanoglia_load(const uint8_t *model,
 
 /**
  * Loads a model with `options`, for example inputs that keep their contents between two
- * inferences (`pinned_inputs`): as nanoglia_load() otherwise. Null `options` are the defaults.
+ * inferences (`pinned_inputs`) or the signature to load (`signature`): as nanoglia_load()
+ * otherwise. Null `options` are the defaults.
  *
  * `memory` needs `memory_bytes` bytes of nanoglia_memory_requirements_with_options() with the
  * same options.
@@ -476,8 +497,9 @@ nanoglia_status nanoglia_load(const uint8_t *model,
  * # Safety
  *
  * As nanoglia_load(), and `options` must be null or point to a readable
- * `nanoglia_load_options` whose `pinned_inputs` points to `pinned_input_count` readable indices.
- * A null `pinned_inputs` with a nonzero count returns `NANOGLIA_STATUS_INVALID_ARGUMENT`.
+ * `nanoglia_load_options` whose `pinned_inputs` points to `pinned_input_count` readable indices
+ * and whose `signature` is null or points to `signature_length` readable bytes. A null
+ * `pinned_inputs` with a nonzero count returns `NANOGLIA_STATUS_INVALID_ARGUMENT`.
  */
 nanoglia_status nanoglia_load_with_options(const uint8_t *model,
                                            size_t model_length,
