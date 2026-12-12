@@ -270,6 +270,11 @@ pub struct LoadOptions {
     /// The key of the signature to load (`signature_length` bytes, not necessarily
     /// NUL-terminated), such as `decode` in a language model, or null for none.
     ///
+    /// A null pointer means no signature, and needs a `signature_length` of 0: a null pointer
+    /// with a nonzero length gives `NANOGLIA_STATUS_INVALID_ARGUMENT`. A non-null pointer with a
+    /// `signature_length` of 0 is the empty key `""`, which selects a signature whose key is
+    /// empty.
+    ///
     /// A signature names an entry point of the model: an entry subgraph, and names for its
     /// inputs and outputs. The handle runs the entry subgraph only, and nanoglia_input_index()
     /// and nanoglia_output_index() take the names of the signature first, then the tensor
@@ -525,7 +530,13 @@ unsafe fn load_options<'a>(
         }
     };
     let mut checked = nanoglia::LoadOptions::new().with_pinned_inputs(pinned);
-    if !options.signature.is_null() {
+    if options.signature.is_null() {
+        // A null key with a length is a caller error, as a null `pinned_inputs` with a count:
+        // taking it as "no signature" would load another subgraph without a sign.
+        if options.signature_length != 0 {
+            return Err(INVALID);
+        }
+    } else {
         if options.signature_length > isize::MAX as usize {
             return Err(INVALID);
         }
@@ -632,7 +643,8 @@ pub unsafe extern "C" fn nanoglia_memory_requirements(
 /// As nanoglia_memory_requirements(), and `options` must be null or point to a readable
 /// `nanoglia_load_options` whose `pinned_inputs` points to `pinned_input_count` readable indices
 /// and whose `signature` is null or points to `signature_length` readable bytes. A null
-/// `pinned_inputs` with a nonzero count returns `NANOGLIA_STATUS_INVALID_ARGUMENT`.
+/// `pinned_inputs` with a nonzero count, or a null `signature` with a nonzero length, returns
+/// `NANOGLIA_STATUS_INVALID_ARGUMENT`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nanoglia_memory_requirements_with_options(
     model: *const u8,
@@ -733,7 +745,8 @@ pub unsafe extern "C" fn nanoglia_load(
 /// As nanoglia_load(), and `options` must be null or point to a readable
 /// `nanoglia_load_options` whose `pinned_inputs` points to `pinned_input_count` readable indices
 /// and whose `signature` is null or points to `signature_length` readable bytes. A null
-/// `pinned_inputs` with a nonzero count returns `NANOGLIA_STATUS_INVALID_ARGUMENT`.
+/// `pinned_inputs` with a nonzero count, or a null `signature` with a nonzero length, returns
+/// `NANOGLIA_STATUS_INVALID_ARGUMENT`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nanoglia_load_with_options(
     model: *const u8,

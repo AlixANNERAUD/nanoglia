@@ -648,6 +648,35 @@ fn invalid_arguments() {
                 &mut nn,
                 &mut report,
             ),
+            // A length without a key.
+            nanoglia_memory_requirements_with_options(
+                m,
+                n,
+                &LoadOptions {
+                    pinned_inputs: ptr::null(),
+                    pinned_input_count: 0,
+                    signature: ptr::null(),
+                    signature_length: 6,
+                },
+                s,
+                1024,
+                sizes.as_mut_ptr(),
+                &mut report,
+            ),
+            nanoglia_load_with_options(
+                m,
+                n,
+                &LoadOptions {
+                    pinned_inputs: ptr::null(),
+                    pinned_input_count: 0,
+                    signature: ptr::null(),
+                    signature_length: 6,
+                },
+                memory.ptr().cast(),
+                memory.len,
+                &mut nn,
+                &mut report,
+            ),
             // A key longer than any object.
             nanoglia_load_with_options(
                 m,

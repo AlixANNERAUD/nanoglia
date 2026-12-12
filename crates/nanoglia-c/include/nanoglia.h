@@ -348,6 +348,11 @@ typedef struct {
    * The key of the signature to load (`signature_length` bytes, not necessarily
    * NUL-terminated), such as `decode` in a language model, or null for none.
    *
+   * A null pointer means no signature, and needs a `signature_length` of 0: a null pointer
+   * with a nonzero length gives `NANOGLIA_STATUS_INVALID_ARGUMENT`. A non-null pointer with a
+   * `signature_length` of 0 is the empty key `""`, which selects a signature whose key is
+   * empty.
+   *
    * A signature names an entry point of the model: an entry subgraph, and names for its
    * inputs and outputs. The handle runs the entry subgraph only, and nanoglia_input_index()
    * and nanoglia_output_index() take the names of the signature first, then the tensor
@@ -450,7 +455,8 @@ nanoglia_status nanoglia_memory_requirements(const uint8_t *model,
  * As nanoglia_memory_requirements(), and `options` must be null or point to a readable
  * `nanoglia_load_options` whose `pinned_inputs` points to `pinned_input_count` readable indices
  * and whose `signature` is null or points to `signature_length` readable bytes. A null
- * `pinned_inputs` with a nonzero count returns `NANOGLIA_STATUS_INVALID_ARGUMENT`.
+ * `pinned_inputs` with a nonzero count, or a null `signature` with a nonzero length, returns
+ * `NANOGLIA_STATUS_INVALID_ARGUMENT`.
  */
 nanoglia_status nanoglia_memory_requirements_with_options(const uint8_t *model,
                                                           size_t model_length,
@@ -502,7 +508,8 @@ nanoglia_status nanoglia_load(const uint8_t *model,
  * As nanoglia_load(), and `options` must be null or point to a readable
  * `nanoglia_load_options` whose `pinned_inputs` points to `pinned_input_count` readable indices
  * and whose `signature` is null or points to `signature_length` readable bytes. A null
- * `pinned_inputs` with a nonzero count returns `NANOGLIA_STATUS_INVALID_ARGUMENT`.
+ * `pinned_inputs` with a nonzero count, or a null `signature` with a nonzero length, returns
+ * `NANOGLIA_STATUS_INVALID_ARGUMENT`.
  */
 nanoglia_status nanoglia_load_with_options(const uint8_t *model,
                                            size_t model_length,
