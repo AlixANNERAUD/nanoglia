@@ -5,7 +5,7 @@ use core::alloc::Layout;
 use core::ptr::NonNull;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use nanoglia::core::allocator_api2::alloc::{AllocError, Allocator, Global};
-use nanoglia::{Arena, Encoding, Graph, LoadOptions, MemoryRequirements, Registry, Target};
+use nanoglia::{Arena, Encoding, Graph, MemoryRequirements, Target};
 
 mod common;
 mod signature_models;
@@ -74,8 +74,12 @@ fn one_allocation_per_graph_and_context_none_in_compute() {
     assert_eq!(counting.live_bytes.load(Ordering::SeqCst), 0);
 }
 
+// The models with signatures are float32.
+#[cfg(feature = "float")]
 #[test]
 fn a_signature_keeps_one_allocation_per_graph_and_context() {
+    use nanoglia::{LoadOptions, Registry};
+
     let model = common::Aligned::copy(&signature_models::two_signatures());
     let counting = Counting::default();
     let graph = Graph::load_with_options(
