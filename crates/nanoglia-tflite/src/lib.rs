@@ -17,7 +17,10 @@ mod schema;
 mod verify;
 
 use fb::{Table, Tables};
-use schema::{buffer, model, operator, operator_code, quantization, subgraph, tensor};
+use schema::{
+    buffer, model, operator, operator_code, quantization, signature_def, subgraph, tensor,
+    tensor_map,
+};
 
 /// The flatbuffer file identifier of TFLite models, at byte offset 4.
 pub const FILE_IDENTIFIER: &[u8; 4] = b"TFL3";
@@ -37,6 +40,7 @@ pub struct Model<'m> {
     opcodes: Tables<'m>,
     subgraphs: Tables<'m>,
     buffers: Tables<'m>,
+    signatures: Tables<'m>,
 }
 
 impl fmt::Debug for Model<'_> {
@@ -46,6 +50,7 @@ impl fmt::Debug for Model<'_> {
             .field("description", &self.description)
             .field("subgraphs", &self.subgraphs.len())
             .field("buffers", &self.buffers.len())
+            .field("signatures", &self.signatures.len())
             .finish_non_exhaustive()
     }
 }
@@ -89,6 +94,7 @@ impl<'m> Model<'m> {
             opcodes: root.tables(model::OPERATOR_CODES)?,
             subgraphs: root.tables(model::SUBGRAPHS)?,
             buffers: root.tables(model::BUFFERS)?,
+            signatures: root.tables(model::SIGNATURE_DEFS)?,
         })
     }
 
@@ -108,6 +114,10 @@ impl<'m> Model<'m> {
     }
 
     /// The number of subgraphs; subgraph 0 is the main graph.
+    ///
+    /// The other subgraphs are called by operators of the model (the decomposition of a
+    /// `STABLEHLO_COMPOSITE`, the bodies of `WHILE` and `IF`), or are the entry subgraphs of
+    /// other signatures ([`Self::signature`]).
     pub fn subgraph_count(&self) -> usize {
         self.subgraphs.len()
     }
@@ -129,6 +139,38 @@ impl<'m> Model<'m> {
         })
     }
 
+    /// The number of signatures (`SignatureDef`): the named entry points of the model.
+    pub fn signature_count(&self) -> usize {
+        self.signatures.len()
+    }
+
+    /// The signature at `index`.
+    ///
+    /// # Errors
+    ///
+    /// [`Detail::IndexOutOfRange`] if `index >= self.signature_count()`.
+    pub fn signature(&self, index: usize) -> Result<Signature<'m>> {
+        let table = get(&self.signatures, index)?;
+        let entry: u32 = table.scalar(signature_def::SUBGRAPH_INDEX, 0)?;
+        Ok(Signature {
+            key: table.str(signature_def::SIGNATURE_KEY)?.unwrap_or(""),
+            subgraph_index: entry as usize,
+            inputs: table.tables(signature_def::INPUTS)?,
+            outputs: table.tables(signature_def::OUTPUTS)?,
+        })
+    }
+
+    /// The first signature whose key is `key`, or `None` if no signature has this key.
+    pub fn signature_by_key(&self, key: &str) -> Result<Option<Signature<'m>>> {
+        for index in 0..self.signature_count() {
+            let signature = self.signature(index)?;
+            if signature.key == key {
+                return Ok(Some(signature));
+            }
+        }
+        Ok(None)
+    }
+
     /// The contents of buffer `index`, `None` for buffer 0 (the empty sentinel) and empty buffers.
     fn buffer_data(&self, index: u32) -> Result<Option<&'m [u8]>> {
         if index == 0 {
@@ -148,6 +190,93 @@ impl<'m> Model<'m> {
         };
         Ok((!data.is_empty()).then_some(data))
     }
+}
+
+/// A signature of a [`Model`] (`SignatureDef`): a named entry point, with names for the inputs
+/// and outputs of its entry subgraph.
+///
+/// Exporters write signatures for the functions of a model, such as `serving_default`, or
+/// `decode` and `prefill` in a language model. The names of a signature are often different
+/// from the names of the tensors.
+#[derive(Clone, Copy)]
+pub struct Signature<'m> {
+    key: &'m str,
+    subgraph_index: usize,
+    inputs: Tables<'m>,
+    outputs: Tables<'m>,
+}
+
+impl fmt::Debug for Signature<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Signature")
+            .field("key", &self.key)
+            .field("subgraph_index", &self.subgraph_index)
+            .field("inputs", &self.inputs.len())
+            .field("outputs", &self.outputs.len())
+            .finish()
+    }
+}
+
+impl<'m> Signature<'m> {
+    /// The signature key, empty if absent.
+    pub fn key(&self) -> &'m str {
+        self.key
+    }
+
+    /// The index of the entry subgraph, a valid index for [`Model::subgraph`].
+    pub fn subgraph_index(&self) -> usize {
+        self.subgraph_index
+    }
+
+    /// The number of named inputs.
+    pub fn input_count(&self) -> usize {
+        self.inputs.len()
+    }
+
+    /// The named input at `index`, in the order of the model.
+    ///
+    /// The tensor is a valid tensor index of the entry subgraph. The reader does not check
+    /// that it is an input of the subgraph, or that names are unique.
+    ///
+    /// # Errors
+    ///
+    /// [`Detail::IndexOutOfRange`] if `index >= self.input_count()`.
+    pub fn input(&self, index: usize) -> Result<TensorMap<'m>> {
+        tensor_map(&self.inputs, index)
+    }
+
+    /// The number of named outputs.
+    pub fn output_count(&self) -> usize {
+        self.outputs.len()
+    }
+
+    /// The named output at `index`: as [`Self::input`].
+    ///
+    /// # Errors
+    ///
+    /// [`Detail::IndexOutOfRange`] if `index >= self.output_count()`.
+    pub fn output(&self, index: usize) -> Result<TensorMap<'m>> {
+        tensor_map(&self.outputs, index)
+    }
+}
+
+/// A name of a [`Signature`] for a tensor of its entry subgraph (`TensorMap`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TensorMap<'m> {
+    /// The name in the signature, empty if absent.
+    pub name: &'m str,
+    /// The index of the tensor in the entry subgraph, below its
+    /// [`SubGraph::tensor_count`].
+    pub tensor: usize,
+}
+
+fn tensor_map<'m>(maps: &Tables<'m>, index: usize) -> Result<TensorMap<'m>> {
+    let table = get(maps, index)?;
+    let tensor: u32 = table.scalar(tensor_map::TENSOR_INDEX, 0)?;
+    Ok(TensorMap {
+        name: table.str(tensor_map::NAME)?.unwrap_or(""),
+        tensor: tensor as usize,
+    })
 }
 
 /// A subgraph of a [`Model`]: tensors and operators in execution order.

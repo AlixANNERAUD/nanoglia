@@ -2,8 +2,8 @@
 //!
 //! Walks every table reachable from the root, following the schema: offsets, vtables, vectors
 //! and strings must be in bounds, strings must be NUL-terminated UTF-8, and the indices nanoglia
-//! follows (operator codes, buffers, tensors, decomposition subgraphs of composite operators) must
-//! be in range. The schema has no recursive
+//! follows (operator codes, buffers, tensors, subgraphs of signatures and of composite operators)
+//! must be in range. The schema has no recursive
 //! table, so the nesting depth is bounded by construction. A work budget proportional to the
 //! model size bounds the time spent on adversarial models that share structures many times.
 
@@ -131,16 +131,26 @@ impl Verifier {
             Ok(())
         })?;
         self.each(root.tables(model::SIGNATURE_DEFS)?, |v, s| {
+            // The entry subgraph must exist, and the tensors must be tensors of it.
+            let index: u32 = s.scalar(signature_def::SUBGRAPH_INDEX, 0)?;
+            let entry = usize::try_from(index)
+                .ok()
+                .filter(|&index| index < subgraphs.len())
+                .ok_or(Error::malformed(s.pos()))
+                .and_then(|index| subgraphs.get(index))?;
+            let tensor_count = entry.tables(subgraph::TENSORS)?.len();
             for id in [signature_def::INPUTS, signature_def::OUTPUTS] {
                 v.each(s.tables(id)?, |v, m| {
                     v.str(&m, tensor_map::NAME)?;
-                    m.scalar::<u32>(tensor_map::TENSOR_INDEX, 0)?;
+                    let tensor: u32 = m.scalar(tensor_map::TENSOR_INDEX, 0)?;
+                    if usize::try_from(tensor).map_or(true, |tensor| tensor >= tensor_count) {
+                        return Err(Error::malformed(m.pos()));
+                    }
                     Ok(())
                 })?;
             }
             v.str(&s, signature_def::SIGNATURE_KEY)?;
             v.str(&s, signature_def::DEPRECATED_TAG)?;
-            s.scalar::<u32>(signature_def::SUBGRAPH_INDEX, 0)?;
             Ok(())
         })?;
         self.each(root.tables(model::EXTERNAL_BUFFER_GROUPS)?, |v, g| {
