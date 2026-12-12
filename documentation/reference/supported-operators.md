@@ -107,6 +107,7 @@ int64 bias.
 | `TRANSPOSE` | any type of 1, 2, 4 or 8 bytes | `rust/transpose` | — |
 | `SLICE` | any type of 1, 2, 4 or 8 bytes | `rust/slice` | — |
 | `STRIDED_SLICE` | any type of 1, 2, 4 or 8 bytes | `rust/strided_slice` | — |
+| `BROADCAST_TO` | any type of 1, 2, 4 or 8 bytes | `rust/broadcast_to` | — |
 | `GATHER` | f32, f16, bf16, int8, uint8, int16, int32, int64, bool | `rust/gather` | — |
 | `EMBEDDING_LOOKUP` | any type of 1, 2, 4 or 8 bytes, same type for the table and the output | `rust/embedding_lookup` | — |
 | | int8, uint8 table → f32 (hybrid) | `rust/embedding_lookup_hybrid` | float |
@@ -477,6 +478,35 @@ options.
   127 give negative results; nanoglia gives LiteRT's bytes. f16 outputs
   and int4 or int2 tables are not implemented and are refused.
 
+### BROADCAST_TO
+
+The operator repeats its input along the axes where the input has one
+element, up to the shape of the second input. Like `TRANSPOSE`, it only
+copies bytes: the type and the quantization of the tensors do not matter,
+and `rust/broadcast_to` runs any type of 1, 2, 4 or 8 bytes. The input and
+the output must have the same type. The operator has no options.
+
+The shape input is a constant int32 or int64 vector with one value per
+output dimension. The output tensor of the model must have exactly that
+shape. As in LiteRT, the output has at least as many dimensions as the
+input, and each input dimension, aligned with the last output dimensions,
+is 1 or equal to the output dimension. The extra leading dimensions of the
+output repeat the whole input. nanoglia refuses what LiteRT refuses, and
+four more cases:
+
+- A shape that is computed at run time. LiteRT accepts it, but nanoglia
+  plans its memory from the shapes of the model.
+- A rank above 6, the limit of every nanoglia tensor. The reference kernel
+  of LiteRT has no limit.
+- A negative value in the shape. LiteRT lets it pass when the input
+  dimension is 1 and then fails to resize the output.
+- An int64 value that does not fit in an int32. LiteRT keeps its low 32
+  bits.
+
+The copy is the strided copy of `TRANSPOSE` and `SLICE`, with a step of 0 on
+each repeated axis. It needs no scratch memory and 64 bytes of persistent
+memory for its parameters.
+
 ### ARG_MAX, ARG_MIN
 
 - `rust/arg_min_max`: a constant int32 or int64 axis tensor of one element
@@ -726,7 +756,7 @@ The golden cases of `testdata/` exercise `CONV_2D`, `DEPTHWISE_CONV_2D`,
 `DIV`, `SQUARED_DIFFERENCE`, `EQUAL`, `NOT_EQUAL`, `LESS`, `LESS_EQUAL`, `GREATER`,
 `GREATER_EQUAL`, `SELECT_V2`, `CAST`, `LOGISTIC`,
 `TANH`, `RELU`, `RELU6`, `CONCATENATION`, `QUANTIZE`, `DEQUANTIZE`,
-`TRANSPOSE`, `SLICE`, `STRIDED_SLICE`, `GATHER`, `EMBEDDING_LOOKUP`, `SPLIT`, `SPLIT_V`,
+`TRANSPOSE`, `SLICE`, `STRIDED_SLICE`, `GATHER`, `EMBEDDING_LOOKUP`, `BROADCAST_TO`, `SPLIT`, `SPLIT_V`,
 `ARG_MAX`, `ARG_MIN`, `RESIZE_NEAREST_NEIGHBOR`, `RESIZE_BILINEAR`,
 `TRANSPOSE_CONV`, `BATCH_MATMUL`, `GELU` and `L2_NORMALIZATION` against
 LiteRT (see `testdata/README.md`; the last three without tolerance, bit
