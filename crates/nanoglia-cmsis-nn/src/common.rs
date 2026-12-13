@@ -308,12 +308,11 @@ pub(crate) fn s16_accumulators_exact(
         Some(b) => Some(LeSlice::<i64>::new(b.data?)),
         None => None,
     };
-    let weights = filter.data;
-    if let Some(weights) = weights {
-        if weights.len() != channels.checked_mul(taps)? {
-            return None;
-        }
-    }
+    let expected = channels.checked_mul(taps)?;
+    let weights = match filter.data {
+        Some(weights) if weights.len() != expected => return None,
+        weights => weights,
+    };
     for c in 0..channels {
         let weight_sum = match weights {
             Some(weights) => (0..taps).try_fold(0u128, |sum, t| {

@@ -733,3 +733,19 @@ fn an_output_that_cannot_be_written_is_a_usage_error() {
             .starts_with("nanoglia: ")
     );
 }
+
+#[test]
+fn a_reader_that_closes_the_pipe_is_not_an_error() {
+    let model = repo(KWS);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nanoglia"))
+        .args(["check", model.to_str().unwrap()])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Close the read end before the tool writes its report, as `| head -c 0` does.
+    drop(child.stdout.take());
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+}
