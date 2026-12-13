@@ -1397,11 +1397,16 @@ impl Sizing<'_> {
     }
 }
 
+/// Value of `Interval::last` while planning for a tensor without elements that an operator reads
+/// and no operator has produced yet.
+const READ_EMPTY: u32 = u32::MAX;
+
 /// Computes when each activation tensor is alive and places it in the context arena.
 ///
 /// Fills `intervals` (one per tensor: size, first and last operator, offset; `first ==
 /// u32::MAX` for tensors no operator uses) and returns the size of the activation area.
-/// Checks the dataflow: every activation is produced once, before it is consumed.
+/// Checks the dataflow: every activation is produced once, before it is consumed. A tensor
+/// without elements that no operator produces is read as an empty constant instead.
 ///
 /// A pinned input, like a graph output, is alive until after the last operator: no tensor
 /// produced during the inference can share its memory.
@@ -1465,10 +1470,18 @@ fn plan_activations(
                 .get_mut(desc.index as usize)
                 .ok_or_else(malformed)?;
             if iv.first == u32::MAX {
-                // Consumed before being produced (or never produced).
-                return Err(malformed());
+                if desc.dims.num_elements() != Some(0) {
+                    // Consumed before being produced (or never produced).
+                    return Err(malformed());
+                }
+                // A tensor without elements needs no data. LiteRT loads it as a constant if
+                // its buffer has a data vector of zero bytes, and as an activation that
+                // nothing writes otherwise. It is read as an empty constant. No operator may
+                // produce it afterwards.
+                iv.last = READ_EMPTY;
+            } else {
+                iv.last = iv.last.max(op_index);
             }
-            iv.last = iv.last.max(op_index);
         }
         for raw in header.outputs.iter() {
             let desc = scope.tensor(raw)?.ok_or_else(malformed)?;
@@ -1478,8 +1491,9 @@ fn plan_activations(
             let iv = intervals
                 .get_mut(desc.index as usize)
                 .ok_or_else(malformed)?;
-            if iv.first != u32::MAX {
-                // Produced twice, or an output overwriting a graph input.
+            if iv.first != u32::MAX || iv.last == READ_EMPTY {
+                // Produced twice, an output overwriting a graph input, or a tensor without
+                // elements read as an empty constant before this operator.
                 return Err(malformed());
             }
             iv.first = op_index;
