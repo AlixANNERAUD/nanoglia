@@ -148,14 +148,15 @@ see [Check whether a model runs](check-whether-a-model-runs.md)):
 | stories260K, 5 layers, cache of 128 | 506768 | 77280 | 279776 | 357071 |
 | `testdata/language-model`, 2 layers, cache of 32 | 130792 | 30000 | 21008 | 51023 |
 
-The row of `testdata/language-model` comes from an aarch64 Linux computer on
-2026-12-13, with the kernels of `DYNAMIC_UPDATE_SLICE`, `RESHAPE`, `SQUEEZE`
+The row of `testdata/language-model` comes from `nanoglia check` on an
+aarch64 Linux computer on 2026-12-13, on top of commit `ed2afea`, with the kernels of `DYNAMIC_UPDATE_SLICE`, `RESHAPE`, `SQUEEZE`
 and `EXPAND_DIMS` running in place (the planner merges their input and
 output, see [In-place pairs](../reference/memory.md#in-place-pairs)). Before
 that change the execution context took 23024 bytes and one arena 53039
 bytes. The row of stories260K comes from a build before that change and
-has not been measured again: with the merges its execution context is
-smaller.
+has not been measured again with the merges. The planner does not merge a
+pinned input, so pinned caches (step 4) still get copied by
+`DYNAMIC_UPDATE_SLICE`.
 
 The caches take most of the execution context: in stories260K, each of
 the 10 cache inputs holds 128 × 4 × 8 float32 values (16 KiB), and each

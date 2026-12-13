@@ -268,15 +268,15 @@ have this option: they always merge.
 
 The kernels of `RESHAPE`, `SQUEEZE`, `EXPAND_DIMS` and
 `DYNAMIC_UPDATE_SLICE` declare the pair of their first input and their
-output. No other bundled kernel declares a pair. A model with a `RESHAPE`
-after the last use of its input therefore needs less memory: for
+output. No other bundled kernel declares a pair. A model needs less
+memory only when a merged pair is at its memory peak: for
 `testdata/language-model` the execution context goes from 23024 to 21008
 bytes (`cargo run -p nanoglia-tools -- check
 testdata/language-model/model.tflite`). The sizes of the MLPerf Tiny
 models below do not change: `cargo test -p nanoglia --test memory --
 --nocapture` printed the same sizes with and without the merges, also with
 feature `esp-nn` (2026-12-13, aarch64 Linux, 64-bit build, default
-features, on top of commit `38b9243`).
+features, on top of commit `ed2afea`).
 
 A hybrid `FULLY_CONNECTED` (f32 activations, int8 weights) with
 per-channel weights keeps one f32 scale per output channel in item 7 of

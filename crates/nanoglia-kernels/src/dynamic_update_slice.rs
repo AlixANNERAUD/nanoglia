@@ -4,7 +4,8 @@
 //!
 //! The output is a copy of the input with the update written at the start indices. Like LiteRT,
 //! the operator only moves bytes: quantized tensors are copied unchanged, whatever their
-//! quantization. The kernel does not work in place: it always copies the input first.
+//! quantization. When the memory planner merges the operand with the output, the kernel writes only
+//! the update. Otherwise it copies the operand to the output first.
 //!
 //! LiteRT clamps each start index to `[0, input_dim - update_dim]` at evaluation, so that the
 //! update always fits, and nanoglia does the same: no start index makes the evaluation fail.

@@ -15,6 +15,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Operators run by the ESP-NN backend (feature `esp-nn`), over all cases.
 static ESP_NN_OPERATORS: AtomicUsize = AtomicUsize::new(0);
+/// The number of cases run a second time without in-place pairs.
+static IN_PLACE_RERUNS: AtomicUsize = AtomicUsize::new(0);
 
 struct Case {
     dir: PathBuf,
@@ -238,15 +240,8 @@ fn run(name: &str, case: &Case) -> Result<(Vec<Vec<u8>>, bool), String> {
 /// every case made the suite almost twice as long, so only the models with one of these kernels
 /// run again.
 fn check_without_in_place(case: &Case, outputs: &[Vec<u8>]) -> Result<(), String> {
+    IN_PLACE_RERUNS.fetch_add(1, Ordering::Relaxed);
     let model = model_of(case);
-    let merged = load(&model, LoadOptions::new())?;
-    if !(0..merged.operator_count()).any(|i| {
-        merged
-            .kernel_name(i)
-            .is_some_and(|n| IN_PLACE_KERNELS.contains(&n))
-    }) {
-        return Ok(());
-    }
     let graph = load(&model, LoadOptions::new().without_in_place())?;
     let separate = compute(&graph, case).map_err(|e| format!("without in place: {e}"))?;
     for (i, (merged, separate)) in outputs.iter().zip(&separate).enumerate() {
@@ -341,6 +336,11 @@ fn golden_cases() {
         assert!(!cases.is_empty(), "no case in {}", root.display());
     }
     assert!(failures.is_empty(), "failing cases: {failures:#?}");
+    if testdata {
+        // A renamed kernel would empty `IN_PLACE_KERNELS` silently.
+        let reruns = IN_PLACE_RERUNS.load(Ordering::Relaxed);
+        assert!(reruns > 0, "no case ran again without in-place pairs");
+    }
     // ESP-NN has no single-rounding mode: the backend then claims nothing.
     if cfg!(feature = "esp-nn") && !cfg!(feature = "single-rounding") {
         let esp_nn = ESP_NN_OPERATORS.load(Ordering::Relaxed);
