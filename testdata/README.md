@@ -262,8 +262,8 @@ logit and the caches of the step before:
   the caches;
 - `greedy.json` (the tokens) and `greedy_logits.bin` (the logits of every
   step, little-endian float32) are read by `crates/nanoglia/tests/language_model.rs`,
-  which runs the 16 steps with nanoglia, the caches as pinned inputs, and
-  compares every logit bit for bit.
+  which runs the 16 steps with nanoglia, with the caches as states (in place
+  and in copy mode) and as pinned inputs, and compares every logit bit for bit.
 
 Regenerate it with `mise run oracle-language-model` (x86_64 Linux or macOS
 arm64, where litert-torch's converter has wheels). The export and the golden

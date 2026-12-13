@@ -2,68 +2,112 @@
 //! `tools/llm-export`: every step must give the logits that LiteRT's reference kernels computed
 //! (`greedy_logits.bin`), bit for bit, and choose the same token (`greedy.json`).
 //!
-//! The model has one signature, `decode`, and is loaded without a signature key. The key and
-//! value caches are pinned inputs: after each step, the test copies only the row that the step
-//! wrote from each cache output into the cache input, as an application can.
+//! The model has one signature, `decode`, and is loaded without a signature key. The test runs
+//! it with the key and value caches kept in three ways (see `Caches`):
+//!
+//! - as states, in place: the application writes no cache, and the operators update each state
+//!   buffer;
+//! - as states in copy mode (`without_in_place()`): the end of each step copies each cache
+//!   output into its state buffer;
+//! - as pinned inputs: after each step, the test copies only the row that the step wrote from
+//!   each cache output into the cache input, as an application can.
+//!
+//! The test finds the caches by the names of the inputs and outputs, and the cache length from
+//! the `mask` input: it does not read `model.json`.
 //!
 //! `NANOGLIA_LANGUAGE_MODEL_DIR` names another directory (an absolute path) with the same files, as
 //! `tools/llm-export` writes them for another model (`export.py`, then `golden.py`).
 
 use nanoglia::core::allocator_api2::alloc::Global;
-use nanoglia::{Encoding, Graph, LoadOptions, Registry, Target};
+use nanoglia::{
+    Encoding, Graph, LoadOptions, MemoryBreakdown, ModelReport, Registry, StatePair, Target,
+};
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 mod common;
+
+/// How the application keeps the key and value caches from one step to the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Caches {
+    /// States that the operators update in place.
+    States,
+    /// States that the end of each step copies (`without_in_place()`).
+    StatesCopied,
+    /// Pinned inputs: the application copies the new rows.
+    Pinned,
+}
 
 fn read_json(path: &Path) -> Value {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-#[test]
-fn greedy_decoding_matches_litert() {
-    let directory = match std::env::var_os("NANOGLIA_LANGUAGE_MODEL_DIR") {
-        Some(directory) => std::path::PathBuf::from(directory),
+fn directory() -> PathBuf {
+    match std::env::var_os("NANOGLIA_LANGUAGE_MODEL_DIR") {
+        Some(directory) => PathBuf::from(directory),
         None => common::repo_root().join("testdata/language-model"),
-    };
-    let model = common::Aligned::read(&directory.join("model.tflite"));
-    let description = read_json(&directory.join("model.json"));
-    let greedy = read_json(&directory.join("greedy.json"));
-    let expected = std::fs::read(directory.join("greedy_logits.bin")).unwrap();
+    }
+}
 
-    // The index of each input, from the description that export.py writes.
-    let inputs = description["inputs"].as_array().unwrap();
-    let index = |name: &str| -> usize {
-        let input = inputs.iter().find(|t| t["name"] == name).unwrap();
-        input["index"].as_u64().unwrap() as usize
-    };
-    let caches: Vec<&str> = inputs
-        .iter()
-        .filter_map(|t| t["name"].as_str())
-        .filter(|name| name.starts_with("kv_cache_"))
-        .collect();
-    let pinned: Vec<usize> = caches.iter().map(|name| index(name)).collect();
-    let length = description["cache_length"].as_u64().unwrap() as usize;
-
-    let graph = Graph::load_with_options(
+fn load<'a>(model: &'a [u8], options: LoadOptions<'_>) -> Graph<'a, Global> {
+    Graph::load_with_options(
         &Registry::default(),
-        &[model.bytes()],
+        &[model],
         Encoding::Autodetect,
         Target::Auto,
-        LoadOptions::new().with_pinned_inputs(&pinned),
+        options,
         Global,
     )
-    .unwrap();
-    assert_eq!(graph.signature_key(), Some("decode"));
-    for (i, input) in graph.inputs().enumerate() {
-        assert_eq!(index(input.name), i, "input {}", input.name);
+    .unwrap()
+}
+
+/// The input and the output of each cache, found by name: the inputs `kv_cache_...` of the
+/// model, and the outputs of the same names.
+fn cache_pairs(model: &[u8]) -> Vec<StatePair> {
+    let graph = load(model, LoadOptions::new());
+    graph
+        .inputs()
+        .enumerate()
+        .filter(|(_, input)| input.name.starts_with("kv_cache_"))
+        .map(|(input, desc)| StatePair {
+            input,
+            output: graph.output_index(desc.name).unwrap(),
+        })
+        .collect()
+}
+
+fn options<'o>(caches: Caches, pairs: &'o [StatePair], pinned: &'o [usize]) -> LoadOptions<'o> {
+    match caches {
+        Caches::States => LoadOptions::new().with_states(pairs),
+        Caches::StatesCopied => LoadOptions::new().with_states(pairs).without_in_place(),
+        Caches::Pinned => LoadOptions::new().with_pinned_inputs(pinned),
     }
+}
+
+fn run(caches: Caches) {
+    let directory = directory();
+    let model = common::Aligned::read(&directory.join("model.tflite"));
+    let greedy = read_json(&directory.join("greedy.json"));
+    let path = directory.join("greedy_logits.bin");
+    let expected = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+
+    let pairs = cache_pairs(model.bytes());
+    assert!(!pairs.is_empty());
+    let pinned: Vec<usize> = pairs.iter().map(|pair| pair.input).collect();
+    let graph = load(model.bytes(), options(caches, &pairs, &pinned));
+    assert_eq!(graph.signature_key(), Some("decode"));
+    if caches != Caches::Pinned {
+        // Every cache is a state, in place unless the test asks for copies.
+        assert_eq!(graph.states().count(), pairs.len());
+        for state in graph.states() {
+            assert_eq!(state.in_place, caches == Caches::States, "{state:?}");
+        }
+    }
+    let input = |name: &str| graph.input_index(name).unwrap();
     let logits_output = graph.output_index("logits").unwrap();
-    let cache_outputs: Vec<usize> = caches
-        .iter()
-        .map(|name| graph.output_index(name).unwrap())
-        .collect();
+    // The cache length is the length of the mask.
+    let length = graph.input(input("mask")).unwrap().byte_len().unwrap() / 4;
     let mut context = graph.init_execution_context_in(Global).unwrap();
 
     let steps = greedy["steps"].as_u64().unwrap() as usize;
@@ -74,29 +118,29 @@ fn greedy_decoding_matches_litert() {
     let mut token = greedy["first_token"].as_i64().unwrap() as i32;
     for step in 0..steps {
         context
-            .set_input(index("tokens"), &token.to_le_bytes())
+            .set_input(input("tokens"), &token.to_le_bytes())
             .unwrap();
         context
-            .set_input(index("input_pos"), &(step as i32).to_le_bytes())
+            .set_input(input("input_pos"), &(step as i32).to_le_bytes())
             .unwrap();
         // 0 for the positions up to this one, -infinity after.
         let mask: Vec<u8> = (0..length)
             .map(|i| if i <= step { 0.0 } else { f32::NEG_INFINITY })
             .flat_map(f32::to_le_bytes)
             .collect();
-        context.set_input(index("mask"), &mask).unwrap();
+        context.set_input(input("mask"), &mask).unwrap();
         context.compute().unwrap();
 
         let output = context.output(logits_output).unwrap();
         let logits = output.as_slice::<f32>().unwrap();
-        assert_eq!(logits.len(), vocabulary, "step {step}");
+        assert_eq!(logits.len(), vocabulary, "{caches:?}, step {step}");
         let row = expected[step * vocabulary * 4..(step + 1) * vocabulary * 4].chunks_exact(4);
         for (i, (actual, expected)) in logits.iter().zip(row).enumerate() {
             let expected = f32::from_le_bytes(expected.try_into().unwrap());
             assert_eq!(
                 actual.to_bits(),
                 expected.to_bits(),
-                "step {step}, logit {i}: {actual} instead of {expected}"
+                "{caches:?}, step {step}, logit {i}: {actual} instead of {expected}"
             );
         }
         // The first largest logit, as NumPy's `argmax`.
@@ -106,17 +150,94 @@ fn greedy_decoding_matches_litert() {
                 best = i;
             }
         }
-        assert_eq!(Some(best as u64), tokens[step].as_u64(), "step {step}");
+        assert_eq!(
+            Some(best as u64),
+            tokens[step].as_u64(),
+            "{caches:?}, step {step}"
+        );
         token = best as i32;
 
-        // The step wrote the row of its position in each cache output: copy that row into the
-        // pinned input, which keeps the rows of the steps before.
-        for (&output, name) in cache_outputs.iter().zip(&caches) {
-            let bytes = context.output(output).unwrap().bytes();
-            let row_size = bytes.len() / length;
-            let row = bytes[step * row_size..(step + 1) * row_size].to_vec();
-            let mut input = context.input_mut(index(name)).unwrap();
-            input.bytes_mut()[step * row_size..(step + 1) * row_size].copy_from_slice(&row);
+        if caches == Caches::Pinned {
+            // The step wrote the row of its position in each cache output: copy that row into
+            // the pinned input, which keeps the rows of the steps before.
+            for pair in &pairs {
+                let bytes = context.output(pair.output).unwrap().bytes();
+                let row_size = bytes.len() / length;
+                let row = bytes[step * row_size..(step + 1) * row_size].to_vec();
+                let mut cache = context.input_mut(pair.input).unwrap();
+                cache.bytes_mut()[step * row_size..(step + 1) * row_size].copy_from_slice(&row);
+            }
         }
     }
+}
+
+#[test]
+fn greedy_decoding_with_the_caches_as_states_matches_litert() {
+    run(Caches::States);
+}
+
+#[test]
+fn greedy_decoding_with_the_caches_as_copied_states_matches_litert() {
+    run(Caches::StatesCopied);
+}
+
+#[test]
+fn greedy_decoding_with_pinned_caches_matches_litert() {
+    run(Caches::Pinned);
+}
+
+/// What `ModelReport` reports for the model under `options`.
+fn breakdown(model: &[u8], options: LoadOptions<'_>) -> MemoryBreakdown {
+    ModelReport::check_with_options(
+        &Registry::default(),
+        &[model],
+        Encoding::Autodetect,
+        Target::Auto,
+        options,
+        Global,
+        |_| {},
+    )
+    .unwrap()
+    .memory
+    .unwrap()
+}
+
+/// The memory of each way to keep the caches. The test prints the table of
+/// `documentation/reference/memory.md` (run it with `-- --nocapture`).
+#[test]
+fn the_caches_as_states_take_no_copy_and_no_more_memory_than_plain_inputs() {
+    let model = common::Aligned::read(&directory().join("model.tflite"));
+    let pairs = cache_pairs(model.bytes());
+    let pinned: Vec<usize> = pairs.iter().map(|pair| pair.input).collect();
+    let memory = |caches| breakdown(model.bytes(), options(caches, &pairs, &pinned));
+    let plain = breakdown(model.bytes(), LoadOptions::new());
+    let (in_place, copied, pinned_memory) = (
+        memory(Caches::States),
+        memory(Caches::StatesCopied),
+        memory(Caches::Pinned),
+    );
+    println!("| Options | Context | `state_bytes` | `copied_state_bytes` |");
+    for (name, memory) in [
+        ("no option", plain),
+        ("caches pinned", pinned_memory),
+        ("caches as states", in_place),
+        ("caches as states, without_in_place()", copied),
+    ] {
+        println!(
+            "| {name} | {} | {} | {} |",
+            memory.context_bytes, memory.state_bytes, memory.copied_state_bytes
+        );
+    }
+
+    // In place, the model writes each state buffer and nothing is copied; the buffers take the
+    // memory that the cache inputs took.
+    assert!(in_place.state_bytes > 0);
+    assert_eq!(in_place.copied_state_bytes, 0);
+    assert_eq!(in_place.context_bytes, plain.context_bytes);
+    // In copy mode, every state is copied after each step.
+    assert_eq!(copied.state_bytes, in_place.state_bytes);
+    assert_eq!(copied.copied_state_bytes, copied.state_bytes);
+    assert!(copied.context_bytes > in_place.context_bytes);
+    assert_eq!(pinned_memory.state_bytes, 0);
+    assert!(pinned_memory.context_bytes > plain.context_bytes);
 }

@@ -303,8 +303,8 @@ takes its working memory from any allocator, such as an `Arena` (one
 block of 20 bytes per tensor plus the largest prepared parameters of an
 operator, freed before returning), and `check_with` takes a `Registry`
 of your own. `check_with_options` also takes the `LoadOptions` of your
-firmware: the signature to load and the pinned inputs. So the check
-also runs on the device, for a model received at run time, before
+firmware: the signature to load, the pinned inputs and the states. So the
+check also runs on the device, for a model received at run time, before
 loading it.
 
 ## What the check cannot tell
