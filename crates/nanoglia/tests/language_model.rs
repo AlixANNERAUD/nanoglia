@@ -5,6 +5,9 @@
 //! The model has one signature, `decode`, and is loaded without a signature key. The key and
 //! value caches are pinned inputs: after each step, the test copies only the row that the step
 //! wrote from each cache output into the cache input, as an application can.
+//!
+//! `NANOGLIA_LANGUAGE_MODEL_DIR` names another directory with the same files, as
+//! `tools/llm-export` writes them for another model (`export.py`, then `golden.py`).
 
 use nanoglia::core::allocator_api2::alloc::Global;
 use nanoglia::{Encoding, Graph, LoadOptions, Registry, Target};
@@ -20,7 +23,10 @@ fn read_json(path: &Path) -> Value {
 
 #[test]
 fn greedy_decoding_matches_litert() {
-    let directory = common::repo_root().join("testdata/language-model");
+    let directory = match std::env::var_os("NANOGLIA_LANGUAGE_MODEL_DIR") {
+        Some(directory) => std::path::PathBuf::from(directory),
+        None => common::repo_root().join("testdata/language-model"),
+    };
     let model = common::Aligned::read(&directory.join("model.tflite"));
     let description = read_json(&directory.join("model.json"));
     let greedy = read_json(&directory.join("greedy.json"));
@@ -38,7 +44,7 @@ fn greedy_decoding_matches_litert() {
         .filter(|name| name.starts_with("kv_cache_"))
         .collect();
     let pinned: Vec<usize> = caches.iter().map(|name| index(name)).collect();
-    let length = description["kv_cache_length"].as_u64().unwrap() as usize;
+    let length = description["cache_length"].as_u64().unwrap() as usize;
 
     let graph = Graph::load_with_options(
         &Registry::default(),
@@ -62,6 +68,8 @@ fn greedy_decoding_matches_litert() {
 
     let steps = greedy["steps"].as_u64().unwrap() as usize;
     let tokens = greedy["tokens"].as_array().unwrap();
+    assert_eq!(tokens.len(), steps);
+    assert_eq!(expected.len() % (steps * 4), 0);
     let vocabulary = expected.len() / 4 / steps;
     let mut token = greedy["first_token"].as_i64().unwrap() as i32;
     for step in 0..steps {
@@ -81,9 +89,10 @@ fn greedy_decoding_matches_litert() {
 
         let output = context.output(logits_output).unwrap();
         let logits = output.as_slice::<f32>().unwrap();
-        let (row, _) = expected[step * vocabulary * 4..(step + 1) * vocabulary * 4].as_chunks();
+        assert_eq!(logits.len(), vocabulary, "step {step}");
+        let row = expected[step * vocabulary * 4..(step + 1) * vocabulary * 4].chunks_exact(4);
         for (i, (actual, expected)) in logits.iter().zip(row).enumerate() {
-            let expected = f32::from_le_bytes(*expected);
+            let expected = f32::from_le_bytes(expected.try_into().unwrap());
             assert_eq!(
                 actual.to_bits(),
                 expected.to_bits(),

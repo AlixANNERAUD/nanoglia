@@ -9,10 +9,13 @@ with random weights, and calls the generative converter of
 
 The recipe was checked with stories260K, a model of 260 thousand
 parameters trained on the TinyStories data set: nanoglia gives the
-logits of LiteRT's reference kernels bit for bit over 32 greedy steps.
-The model of the golden case `testdata/language-model` comes from the
-same recipe with random weights. The language models have run on the
-host only: no board has run one (issue #2).
+logits of LiteRT's reference kernels bit for bit over 32 greedy steps
+(steps 2 to 5 of this guide, on an x86_64 Linux computer on 2026-12-13,
+at commit `COMMIT`). The model of the golden case
+`testdata/language-model` comes from the same recipe with random
+weights. The golden case also passes on the emulated Cortex-M4F, M33,
+M0+ and riscv32imc cores of `mise run test-emulated`, but no board has
+run a language model (issue #2).
 
 ## What the recipe writes
 
@@ -73,8 +76,9 @@ From a llama2.c checkpoint, here stories260K from
 
 ```sh
 cd tools/llm-export
-curl -LO https://huggingface.co/karpathy/tinyllamas/resolve/main/stories260K/stories260K.pt
-uv run --locked python -I export.py --checkpoint stories260K.pt --kv-cache-length 128 --output stories260K.tflite
+curl -LO https://huggingface.co/karpathy/tinyllamas/resolve/0bd21da7698eaf29a0d7de3992de8a46ef624add/stories260K/stories260K.pt
+echo "eec953f9d0f139e894ef8996302680e64b24813c7a98425424f5c85f7cf4abb1  stories260K.pt" | sha256sum -c
+uv run --locked python -I export.py --checkpoint stories260K.pt --cache-length 128 --output stories260K.tflite
 ```
 
 The script reads the dimensions from the checkpoint and writes
@@ -84,7 +88,7 @@ With random weights, give a seed and the dimensions. These are the
 values of the golden case, which are also the defaults:
 
 ```sh
-uv run --locked python -I export.py --random --seed 0 --dim 32 --layers 2 --heads 4 --kv-heads 2 --vocabulary 128 --hidden 96 --kv-cache-length 32 --output random.tflite
+uv run --locked python -I export.py --random --seed 0 --dim 32 --layers 2 --heads 4 --key-value-heads 2 --vocabulary 128 --hidden 96 --cache-length 32 --output random.tflite
 ```
 
 | Option | Meaning |
@@ -92,8 +96,8 @@ uv run --locked python -I export.py --random --seed 0 --dim 32 --layers 2 --head
 | `--checkpoint <file.pt>` | A llama2.c checkpoint (`model_args` and `model`, as `train.py` saves them) |
 | `--random` | Random weights instead, drawn from `--seed` |
 | `--output <file.tflite>` | The model to write. The JSON description goes next to it, with the suffix `.json` |
-| `--kv-cache-length <n>` | Positions in the caches (default 128). At most the maximum sequence length of the checkpoint |
-| `--dim`, `--layers`, `--heads`, `--kv-heads`, `--vocabulary`, `--hidden` | The dimensions of a random model: embedding size, layers, query heads, key and value heads, tokens, feed-forward size |
+| `--cache-length <n>` | Positions in the caches (default 128). At most the maximum sequence length of the checkpoint |
+| `--dim`, `--layers`, `--heads`, `--key-value-heads`, `--vocabulary`, `--hidden` | The dimensions of a random model: embedding size, layers, query heads, key and value heads, tokens, feed-forward size |
 
 The JSON file lists the inputs and outputs in the order of nanoglia's
 indices (`Graph::input`, `Graph::output`), with their signature names,
@@ -102,8 +106,8 @@ types and shapes, then the dimensions of the model and the cache length:
 ```json
 {
   "signature": "decode",
-  "configuration": {"dim": 32, "layers": 2, "heads": 4, "kv_heads": 2, "vocabulary": 128, "hidden": 96, "max_sequence_length": 32, "norm_epsilon": 1e-05, "head_size": 8},
-  "kv_cache_length": 32,
+  "configuration": {"dim": 32, "layers": 2, "heads": 4, "key_value_heads": 2, "vocabulary": 128, "hidden": 96, "max_sequence_length": 32, "norm_epsilon": 1e-05, "head_size": 8},
+  "cache_length": 32,
   "mask": {"visible": 0.0, "masked": "-inf"},
   "inputs": [
     {"index": 0, "name": "tokens", "dtype": "int32", "shape": [1, 1]},
@@ -242,15 +246,16 @@ context grows. For stories260K, measured with
 and commit as the table above, the execution context takes 427440 bytes
 with the 10 cache inputs pinned, against 279776 bytes without.
 
-Without pinned inputs, copy each whole cache output into the cache input
-before the next `compute`, with `set_input`. The contexts are smaller,
-but each step copies every cache. Read every output you need before you
-write an input that is not pinned: an output can share memory with such
-an input.
+Without pinned inputs, an output can share memory with an input that is
+not pinned: writing one cache input can overwrite a cache output that
+you have not read yet. After each `compute`, first copy every cache
+output into buffers of your own, then write the cache inputs from them
+with `set_input`. The contexts are smaller, but each step copies every
+cache twice.
 
 With stories260K, the 32 tokens after token 1 decode to "Once upon a
 time, there was a little girl named Lily. She loved to play outside in
-the park. One".
+the park. One" (same computer, date and commit as the introduction).
 
 ## 5. Check the output against LiteRT
 
@@ -271,8 +276,18 @@ It writes into `stories260K-golden/`:
   step 5, caches included, and the outputs it computed.
 
 Compare your outputs with `greedy_logits.bin` bit for bit, as
-`crates/nanoglia/tests/language_model.rs` does, or run the step case
-with the golden test:
+`crates/nanoglia/tests/language_model.rs` does. This test reads another
+directory from `NANOGLIA_LANGUAGE_MODEL_DIR`: give it a directory with
+the model, its JSON description and the files of `golden.py`:
+
+```sh
+mkdir -p stories260K-golden
+cp stories260K.tflite stories260K-golden/model.tflite
+cp stories260K.json stories260K-golden/model.json
+NANOGLIA_LANGUAGE_MODEL_DIR=$PWD/stories260K-golden cargo test -p nanoglia --test language_model
+```
+
+Or run the case of one step with the golden test:
 
 ```sh
 NANOGLIA_GOLDEN_DIR=$PWD/stories260K-golden cargo test -p nanoglia --test golden -- --nocapture
@@ -287,8 +302,8 @@ converter writes weights from -127 to 127.
 
 - **int8 weights only.** The recipe uses dynamic int8 quantization;
   the activations are float32, so the model needs the `float` feature
-  of nanoglia. litert-torch's int4 recipe with blocks of 32 gives wrong
-  output in LiteRT itself: the recipe does not offer it.
+  of nanoglia. nanoglia has no kernel for the int4 weights in blocks of
+  litert-torch's int4 recipe, so the recipe does not offer it.
 - **Decode only.** There is no prefill signature: a prompt of n tokens
   takes n steps.
 - **The caches are held twice and copied at each step.** Each cache is
@@ -297,7 +312,7 @@ converter writes weights from -127 to 127.
   copies one row per cache but the execution context is larger (see
   step 4).
 - **A fixed cache length.** The model computes at most the number of
-  positions given to `--kv-cache-length`.
+  positions given to `--cache-length`.
 - **Tensor names take room.** The converter gives each tensor a long
   name (a module path or a location of the compiler): in the
   130792-byte model of the golden case, the names take 61831 bytes and
