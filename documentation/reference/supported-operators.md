@@ -135,9 +135,11 @@ and each run of consecutive operators of one subgraph 12 bytes. The
 activations of the decompositions take context memory as any other
 activation.
 
-`ModelReport` reports a composite operator that does not meet these
-conditions as an operator without a kernel, with the reason, and skips
-its decomposition.
+`ModelReport` reports a composite operator that does not meet a
+condition of loading (the list above) as an operator without a kernel,
+with the reason, and skips its decomposition. A refusal of the reader
+fails the whole model: `ModelReport` returns the `MalformedModel` error
+and reports no operator.
 
 ## Matrix
 
