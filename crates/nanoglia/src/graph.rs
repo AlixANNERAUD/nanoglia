@@ -449,15 +449,14 @@ impl<'m, A: Allocator> Graph<'m, A> {
                     }
                 } else {
                     let (intervals, _) = sections.working_memory(memory);
-                    let iv = *intervals
-                        .get(id as usize)
-                        .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?;
+                    let unknown = Error::new(ErrorCode::Unknown, Detail::None);
+                    let iv = *intervals.get(id as usize).ok_or(unknown)?;
                     if iv.first == ALIASED {
                         // Merged with an input: the memory of its root, which has its size.
                         let root = intervals
                             .get(iv.last as usize)
                             .filter(|root| root.first != ALIASED)
-                            .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?;
+                            .ok_or(unknown)?;
                         Location::Arena {
                             offset: root.offset,
                             len: root.size,
@@ -1684,16 +1683,14 @@ fn merge_in_place(
         ) else {
             return Ok(());
         };
-        let (Some(r), Some(u)) = (root(intervals, t)?, tensor_index(u, intervals.len())?) else {
-            return Ok(());
-        };
         if input.is_constant() {
             return Ok(());
         }
-        let (root_iv, u_iv) = match (intervals.get(r), intervals.get(u)) {
-            (Some(root_iv), Some(u_iv)) => (*root_iv, *u_iv),
-            _ => return Err(malformed()),
-        };
+        // Both tensors are present: the input is not omitted, and an output never is.
+        let r = root(intervals, t)?.ok_or_else(malformed)?;
+        let u = tensor_index(u, intervals.len())?.ok_or_else(malformed)?;
+        let root_iv = *intervals.get(r).ok_or_else(malformed)?;
+        let u_iv = *intervals.get(u).ok_or_else(malformed)?;
         // The root of `t` ends at `k` only if `t` does: the lifetime of a root ends with that of
         // its last alias, and an alias that an operator reads is the last one.
         let last_reader = root_iv.first != u32::MAX && root_iv.last == index as u32;

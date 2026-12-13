@@ -69,13 +69,12 @@ fn cross(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
     Ok(())
 }
 
-/// Writes 7 in its output. It declares input 1, which the test model omits.
+/// Writes 7 in its output. It declares input 2; the test model omits its input 1.
 static FILL: FnKernel = FnKernel {
     name: "test/fill",
-    plan: |_| Ok(KernelPlan::new(0, 0).with_in_place(1, 0)),
+    plan: |_| Ok(KernelPlan::new(0, 0).with_in_place(2, 0)),
     prepare: |_, _| Ok(()),
     eval: |ctx| {
-        assert!(ctx.in_place.is_none());
         ctx.output_as::<f32>(0)?.fill(7.0);
         Ok(())
     },
@@ -319,18 +318,20 @@ fn a_pair_of_other_slots_merges_and_a_tensor_at_two_slots_does_not() {
     }
 }
 
-/// `FILL(a, omitted, a) -> b` and `BEYOND(b) -> (c, d)`: neither declaration can merge.
+/// `FILL(a, omitted, x) -> b` merges `x` and `b` next to an omitted input; `BEYOND(b) -> (c, d)`
+/// declares an output that does not exist and does not merge.
 #[test]
-fn a_pair_of_an_omitted_input_or_a_missing_output_does_not_merge() {
-    let tensors: [(&str, &[i32], u32); 4] = [
+fn an_omitted_input_or_a_missing_output_is_handled() {
+    let tensors: [(&str, &[i32], u32); 5] = [
         ("a", &[64], 0),
+        ("x", &[64], 0),
         ("b", &[64], 0),
         ("c", &[64], 0),
         ("d", &[64], 0),
     ];
-    let operators = [(ABS, &[0, -1, 0][..], &[1][..]), (NEG, &[1], &[2, 3])];
+    let operators = [(ABS, &[0, -1, 1][..], &[2][..]), (NEG, &[2], &[3, 4])];
     let bytes = model_with(
-        vec![graph_with(&tensors, &[0], &[2, 3], &operators, &[])],
+        vec![graph_with(&tensors, &[0, 1], &[3, 4], &operators, &[])],
         &[],
     );
     let registry = Registry::new(&BACKENDS);
@@ -347,12 +348,15 @@ fn a_pair_of_an_omitted_input_or_a_missing_output_does_not_merge() {
         .unwrap();
         let mut ctx = graph.init_execution_context_in(Global).unwrap();
         ctx.set_input(0, &input(0)).unwrap();
+        ctx.set_input(1, &input(1)).unwrap();
         ctx.compute().unwrap();
         let c = floats(ctx.output(0).unwrap().bytes());
         let d = floats(ctx.output(1).unwrap().bytes());
         assert_eq!(c, [8.0; 64]);
         assert_eq!(d, [9.0; 64]);
-        results.push(graph.memory_requirements());
+        results.push(graph.memory_requirements().context_bytes);
     }
-    assert_eq!(results[0], results[1]);
+    // `x` and `b` share their memory, but the peak is at `BEYOND`, where `b`, `c` and `d` are
+    // alive in both plans.
+    assert_eq!(results, [768, 768]);
 }
