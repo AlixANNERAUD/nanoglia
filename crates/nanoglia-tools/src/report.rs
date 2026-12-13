@@ -304,15 +304,15 @@ impl Operator {
     pub fn explain(&self, error: Error) -> String {
         match error.detail {
             Detail::MalformedModel { .. } if self.is_composite() => {
-                "malformed composite: no composite options, a decomposition that calls itself \
-                 (directly or through other decompositions), or inputs, outputs or parameters \
-                 that do not match those of the decomposition"
+                "malformed composite: its decomposition calls itself (directly or through other \
+                 decompositions), or has another number of inputs or outputs than the operator"
                     .to_owned()
             }
             Detail::UnsupportedStructure if self.is_composite() => {
-                "composite not inlined: nested deeper than 4 composites, over the inlining \
-                 budget, or a parameter of the decomposition that is not a distinct activation \
-                 with the type, shape and quantization of the tensor of the operator"
+                "composite not inlined: nested deeper than 4 composites, more than 16 inputs or 8 \
+                 outputs, an omitted input, over the inlining budget, or a parameter of the \
+                 decomposition that is not a distinct activation with the type, shape and \
+                 quantization of the tensor of the operator"
                     .to_owned()
             }
             _ => explain(error),

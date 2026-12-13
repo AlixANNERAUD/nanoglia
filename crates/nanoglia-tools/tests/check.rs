@@ -689,7 +689,7 @@ fn a_refused_composite_says_why() {
         "{stdout}"
     );
     assert!(
-        stdout.contains("NONE: malformed composite: no composite options, a decomposition"),
+        stdout.contains("NONE: malformed composite: its decomposition calls itself"),
         "{stdout}"
     );
     assert!(
