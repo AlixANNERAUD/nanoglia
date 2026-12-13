@@ -28,7 +28,7 @@ fn misaligned() -> Error {
 /// Views `bytes` as `&[T]`. Fails if `bytes` is not aligned for `T` or not a whole number of `T`.
 pub fn cast_slice<T: Pod>(bytes: &[u8]) -> Result<&[T]> {
     if bytes.as_ptr().align_offset(align_of::<T>()) != 0
-        || !bytes.len().is_multiple_of(size_of::<T>())
+        || bytes.len().checked_rem(size_of::<T>()) != Some(0)
     {
         return Err(misaligned());
     }
@@ -41,7 +41,7 @@ pub fn cast_slice<T: Pod>(bytes: &[u8]) -> Result<&[T]> {
 /// Views `bytes` as `&mut [T]`. Fails if `bytes` is not aligned for `T` or not a whole number of `T`.
 pub fn cast_slice_mut<T: Pod>(bytes: &mut [u8]) -> Result<&mut [T]> {
     if bytes.as_ptr().align_offset(align_of::<T>()) != 0
-        || !bytes.len().is_multiple_of(size_of::<T>())
+        || bytes.len().checked_rem(size_of::<T>()) != Some(0)
     {
         return Err(misaligned());
     }

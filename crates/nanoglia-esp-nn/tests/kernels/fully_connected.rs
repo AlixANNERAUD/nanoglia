@@ -232,3 +232,26 @@ fn fc_random_shapes() {
         run(&case, activation, 1000 + seed, false);
     }
 }
+
+#[test]
+fn fc_refuses_a_bias_of_the_wrong_length() {
+    let input = Tensor::activation(DataType::I8, &[1, 8], 0.05, 3).with_data_i8(&[1; 8]);
+    let filter = Tensor::weights(&[4, 8], &[1; 32], &[0.01], 0);
+    let bias = Tensor::bias(&[0; 3]);
+    let output = Tensor::activation(DataType::I8, &[1, 4], 0.1, 0);
+    let options = FullyConnectedOptions {
+        activation: Activation::None,
+        default_weights_format: true,
+        keep_num_dims: false,
+        asymmetric_quantize_inputs: false,
+    };
+    let op = Op::new(
+        BuiltinOp::FULLY_CONNECTED,
+        OpOptions::FullyConnected(options),
+    )
+    .input(&input)
+    .input(&filter)
+    .input(&bias)
+    .output(&output);
+    assert!(!op.selected());
+}

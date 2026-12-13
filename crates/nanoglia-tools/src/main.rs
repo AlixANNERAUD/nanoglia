@@ -55,24 +55,24 @@ fn check(args: &Check) -> ExitCode {
     };
     let signatures = report::signatures(model.bytes());
     // A key the model does not have is a wrong argument, not a model that does not run.
-    if let (Some(key), Some(signatures)) = (&args.signature, &signatures)
-        && signatures.selected(Some(key)).is_none()
-    {
-        let keys: Vec<&str> = signatures
-            .list
-            .iter()
-            .map(|s| output::key_text(&s.key))
-            .collect();
-        eprintln!(
-            "nanoglia: {}: no signature `{key}` (the model has {})",
-            args.model.display(),
-            if keys.is_empty() {
-                "none".to_owned()
-            } else {
-                keys.join(", ")
-            }
-        );
-        return ExitCode::from(USAGE);
+    if let (Some(key), Some(signatures)) = (&args.signature, &signatures) {
+        if signatures.selected(Some(key)).is_none() {
+            let keys: Vec<&str> = signatures
+                .list
+                .iter()
+                .map(|s| output::key_text(&s.key))
+                .collect();
+            eprintln!(
+                "nanoglia: {}: no signature `{key}` (the model has {})",
+                args.model.display(),
+                if keys.is_empty() {
+                    "none".to_owned()
+                } else {
+                    keys.join(", ")
+                }
+            );
+            return ExitCode::from(USAGE);
+        }
     }
     let outcome = Outcome {
         args,
@@ -86,11 +86,11 @@ fn check(args: &Check) -> ExitCode {
         output::text(&outcome)
     };
     // A reader that closes the pipe early (`| head`) is not an error.
-    if let Err(error) = std::io::stdout().write_all(text.as_bytes())
-        && error.kind() != std::io::ErrorKind::BrokenPipe
-    {
-        eprintln!("nanoglia: {error}");
-        return ExitCode::from(USAGE);
+    if let Err(error) = std::io::stdout().write_all(text.as_bytes()) {
+        if error.kind() != std::io::ErrorKind::BrokenPipe {
+            eprintln!("nanoglia: {error}");
+            return ExitCode::from(USAGE);
+        }
     }
     if outcome.passes() {
         ExitCode::SUCCESS

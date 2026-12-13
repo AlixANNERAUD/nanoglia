@@ -648,10 +648,8 @@ fn a_signature_selects_the_entry_subgraph() {
         // SAFETY: a live handle.
         assert_eq!(unsafe { nanoglia_compute(nn, ptr::null_mut()) }, Status::Ok);
         let result: Vec<f32> = output(nn)
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|&b| f32::from_le_bytes(b))
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
             .collect();
         assert_eq!(result, expected, "{key:?}");
         release(nn);

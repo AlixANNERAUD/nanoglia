@@ -261,10 +261,7 @@ impl Verifier {
         // The options must be those of the operator, so that `options::decode` cannot fail on
         // the structure later. `builtin_op` reads no string: its cost is fixed.
         let builtin = crate::builtin_op(&code)?;
-        if ty != 0
-            && let Some(expected) = options::expected_type(builtin)
-            && ty != expected
-        {
+        if ty != 0 && options::expected_type(builtin).is_some_and(|expected| ty != expected) {
             return Err(Error::malformed(op.pos()));
         }
 
@@ -287,8 +284,8 @@ impl Verifier {
         }
         // An operator whose `builtin_options_2` are decoded must have them, with its type: no
         // default exists for the decomposition subgraph of a composite operator.
-        if let Some(expected) = options::expected_type_2(builtin)
-            && (ty != expected || value.is_none())
+        if options::expected_type_2(builtin)
+            .is_some_and(|expected| ty != expected || value.is_none())
         {
             return Err(Error::malformed(op.pos()));
         }

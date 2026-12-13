@@ -193,10 +193,10 @@ fn analyze<'o, 'a>(
         {
             return Err(unsupported_type(weights));
         }
-        if let Some(b) = bias
-            && b.quant.zero_point() != 0
-        {
-            return Err(unsupported_type(b));
+        if let Some(b) = bias {
+            if b.quant.zero_point() != 0 {
+                return Err(unsupported_type(b));
+            }
         }
     }
     Ok((
