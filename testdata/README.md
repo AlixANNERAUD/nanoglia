@@ -52,8 +52,8 @@ Every case directory holds:
     `|actual - expected| <= tolerance * max(1, |expected|)` (`1e-5`; `0` for
     `dequantize_int8_f32`, whose result is a single correctly rounded product,
     for the data-movement operators below, which copy floats unchanged, and for
-    the `BATCH_MATMUL`, `GELU`, `L2_NORMALIZATION` and `STABLEHLO_COMPOSITE`
-    cases, which must match bit for bit).
+    the `BATCH_MATMUL`, `GELU`, `L2_NORMALIZATION`, `SIN`, `COS` and
+    `STABLEHLO_COMPOSITE` cases, which must match bit for bit).
 
 ## Per-op cases
 
@@ -195,7 +195,13 @@ Operators covered: `CONV_2D`, `DEPTHWISE_CONV_2D`, `FULLY_CONNECTED`,
 `SPACE_TO_DEPTH`, `DEPTH_TO_SPACE`, `SPACE_TO_BATCH_ND`, `BATCH_TO_SPACE_ND`, `PRELU`, `ABS`, `NEG`, `SQRT`,
 `RSQRT`, `EXP`, `LOG`, `DIV`, `SQUARED_DIFFERENCE`, `EQUAL`, `NOT_EQUAL`, `LESS`,
 `LESS_EQUAL`, `GREATER`, `GREATER_EQUAL`, `SELECT_V2`, `CAST`, `BATCH_MATMUL`,
-`GELU`, `L2_NORMALIZATION`, `STABLEHLO_COMPOSITE`.
+`SIN`, `COS`, `GELU`, `L2_NORMALIZATION`, `STABLEHLO_COMPOSITE`.
+
+`SIN` and `COS` have two `_f32` cases each, compared without tolerance. LiteRT calls the C
+library's `sinf` and `cosf`; nanoglia ports glibc 2.41's. `sin_f32` and `cos_f32` take values in
+[-10, 10] and the arguments where glibc changes its range reduction (zeros, subnormal and tiny
+values, multiples of pi / 2, and values around 120). `sin_large_f32` and `cos_large_f32` take values
+of random sign whose magnitude goes from 1 to 1e38, with the largest `float32`.
 
 `STABLEHLO_COMPOSITE` has one case, `composite_rms_norm_f32`: two calls of one
 `odml.rms_norm` decomposition (`MUL`, `MEAN`, `ADD`, `RSQRT`, `MUL`, `MUL` over

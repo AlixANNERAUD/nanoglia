@@ -219,7 +219,7 @@ int64 bias.
 | `BATCH_TO_SPACE_ND` | f32, int8, uint8, int16, int32, int64 | `rust/batch_to_space_nd` | — |
 | `PRELU` | f32 | `rust/prelu_f32` | float |
 | | int8, uint8, int16 (int8 `alpha`) | `rust/prelu_q` | — |
-| `ABS`, `NEG`, `SQRT`, `RSQRT`, `EXP`, `LOG` | f32 | `rust/unary_f32` | float |
+| `ABS`, `NEG`, `SQRT`, `RSQRT`, `EXP`, `LOG`, `SIN`, `COS` | f32 | `rust/unary_f32` | float |
 | `ABS` | int8, int16 | `rust/unary_q` | — |
 | | int32, int16 without quantization | `rust/unary_int` | — |
 | `NEG` | int32, int64 | `rust/unary_int` | — |
@@ -718,13 +718,17 @@ has; `alpha` may be a constant or computed at run time.
   Refused when a multiplier shifts left by more than 30 bits.
 - `rust/prelu_f32`: `x >= 0 ? x : x * alpha`.
 
-### ABS, NEG, SQRT, RSQRT, EXP, LOG
+### ABS, NEG, SQRT, RSQRT, EXP, LOG, SIN, COS
 
 Input and output of the same type and shape.
 
 - `rust/unary_f32`: `EXP` matches glibc's `expf` bit for bit; `LOG` uses
   `libm`'s `logf`, within the float tolerance of glibc's; `SQRT` and
-  `RSQRT` (`1 / sqrt(x)`) are correctly rounded square roots.
+  `RSQRT` (`1 / sqrt(x)`) are correctly rounded square roots. `SIN` and
+  `COS` match glibc 2.41's `sinf` and `cosf` bit for bit on all 2^32 inputs
+  (LiteRT has no quantized version of them). They compute in `f64` and fuse
+  the multiply-adds as glibc does on AArch64, so they cost more than `f32`
+  code on a core without a double-precision FPU.
 - `rust/unary_q`: zero points in the range of their type, 0 for int16.
   `ABS` (int8, int16) rescales `|x - input_zero_point|` with
   `input_scale / output_scale` when the scales differ. `RSQRT` (int8)
@@ -845,14 +849,14 @@ The golden cases of `testdata/` exercise `CONV_2D`, `DEPTHWISE_CONV_2D`,
 `FULLY_CONNECTED`, `AVERAGE_POOL_2D`, `MAX_POOL_2D`, `SOFTMAX`, `ADD`,
 `SUB`, `MUL`, `MAXIMUM`, `MINIMUM`, `RESHAPE`, `PAD`, `MEAN`, `SUM`,
 `REDUCE_MAX`, `REDUCE_MIN`, `PACK`, `UNPACK`, `SPACE_TO_DEPTH`,
-`DEPTH_TO_SPACE`, `SPACE_TO_BATCH_ND`, `BATCH_TO_SPACE_ND`, `PRELU`, `ABS`, `NEG`, `SQRT`, `RSQRT`, `EXP`, `LOG`,
+`DEPTH_TO_SPACE`, `SPACE_TO_BATCH_ND`, `BATCH_TO_SPACE_ND`, `PRELU`, `ABS`, `NEG`, `SQRT`, `RSQRT`, `EXP`, `LOG`, `SIN`, `COS`,
 `DIV`, `SQUARED_DIFFERENCE`, `EQUAL`, `NOT_EQUAL`, `LESS`, `LESS_EQUAL`, `GREATER`,
 `GREATER_EQUAL`, `SELECT_V2`, `CAST`, `LOGISTIC`,
 `TANH`, `RELU`, `RELU6`, `CONCATENATION`, `QUANTIZE`, `DEQUANTIZE`,
 `TRANSPOSE`, `SLICE`, `STRIDED_SLICE`, `GATHER`, `EMBEDDING_LOOKUP`, `BROADCAST_TO`, `SPLIT`, `SPLIT_V`,
 `ARG_MAX`, `ARG_MIN`, `RESIZE_NEAREST_NEIGHBOR`, `RESIZE_BILINEAR`,
 `TRANSPOSE_CONV`, `BATCH_MATMUL`, `GELU` and `L2_NORMALIZATION` against
-LiteRT (see `testdata/README.md`; the last three without tolerance, bit
+LiteRT (see `testdata/README.md`; the last three, `SIN` and `COS` without tolerance, bit
 for bit), and checks that
 the int16 cases of `CONV_2D`, `DEPTHWISE_CONV_2D` and pooling run the
 CMSIS-NN kernels and those of `LOGISTIC` and `TANH` the Rust ones; the other kernels have unit

@@ -14,12 +14,12 @@ Default features: `cmsis-nn`, `kernels`, `float`, `int16`, `all-ops`.
 | `cmsis-nn` | yes | The CMSIS-NN backend (`nanoglia-cmsis-nn`), first in `Registry::default()` (after ESP-NN with `esp-nn`). Compiles the CMSIS-NN C sources shipped with `nanoglia-cmsis-nn-sys`, so it needs a C compiler and the C headers of the target ([Run on a microcontroller](../how-to-guides/run-on-a-microcontroller.md), [Run in the browser](../how-to-guides/run-in-the-browser.md)). |
 | `esp-nn` | no | The ESP-NN backend (`nanoglia-esp-nn`), tried before CMSIS-NN in `Registry::default()`: ESP-NN's optimized kernels on `xtensa-esp32s3-*` targets, its ANSI C kernels elsewhere (slower than CMSIS-NN's portable C: enable it there for testing only). Compiles the ESP-NN C sources shipped with `nanoglia-esp-nn-sys` and CMSIS-NN's, whose kernels it runs while another context uses ESP-NN ([Supported operators](supported-operators.md#esp-nn)). Claims nothing with `single-rounding`. |
 | `kernels` | yes | The pure Rust backend (`nanoglia-kernels`), after CMSIS-NN in `Registry::default()`. |
-| `float` | yes | The f32 kernels of the Rust backend: `CONV_2D`, `DEPTHWISE_CONV_2D`, `TRANSPOSE_CONV`, `FULLY_CONNECTED` (f32 weights, and int8 weights with f32 activations), pooling, `SOFTMAX`, `RESIZE_BILINEAR`, the f32 unary operators (`ABS`, `NEG`, `SQRT`, `RSQRT`, `EXP`, `LOG`), the f32 activations (`RELU`, `RELU6`, `RELU_N1_TO_1`, `LEAKY_RELU`, `PRELU`, `LOGISTIC`, `TANH`, `HARD_SWISH`, `GELU`), `BATCH_MATMUL` and `L2_NORMALIZATION`. Has an effect only with `kernels`. |
+| `float` | yes | The f32 kernels of the Rust backend: `CONV_2D`, `DEPTHWISE_CONV_2D`, `TRANSPOSE_CONV`, `FULLY_CONNECTED` (f32 weights, and int8 weights with f32 activations), pooling, `SOFTMAX`, `RESIZE_BILINEAR`, the f32 unary operators (`ABS`, `NEG`, `SQRT`, `RSQRT`, `EXP`, `LOG`, `SIN`, `COS`), the f32 activations (`RELU`, `RELU6`, `RELU_N1_TO_1`, `LEAKY_RELU`, `PRELU`, `LOGISTIC`, `TANH`, `HARD_SWISH`, `GELU`), `BATCH_MATMUL` and `L2_NORMALIZATION`. Has an effect only with `kernels`. |
 | `int16` | yes | The 16x8 kernels: CMSIS-NN `CONV_2D`, `DEPTHWISE_CONV_2D`, `FULLY_CONNECTED`, `AVERAGE_POOL_2D`, `MAX_POOL_2D`, `ADD` and `MUL` on int16, and the Rust `FULLY_CONNECTED` 16x8, int16 `SOFTMAX`, `LOGISTIC` and `TANH`. |
 | `single-rounding` | no | Requantizes with a single rounding (`TFLITE_SINGLE_ROUNDING`) in every crate, CMSIS-NN included (`CMSIS_NN_USE_SINGLE_ROUNDING`), instead of the double rounding of TensorFlow Lite Micro, CMSIS-NN and the TFLite reference kernels. Results then differ from the golden data by design ([Bit-exactness](../explanation/bit-exactness.md#single-and-double-rounding)). |
 | `defmt` | no | `defmt::Format` for `Error`, `ErrorCode`, `Detail`, `DataType`, `Dims`, `BuiltinOp`, `Padding`, `Activation` and `BackendKind`. Forwards `nanoglia-core/defmt`. |
 | `all-ops` | yes | Every operator: all the `op-*` features ([Operator features](#operator-features)). |
-| `op-*` (69 features) | yes, through `all-ops` | The kernels of one operator, in every enabled backend that has some: `op-conv-2d` for `CONV_2D`. Without the feature of an operator, no backend claims it. |
+| `op-*` (71 features) | yes, through `all-ops` | The kernels of one operator, in every enabled backend that has some: `op-conv-2d` for `CONV_2D`. Without the feature of an operator, no backend claims it. |
 
 `float` and `int16` only stop the backends from offering kernels: the
 code that is no longer reachable is dropped by the linker. Some f32 and
@@ -107,7 +107,8 @@ nanoglia = { version = "0.3", default-features = false, features = [
   so with `esp-nn` the feature turns on the CMSIS-NN kernel as well.
 - Operators that share a kernel have one feature each, and the shared
   code is compiled as soon as one of them is on: the unary operators
-  (`ABS`, `NEG`, `SQRT`, `RSQRT`, `EXP`, `LOG`), the comparisons, the
+  (`ABS`, `NEG`, `SQRT`, `RSQRT`, `EXP`, `LOG`, `SIN`, `COS`), the
+  comparisons, the
   Rust `ADD`, `SUB`, `MUL`, `DIV`, `MAXIMUM`, `MINIMUM` and
   `SQUARED_DIFFERENCE`, `RESHAPE`, `SQUEEZE` and `EXPAND_DIMS`, and the
   other families of [Supported operators](supported-operators.md). The
@@ -133,6 +134,7 @@ op-features` builds and tests each feature alone
 | `CAST` | `op-cast` | `nanoglia-kernels` |
 | `CONCATENATION` | `op-concatenation` | `nanoglia-kernels` |
 | `CONV_2D` | `op-conv-2d` | `nanoglia-esp-nn`, `nanoglia-cmsis-nn`, `nanoglia-kernels` |
+| `COS` | `op-cos` | `nanoglia-kernels` |
 | `DEPTHWISE_CONV_2D` | `op-depthwise-conv-2d` | `nanoglia-esp-nn`, `nanoglia-cmsis-nn`, `nanoglia-kernels` |
 | `DEPTH_TO_SPACE` | `op-depth-to-space` | `nanoglia-kernels` |
 | `DEQUANTIZE` | `op-dequantize` | `nanoglia-kernels` |
@@ -175,6 +177,7 @@ op-features` builds and tests each feature alone
 | `RESIZE_NEAREST_NEIGHBOR` | `op-resize-nearest-neighbor` | `nanoglia-kernels` |
 | `RSQRT` | `op-rsqrt` | `nanoglia-kernels` |
 | `SELECT_V2` | `op-select-v2` | `nanoglia-kernels` |
+| `SIN` | `op-sin` | `nanoglia-kernels` |
 | `SLICE` | `op-slice` | `nanoglia-kernels` |
 | `SOFTMAX` | `op-softmax` | `nanoglia-esp-nn`, `nanoglia-cmsis-nn`, `nanoglia-kernels` |
 | `SPACE_TO_BATCH_ND` | `op-space-to-batch-nd` | `nanoglia-kernels` |
@@ -232,7 +235,7 @@ or Helium flags of the Arm target.
 | `float` | yes (off through `nanoglia` unless its `float` is on) | The f32 kernels listed for `nanoglia/float`. |
 | `int16` | yes (off through `nanoglia` unless its `int16` is on) | `rust/fully_connected_16x8`, `rust/softmax_i16`, `rust/logistic_i16` and `rust/tanh_i16`. |
 | `single-rounding` | no | `nanoglia-core/single-rounding`. |
-| `all-ops` | yes (off through `nanoglia` unless its `all-ops` is on) | The 69 `op-*` features of the crate. |
+| `all-ops` | yes (off through `nanoglia` unless its `all-ops` is on) | The 71 `op-*` features of the crate. |
 | `op-*` | yes, through `all-ops` | The kernels of one operator, every operator of [Operator features](#operator-features). `RustKernels::has_operator` tells whether one is on. |
 
 ## nanoglia-esp-nn
