@@ -1539,19 +1539,28 @@ def same_multiplier(name, litert_real: float, tflm_real: float):
         raise AssertionError(f"{name}: LiteRT and TFLM multipliers differ")
 
 
-def unary_case(name, op, spec_in, spec_out, x, ver=1):
+def unary_case(name, op, spec_in, spec_out, x, ver=1, tolerance=None):
     """A one-operator unary case on the quantized (or raw) values `x`."""
     b = ModelBuilder()
     xi = add_act(b, "input", spec_in, list(x.shape))
     y = add_act(b, "output", spec_out, list(x.shape))
     b.add_operator(op, [xi], [y], version=ver)
-    save_op_case(name, b.build([xi], [y]), [x])
+    save_op_case(name, b.build([xi], [y]), [x], tolerance)
 
 
-def float_unary(name, op, shape, lo, hi, special=()):
+def float_unary(name, op, shape, lo, hi, special=(), tolerance=None):
     x = uniform(rng_for(name), shape, lo, hi)
     x.flat[:len(special)] = special
-    unary_case(name, op, FLOAT, FLOAT, x)
+    unary_case(name, op, FLOAT, FLOAT, x, tolerance=tolerance)
+
+
+def float_unary_wide(name, op, shape, special, tolerance):
+    """A float unary case whose magnitudes span 1 to 1e38, with random signs."""
+    rng = rng_for(name)
+    x = (rng.choice([-1.0, 1.0], size=shape) * 10.0 ** rng.uniform(0.0, 38.0, size=shape))
+    x = x.astype(np.float32)
+    x.flat[:len(special)] = special
+    unary_case(name, op, FLOAT, FLOAT, x, tolerance=tolerance)
 
 
 def abs_q(name, dtype, shape, s_in, z_in, s_out, z_out):
@@ -1581,6 +1590,15 @@ def unary_cases():
     float_unary("rsqrt_f32", Op.RSQRT, [2, 7], 0.01, 9.0, [1.0, 4.0, 0.25])
     float_unary("exp_f32", Op.EXP, [4, 6], -10.0, 10.0, [0.0, -100.0, 1.0])
     float_unary("log_f32", Op.LOG, [4, 6], 0.001, 100.0, [1.0, np.e, 0.0])
+    # LiteRT calls the C library's `sinf` and `cosf`: nanoglia ports glibc's, so the outputs must
+    # match bit for bit. The special values hit the three argument reductions (|x| below 0.75,
+    # up to 120, and above) and the argument that is a multiple of pi / 2.
+    trig = [0.0, -0.0, 1e-5, -1e-40, np.pi / 2, -np.pi, 100.0, 119.99999, 120.0, -120.00001]
+    float_unary("sin_f32", Op.SIN, [4, 6], -10.0, 10.0, trig, tolerance=0)
+    float_unary("cos_f32", Op.COS, [4, 6], -10.0, 10.0, trig, tolerance=0)
+    huge = [np.finfo(np.float32).max, -np.finfo(np.float32).max, 8388608.0, -1e30, 3.0e9]
+    float_unary_wide("sin_large_f32", Op.SIN, [4, 6], huge, tolerance=0)
+    float_unary_wide("cos_large_f32", Op.COS, [4, 6], huge, tolerance=0)
     rng = rng_for("abs_int32")
     unary_case("abs_int32", Op.ABS, Spec("int32"), Spec("int32"),
                rng.integers(-100000, 100000, size=[3, 4], dtype=np.int32))
