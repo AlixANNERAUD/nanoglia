@@ -57,8 +57,12 @@ these steps (`crates/nanoglia/src/graph.rs`):
    (`LoadOptions::with_signature`). Each `STABLEHLO_COMPOSITE`
    operator is replaced by the operators of its decomposition subgraph,
    recursively (`crates/nanoglia/src/inline.rs`): the steps below walk
-   this *inlined graph*, without building it in memory. The other
-   subgraphs are ignored.
+   this *inlined graph*. Loading does not keep a copy of its subgraphs:
+   the graph block holds the tables built from the walk (operators,
+   tensor locations, inputs and outputs, instances and runs of
+   consecutive operators), and the descriptions of the operators and
+   tensors are read again from the model bytes. The other subgraphs
+   are ignored.
 2. **Select kernels and size the graph.** For each operator, nanoglia
    builds an `OpDesc` on the stack (its code, options and the
    descriptions of its tensors, borrowed from the model) and asks the
