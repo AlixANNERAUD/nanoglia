@@ -6,7 +6,7 @@
 //! value caches are pinned inputs: after each step, the test copies only the row that the step
 //! wrote from each cache output into the cache input, as an application can.
 //!
-//! `NANOGLIA_LANGUAGE_MODEL_DIR` names another directory with the same files, as
+//! `NANOGLIA_LANGUAGE_MODEL_DIR` names another directory (an absolute path) with the same files, as
 //! `tools/llm-export` writes them for another model (`export.py`, then `golden.py`).
 
 use nanoglia::core::allocator_api2::alloc::Global;

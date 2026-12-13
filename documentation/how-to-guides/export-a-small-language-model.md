@@ -10,7 +10,7 @@ with random weights, and calls the generative converter of
 The recipe was checked with stories260K, a model of 260 thousand
 parameters trained on the TinyStories data set: nanoglia gives the
 logits of LiteRT's reference kernels bit for bit over 32 greedy steps
-(steps 2 to 5 of this guide, on an x86_64 Linux computer on 2026-12-13,
+(sections 2 to 5 of this guide, on an x86_64 Linux computer on 2026-12-13,
 at commit `4363391`). The model of the golden case
 `testdata/language-model` comes from the same recipe with random
 weights. The golden case also passes on the emulated Cortex-M4F, M33,
@@ -85,7 +85,8 @@ The script reads the dimensions from the checkpoint and writes
 `stories260K.tflite` (506768 bytes) and `stories260K.json`.
 
 With random weights, give a seed and the dimensions. These are the
-values of the golden case, which are also the defaults:
+values of the golden case. They are also the defaults, except
+`--cache-length` (default 128):
 
 ```sh
 uv run --locked python -I export.py --random --seed 0 --dim 32 --layers 2 --heads 4 --key-value-heads 2 --vocabulary 128 --hidden 96 --cache-length 32 --output random.tflite

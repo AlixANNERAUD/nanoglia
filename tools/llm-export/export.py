@@ -137,7 +137,9 @@ def random_weights(dimensions: Dimensions, seed: int) -> dict[str, torch.Tensor]
 
 def build(dimensions: Dimensions, state: dict[str, torch.Tensor]) -> torch.nn.Module:
     """litert-torch's decoder-only model with the weights of `state`."""
-    norm = model_config.NormalizationConfig(type=model_config.NormalizationType.RMS_NORM, epsilon=dimensions.norm_epsilon)
+    norm = model_config.NormalizationConfig(
+        type=model_config.NormalizationType.RMS_NORM, epsilon=dimensions.norm_epsilon
+    )
     config = model_config.ModelConfig(
         vocab_size=dimensions.vocabulary,
         num_layers=dimensions.layers,
@@ -242,11 +244,18 @@ def main() -> None:
             hidden=arguments.hidden,
             max_sequence_length=length,
         )
-        state = random_weights(dimensions, arguments.seed)
+    if length < 1 or min(dimensions.dim, dimensions.layers, dimensions.heads,
+                         dimensions.key_value_heads, dimensions.vocabulary,
+                         dimensions.hidden) < 1:
+        parser.error("the dimensions and the cache length must be at least 1")
     if dimensions.dim % dimensions.heads or dimensions.heads % dimensions.key_value_heads:
-        parser.error("--dim must be a multiple of --heads, and --heads of --key-value-heads")
+        parser.error("the embedding size must be a multiple of the query heads, and the query "
+                     "heads a multiple of the key and value heads")
     if dimensions.head_size % 2:
-        parser.error("the head size (--dim / --heads) must be even for rotary embeddings")
+        parser.error("the head size (embedding size / query heads) must be even for rotary "
+                     "embeddings")
+    if arguments.random:
+        state = random_weights(dimensions, arguments.seed)
     if length > dimensions.max_sequence_length:
         parser.error(f"--cache-length {length} is above the maximum sequence length "
                      f"{dimensions.max_sequence_length} of the model")
