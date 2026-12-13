@@ -290,19 +290,21 @@ fn enter<'m>(
     inlined: usize,
     tensors: usize,
 ) -> Result<(Frame, SubGraph<'m>, usize)> {
-    if scope.depth >= MAX_COMPOSITE_DEPTH {
-        return Err(unsupported());
-    }
     let OpOptions::Composite(options) = subgraph.operator(op)?.options else {
         return Err(malformed());
     };
     let target = options.decomposition_subgraph;
     // A decomposition that calls itself, directly or through other decompositions, never ends.
+    // The cycle is checked before the depth: a cycle longer than the depth limit is a malformed
+    // model too.
     if scope.frames[..=scope.depth]
         .iter()
         .any(|frame| frame.subgraph as usize == target)
     {
         return Err(malformed());
+    }
+    if scope.depth >= MAX_COMPOSITE_DEPTH {
+        return Err(unsupported());
     }
     let callee = scope.model.subgraph(target)?;
     if header.inputs.len() > MAX_OP_INPUTS || header.outputs.len() > MAX_OP_OUTPUTS {

@@ -290,6 +290,9 @@ fn a_decomposition_that_calls_itself_is_malformed() {
     assert_refused(&model, malformed(), 0);
     // A decomposition calls the entry subgraph.
     assert_refused(&model_with(vec![call(1), call(0)], &[]), malformed(), 0);
+    // A cycle 1, 2, 3, 4, 1 reaches the depth limit before it closes: it is malformed too.
+    let model = model_with(vec![call(1), call(2), call(3), call(4), call(1)], &[]);
+    assert_refused(&model, malformed(), 0);
 }
 
 #[test]
