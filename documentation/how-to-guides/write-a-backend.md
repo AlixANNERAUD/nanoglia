@@ -131,14 +131,25 @@ fn unsupported(op: &OpDesc<'_, '_>) -> Error {
 scratch)`, not with a struct literal.
 
 `KernelPlan::with_in_place(input, output)` declares that output `output`
-may take the memory of input `input`. The kernel must write the same
-output bytes with and without the merge. The declaration exists in the
-interface but nothing uses it yet: the planner ignores it and
-`EvalCtx::in_place` is always `None`. When the planner merges a pair,
-`EvalCtx::in_place` holds it, `inputs[input]` is an empty slice and
-`outputs[output]` holds the bytes of that input when `eval` starts.
-`EvalCtx::shares_input(output)` tells a kernel whether an output was
-merged.
+may take the memory of input `input`. The memory planner merges the pair
+only when it can (the input is not constant, not read after the
+operator, at no other input position, and has as many bytes as the
+output; see [In-place pairs](../reference/memory.md#in-place-pairs)), and
+ignores the declaration otherwise. So `eval` must handle both cases and
+write the same output bytes in both:
+
+- merged: `EvalCtx::in_place` holds the pair, `inputs[input]` is an
+  empty slice and `outputs[output]` holds the bytes of that input when
+  `eval` starts;
+- not merged: `EvalCtx::in_place` is `None`, and the input and the output
+  have memory of their own.
+
+`EvalCtx::shares_input(output)` tells the kernel which case it runs in.
+Load with `LoadOptions::new().without_in_place()` to run a kernel without
+the merge, and compare the outputs of the two. Loading calls `select` and
+`plan` several times per operator, and the planner reads the declaration
+of one of these calls: `plan` must return the same plan each time, or
+loading fails.
 
 A kernel must compute exactly what TensorFlow Lite computes: a copy is
 trivially exact; for arithmetic, port the TFLite reference or TFLite
@@ -151,8 +162,8 @@ plain functions, is enough.
 The backend owns its kernels and lends them out: `select` returns a
 kernel borrowed from `self`, only for the operators the kernel fully
 supports, and `None` for the others, which go to the next backend.
-Loading calls `select` twice per operator, so it must answer the same
-way each time.
+Loading calls `select` several times per operator, so it must answer
+the same way each time.
 
 ```rust
 /// The DMA backend: it owns its kernel, which borrows the driver.

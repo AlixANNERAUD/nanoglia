@@ -67,9 +67,11 @@ these steps (`crates/nanoglia/src/graph.rs`):
    builds an `OpDesc` on the stack (its code, options and the
    descriptions of its tensors, borrowed from the model) and asks the
    backends of the registry in order; the first `select` that returns a
-   kernel wins. Loading runs this selection twice (here, then again in
-   step 6), so a backend must answer the same way both times. The kernel's `plan` reports how many bytes of persistent
-   parameters and of scratch memory it needs. The sum of the
+   kernel wins. Loading runs this selection three times (here, in step 4
+   and in step 6), so a backend must answer the same way each time. The
+   kernel's `plan` reports how many bytes of persistent parameters and of
+   scratch memory it needs, and can declare an in-place pair: an output
+   that may take the memory of an input. The sum of the
    parameters, the tables and the planner's working memory gives the
    size of the graph block; the largest scratch gives the size of the
    scratch area.
@@ -82,6 +84,20 @@ these steps (`crates/nanoglia/src/graph.rs`):
    offset that does not overlap a tensor alive at the same time. This is
    the strategy of TensorFlow Lite Micro's `GreedyMemoryPlanner`. The
    planner works in the graph block, so it allocates nothing.
+
+   Before the placement, the planner merges the in-place pairs that the
+   kernels declare, in operator order. It merges a pair only if the
+   input is not constant, the operator is the last one that reads it (so
+   it is not a graph output or a pinned input), it is at no other input
+   position of the operator, and it has exactly as many bytes as the
+   output, more than zero. The output then takes the memory of the input,
+   and the input stays alive until the output is no longer used. A chain
+   of such operators uses the memory of its first input only. A
+   declaration that fails these conditions is ignored: the kernel copies
+   its input. `LoadOptions::without_in_place` turns the merges off.
+   Step 6 grants the kernel its pair only if the input and the output
+   have the same memory, and checks that no other output of the operator
+   shares memory with an input or an output.
 5. **Locate the tensors.** Constants are recorded as offsets in the
    model bytes (and checked to be aligned for their type), activations as
    offsets in the context arena.
