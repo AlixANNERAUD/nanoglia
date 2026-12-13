@@ -366,6 +366,48 @@ nanoglia_load_with_options(model, sizeof model, &options, memory, sizeof memory,
 A pinned input shares its memory with no other tensor, so the context can
 be larger ([Memory](../reference/memory.md#pinned-inputs)).
 
+### Hold a state in one buffer
+
+Pinning keeps an input, but you still copy the new rows from the outputs.
+If the model returns each state as an output, such as the caches of a
+language model that writes its new row with `DYNAMIC_UPDATE_SLICE`, pair
+each input with its output instead. The handle holds both in one buffer
+that keeps its contents from one inference to the next. Indices are
+positions in the inputs and in the outputs of the model:
+
+```c
+static const nanoglia_state_pair caches[] = {{2, 1}, {3, 2}};   /* {input, output} */
+nanoglia_load_options options = {0};
+options.states = caches;
+options.state_count = 2;
+
+nanoglia_memory needs;
+nanoglia_memory_requirements_with_options(model, sizeof model, &options, memory, sizeof memory,
+                                          &needs, &error);
+nanoglia_load_with_options(model, sizeof model, &options, memory, sizeof memory, &nn, &error);
+/* The caches start as zeros. Write the other inputs, call nanoglia_compute(),
+   and write nothing in the caches: the next inference reads the new rows. */
+```
+
+- Compute the sizes with the same options.
+- Each operator from the input to the output of a state can write over
+  its input. The state is then _in place_. Otherwise a successful
+  inference copies the output into the state buffer at its end.
+  `nanoglia_state_count()` and `nanoglia_state_info()` tell which mode
+  each state has and the bytes of its buffer.
+- In place, an inference that stops before its end (`nanoglia_cancel()`,
+  an error) leaves the state partly updated. Set `forbid_in_place` to
+  `true` in the options to make every state a copy: the results are the
+  same, and the context is larger.
+- A null `states` with a `state_count` above 0 gives
+  `NANOGLIA_STATUS_INVALID_ARGUMENT`. An index that is not an input or an
+  output gives `NANOGLIA_DETAIL_INDEX_OUT_OF_RANGE`. A pair that cannot
+  hold a state (different types or shapes, a constant tensor, a tensor in
+  two pairs) gives `NANOGLIA_DETAIL_INVALID_STATE`, and `error.index` is
+  the position of the pair in `states`.
+
+The rules and the memory are in [Memory](../reference/memory.md#states).
+
 ### Load a signature
 
 A model with several subgraphs, such as a language model exported with

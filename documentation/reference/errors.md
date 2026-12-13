@@ -189,9 +189,10 @@ of the `ErrorCode` table (`NANOGLIA_STATUS_INVALID_ARGUMENT` = 1 to
 `NANOGLIA_STATUS_INVALID_ARGUMENT` cases: a null pointer, a handle that
 is not a live one, and a model that does not start on a 16-byte
 boundary. A `nanoglia_error` carries the `Detail` as a `nanoglia_detail`
-value, in the order of the `Detail` table (`NANOGLIA_DETAIL_NONE` = 0 to
-`NANOGLIA_DETAIL_BACKEND` = 14, `UnsupportedOp` being
-`NANOGLIA_DETAIL_UNSUPPORTED_OPERATOR`; `NANOGLIA_DETAIL_UNKNOWN` for a
-detail the C API does not know), with its fields in `index`, `code`,
-`size`, `actual` and `backend`. See
+value (`NANOGLIA_DETAIL_NONE` = 0 to `NANOGLIA_DETAIL_BACKEND` = 14, in the
+order of the `Detail` table without `InvalidState`; `UnsupportedOp` is
+`NANOGLIA_DETAIL_UNSUPPORTED_OPERATOR`). `InvalidState` is
+`NANOGLIA_DETAIL_INVALID_STATE` = 15, and its `pair` is the `index` field.
+`NANOGLIA_DETAIL_UNKNOWN` = 16 stands for a detail the C API does not know.
+The fields are `index`, `code`, `size`, `actual` and `backend`. See
 [Use nanoglia from C](../how-to-guides/use-from-c.md#errors).

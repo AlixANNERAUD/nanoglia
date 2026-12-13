@@ -240,8 +240,10 @@ state is then in copy mode.
 `MemoryRequirements` counts the state buffers in `context_bytes`:
 compute the sizes with the same options. `MemoryBreakdown::state_bytes`
 gives the bytes of the state buffers, and `copied_state_bytes` the
-bytes copied after each inference. The C API and `nanoglia check` do
-not have this option.
+bytes copied after each inference. In C, `nanoglia_load_options` has the
+fields `states` and `state_count`, and `nanoglia_state_info()` reports
+each state ([Use nanoglia from C](../how-to-guides/use-from-c.md#hold-a-state-in-one-buffer)).
+`nanoglia check` does not have this option.
 
 Measured on 2026-12-13 on aarch64 Linux (64-bit build, default
 features, on top of commit `3849dc1`) with `cargo test -p nanoglia
@@ -337,8 +339,9 @@ rules of its state.
 
 `LoadOptions::without_in_place()` turns the merges off. Compute the
 sizes with the same options (`MemoryRequirements::compute_with_options`,
-`ModelReport::check_with_options`). The C API and `nanoglia check` do not
-have this option: they always merge.
+`ModelReport::check_with_options`). In C, set `forbid_in_place` in
+`nanoglia_load_options`. `nanoglia check` does not have this option: it
+always merges.
 
 The kernels of `RESHAPE`, `SQUEEZE`, `EXPAND_DIMS` and
 `DYNAMIC_UPDATE_SLICE` declare the pair of their first input and their
