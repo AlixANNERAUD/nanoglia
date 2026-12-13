@@ -52,6 +52,8 @@ mod conv;
 mod copy;
 #[cfg(any(feature = "op-space-to-depth", feature = "op-depth-to-space"))]
 mod depth_space;
+#[cfg(feature = "op-dynamic-update-slice")]
+mod dynamic_update_slice;
 #[cfg(feature = "op-gelu")]
 mod eigen;
 #[cfg(any(
@@ -244,6 +246,8 @@ impl RustKernels {
             "op-transpose" TRANSPOSE => kernels!(transpose::TRANSPOSE);
             "op-slice" SLICE => kernels!(slice::SLICE);
             "op-strided-slice" STRIDED_SLICE => kernels!(slice::STRIDED_SLICE);
+            "op-dynamic-update-slice" DYNAMIC_UPDATE_SLICE =>
+                kernels!(dynamic_update_slice::DYNAMIC_UPDATE_SLICE);
             "op-embedding-lookup" EMBEDDING_LOOKUP => kernels!(
                 embedding::EMBEDDING_LOOKUP,
                 #[cfg(feature = "float")]

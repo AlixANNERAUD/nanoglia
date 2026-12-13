@@ -42,6 +42,10 @@ const FEATURES: &[(&str, bool)] = &[
     ("op-depth-to-space", cfg!(feature = "op-depth-to-space")),
     ("op-dequantize", cfg!(feature = "op-dequantize")),
     ("op-div", cfg!(feature = "op-div")),
+    (
+        "op-dynamic-update-slice",
+        cfg!(feature = "op-dynamic-update-slice"),
+    ),
     ("op-embedding-lookup", cfg!(feature = "op-embedding-lookup")),
     ("op-equal", cfg!(feature = "op-equal")),
     ("op-exp", cfg!(feature = "op-exp")),

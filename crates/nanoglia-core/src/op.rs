@@ -95,6 +95,7 @@ impl BuiltinOp {
     pub const BATCH_MATMUL: Self = Self(126);
     pub const BROADCAST_TO: Self = Self(130);
     pub const GELU: Self = Self(150);
+    pub const DYNAMIC_UPDATE_SLICE: Self = Self(151);
     pub const STABLEHLO_COMPOSITE: Self = Self(206);
 }
 
@@ -193,6 +194,7 @@ impl BuiltinOp {
             Self::DEPTH_TO_SPACE => "op-depth-to-space",
             Self::DEQUANTIZE => "op-dequantize",
             Self::DIV => "op-div",
+            Self::DYNAMIC_UPDATE_SLICE => "op-dynamic-update-slice",
             Self::EMBEDDING_LOOKUP => "op-embedding-lookup",
             Self::EQUAL => "op-equal",
             Self::EXP => "op-exp",
