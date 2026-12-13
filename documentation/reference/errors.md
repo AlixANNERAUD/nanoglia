@@ -193,6 +193,7 @@ value (`NANOGLIA_DETAIL_NONE` = 0 to `NANOGLIA_DETAIL_BACKEND` = 14, in the
 order of the `Detail` table without `InvalidState`; `UnsupportedOp` is
 `NANOGLIA_DETAIL_UNSUPPORTED_OPERATOR`). `InvalidState` is
 `NANOGLIA_DETAIL_INVALID_STATE` = 15, and its `pair` is the `index` field.
-`NANOGLIA_DETAIL_UNKNOWN` = 16 stands for a detail the C API does not know.
+`NANOGLIA_DETAIL_UNKNOWN` = -1 stands for a detail the C API does not know;
+its value does not change when details are added.
 The fields are `index`, `code`, `size`, `actual` and `backend`. See
 [Use nanoglia from C](../how-to-guides/use-from-c.md#errors).

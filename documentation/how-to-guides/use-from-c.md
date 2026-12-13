@@ -381,6 +381,7 @@ nanoglia_load_options options = {0};
 options.states = caches;
 options.state_count = 2;
 
+nanoglia *nn;
 nanoglia_memory needs;
 nanoglia_memory_requirements_with_options(model, sizeof model, &options, memory, sizeof memory,
                                           &needs, &error);

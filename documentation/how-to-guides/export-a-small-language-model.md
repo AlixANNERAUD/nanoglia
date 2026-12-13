@@ -277,7 +277,10 @@ application retries a step, it can load with `without_in_place()`
 model writes the new cache into a buffer of its own, and `compute` copies
 it into the state only when the step succeeds. The context is larger:
 29280 bytes for `testdata/language-model`, and the end of each step
-copies 8192 bytes ([Memory](../reference/memory.md#states)). The C API and `nanoglia check` do not have states yet.
+copies 8192 bytes ([Memory](../reference/memory.md#states)). From C, set
+`states`, `state_count` and `forbid_in_place` in `nanoglia_load_options`
+([Use nanoglia from C](use-from-c.md)). `nanoglia check` does not have
+states yet.
 
 ### Pinned inputs instead
 
@@ -385,9 +388,8 @@ converter writes weights from -127 to 127.
 - **The caches are inputs and outputs of the model.** Declared as
   states in place, they live in one buffer each and cost no copy. A failed step
   can leave a cache partly written: load with `without_in_place()` if
-  the application retries a step (see step 4). The C API and
-  `nanoglia check` do not have states yet: from C, pin the caches and
-  copy the new rows, or copy every cache.
+  the application retries a step (see step 4). The C API has states
+  too; `nanoglia check` does not have them yet.
 - **A fixed cache length.** The model computes at most the number of
   positions given to `--cache-length`.
 - **Tensor names take room.** The converter gives each tensor a long
