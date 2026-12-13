@@ -426,8 +426,13 @@ impl<'m, A: Allocator> Graph<'m, A> {
                     let iv = *intervals
                         .get(id as usize)
                         .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?;
-                    if iv.first == u32::MAX {
+                    if iv.first == u32::MAX && iv.last != READ_EMPTY {
                         Location::Unused
+                    } else if iv.first == u32::MAX {
+                        // A tensor without elements that operators read and nothing produces.
+                        // `Unused` would give the kernels a dangling empty slice, which typed
+                        // kernels refuse as misaligned: give it the aligned start of the arena.
+                        Location::Arena { offset: 0, len: 0 }
                     } else {
                         Location::Arena {
                             offset: iv.offset,
@@ -1406,7 +1411,8 @@ const READ_EMPTY: u32 = u32::MAX;
 /// Fills `intervals` (one per tensor: size, first and last operator, offset; `first ==
 /// u32::MAX` for tensors no operator uses) and returns the size of the activation area.
 /// Checks the dataflow: every activation is produced once, before it is consumed. A tensor
-/// without elements that no operator produces is read as an empty constant instead.
+/// without elements that operators read and no operator produces is accepted: the kernels see
+/// a tensor that is not constant and has no elements.
 ///
 /// A pinned input, like a graph output, is alive until after the last operator: no tensor
 /// produced during the inference can share its memory.
@@ -1476,8 +1482,8 @@ fn plan_activations(
                 }
                 // A tensor without elements needs no data. LiteRT loads it as a constant if
                 // its buffer has a data vector of zero bytes, and as an activation that
-                // nothing writes otherwise. It is read as an empty constant. No operator may
-                // produce it afterwards.
+                // nothing writes otherwise. The kernels see it as an activation without
+                // elements. No operator may produce it afterwards.
                 iv.last = READ_EMPTY;
             } else {
                 iv.last = iv.last.max(op_index);
@@ -1493,7 +1499,7 @@ fn plan_activations(
                 .ok_or_else(malformed)?;
             if iv.first != u32::MAX || iv.last == READ_EMPTY {
                 // Produced twice, an output overwriting a graph input, or a tensor without
-                // elements read as an empty constant before this operator.
+                // elements that an operator read before this one.
                 return Err(malformed());
             }
             iv.first = op_index;

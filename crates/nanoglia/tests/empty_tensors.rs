@@ -30,6 +30,17 @@ fn model(
     outputs: &[i32],
     operators: &[(&[i32], &[i32])],
 ) -> Aligned {
+    model_of(BuiltinOp::RESHAPE, tensors, inputs, outputs, operators)
+}
+
+/// The same model with operators of the builtin `op`, which takes no options.
+fn model_of(
+    op: BuiltinOp,
+    tensors: &[Tensor],
+    inputs: &[i32],
+    outputs: &[i32],
+    operators: &[(&[i32], &[i32])],
+) -> Aligned {
     let tensor = |&(name, dtype, shape, buffer): &Tensor| {
         vec![
             (id::tensor::SHAPE, ints(shape)),
@@ -58,12 +69,9 @@ fn model(
         ),
     ];
     let opcode = vec![
-        (
-            id::opcode::DEPRECATED_BUILTIN_CODE,
-            Field::I8(BuiltinOp::RESHAPE.0 as i8),
-        ),
+        (id::opcode::DEPRECATED_BUILTIN_CODE, Field::I8(op.0 as i8)),
         (id::opcode::VERSION, Field::I32(1)),
-        (id::opcode::BUILTIN_CODE, Field::I32(BuiltinOp::RESHAPE.0)),
+        (id::opcode::BUILTIN_CODE, Field::I32(op.0)),
     ];
     let buffers = vec![
         vec![],
@@ -178,4 +186,44 @@ fn an_empty_tensor_produced_before_it_is_read_still_runs() {
     context.set_input(0, &[]).unwrap();
     context.compute().unwrap();
     assert!(context.output(0).unwrap().bytes().is_empty());
+}
+
+#[test]
+fn a_typed_kernel_reads_an_empty_tensor_that_nothing_produces() {
+    // `MAXIMUM` reads both inputs as `f32` slices, which must be aligned even when empty.
+    for buffer in [0, 1, 2] {
+        let tensors = [
+            ("x", F32, &[0][..], 0),
+            ("empty", F32, &[0][..], buffer),
+            ("y", F32, &[0][..], 0),
+        ];
+        let model = model_of(BuiltinOp::MAXIMUM, &tensors, &[0], &[2], &[(&[0, 1], &[2])]);
+        let graph = load(model.bytes()).unwrap();
+        let mut context = graph.init_execution_context_in(Global).unwrap();
+        context.set_input(0, &[]).unwrap();
+        context.compute().unwrap();
+        assert!(context.output(0).unwrap().bytes().is_empty());
+    }
+}
+
+#[test]
+fn an_empty_tensor_read_twice_then_produced_is_refused() {
+    // Operators 0 and 1 read tensor 1, operator 2 produces it from graph input 4.
+    let tensors = [
+        ("x", F32, &[1][..], 0),
+        ("empty", I32, &[0][..], 0),
+        ("y", F32, &[][..], 0),
+        ("z", F32, &[][..], 0),
+        ("source", I32, &[0][..], 0),
+    ];
+    let model = model(
+        &tensors,
+        &[0, 4],
+        &[2, 3],
+        &[(&[0, 1], &[2]), (&[0, 1], &[3]), (&[4], &[1])],
+    );
+    assert_eq!(
+        load(model.bytes()).unwrap_err().detail,
+        Detail::MalformedModel { offset: 0 }
+    );
 }

@@ -16,12 +16,20 @@ unsafe impl<A: Allocator + Send> Send for Block<A> {}
 // SAFETY: shared access only hands out `&[u8]`.
 unsafe impl<A: Allocator + Sync> Sync for Block<A> {}
 
+/// A type aligned like a block. Its dangling pointer is the address of an empty block: a
+/// `[u8; ALIGN]` is aligned to 1 only, so its dangling address (1) would make the typed views of
+/// the tensors of an empty arena misaligned.
+#[repr(align(16))]
+struct AlignedChunk;
+
+const _: () = assert!(core::mem::align_of::<AlignedChunk>() == ALIGN);
+
 impl<A: Allocator> Block<A> {
     /// Allocates `len` zeroed bytes from `alloc`. A zero-length block does not allocate.
     pub fn new_zeroed(len: usize, alloc: A) -> Result<Self> {
         if len == 0 {
             return Ok(Self {
-                ptr: NonNull::<[u8; ALIGN]>::dangling().cast(),
+                ptr: NonNull::<AlignedChunk>::dangling().cast(),
                 len,
                 alloc,
             });
