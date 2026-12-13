@@ -55,6 +55,7 @@ with a `_` arm.
 | `ShapeMismatch { tensor }` | `UnsupportedOperation` or `InvalidArgument` | A tensor has a dynamic shape, or not the shape an operator expects. |
 | `SizeMismatch { expected, actual }` | `InvalidArgument` | A buffer does not have the expected size, in bytes. |
 | `IndexOutOfRange { index }` | `InvalidArgument` | An input, output, tensor, operator or subgraph index is out of range, or a `GATHER` or `EMBEDDING_LOOKUP` index read while computing (`index` is then its position in the indices tensor). |
+| `InvalidState { pair }` | `InvalidArgument` | The state at position `pair` of `LoadOptions::states` pairs a constant tensor, tensors of different types or shapes, a tensor of another state, or an output that is a graph input other than the input of its pair. |
 | `OutOfMemory { requested }` | `TooLarge` | The allocator refused an allocation of `requested` bytes (`usize::MAX` when a size computation overflowed). |
 | `TensorNotFound` | `NotFound` | No input or output has the requested name. |
 | `Interrupted { op_index }` | `Timeout` | An `Observer` returned `ControlFlow::Break` before operator `op_index`, which did not run. |
@@ -77,6 +78,8 @@ with a `_` arm.
 | `UnsupportedOperation` / `ShapeMismatch` | An activation tensor has a dynamic (negative) dimension. | Export with static shapes. |
 | `UnsupportedOperation` / `None` | `Target::Npu` and no operator runs on an NPU backend. | Use `Target::Auto` or `Target::Cpu`. |
 | `InvalidArgument` / `IndexOutOfRange` | An index of `LoadOptions::pinned_inputs` is not below the number of inputs (`index` is that index, saturated at `u32::MAX`). | Pin only inputs of the model (`Graph::input_count`). |
+| `InvalidArgument` / `IndexOutOfRange` | The input of a pair of `LoadOptions::states` is not below the number of inputs, or its output not below the number of outputs (`index` is that index, saturated at `u32::MAX`). The pairs are checked in order, after the pinned inputs. | Pair inputs and outputs of the model (`Graph::input_count`, `Graph::output_count`). |
+| `InvalidArgument` / `InvalidState { pair }` | The pair at position `pair` of `LoadOptions::states` cannot hold a state (see the table above). | Pair an input and an output of the same type and shape, each tensor in one pair ([Memory](memory.md#states)). |
 | `InvalidArgument` / `Misaligned` | A constant buffer of the model is not aligned for its type. | Place the model bytes on a 16-byte boundary ([Memory](memory.md#model-bytes)). |
 | `TooLarge` / `OutOfMemory` | The allocator refused the graph block (`load*`) or the planner's working memory (`compute*`). | Give a larger arena ([Size the memory](../how-to-guides/size-memory.md)). |
 

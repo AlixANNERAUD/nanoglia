@@ -98,6 +98,17 @@ these steps (`crates/nanoglia/src/graph.rs`):
    Step 6 grants the kernel its pair only if the input and the output
    have the same memory, and checks that no other output of the operator
    shares memory with an input or an output.
+
+   A state (`LoadOptions::with_states`) is a graph input and a graph
+   output held in one buffer that persists between inferences. The
+   planner merges the pairs first, with the input of the state alive
+   only until its last reader, so that the first operator of a chain can
+   take its memory. If the output is then in the memory of the input,
+   the state is in place. Otherwise it is in copy mode: the planner
+   merges the pairs again without letting any tensor take the memory of
+   the input, and the context copies the output into the input after
+   the last operator. Last, the input of every state is kept alive for
+   the whole inference ([Memory](../reference/memory.md#states)).
 5. **Locate the tensors.** Constants are recorded as offsets in the
    model bytes (and checked to be aligned for their type), activations as
    offsets in the context arena.
