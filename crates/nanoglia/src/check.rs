@@ -275,7 +275,12 @@ impl ModelReport {
         // One block: the memory planner's working memory, then that buffer.
         let overflow = || Error::out_of_memory(usize::MAX);
         let mut layout = Layout::from_size_align(0, ALIGN).map_err(|_| overflow())?;
-        let tensors = sizing.as_ref().map_or(0, |sizing| sizing.counts.tensors);
+        // A model that loading refuses still gets the working memory of its entry subgraph.
+        let tensors = sizing
+            .as_ref()
+            .map_or(opened.subgraph.tensor_count(), |sizing| {
+                sizing.counts.tensors
+            });
         let working = WorkingSections::new(&mut layout, tensors)?;
         let persist_start = align_up(layout.size()).ok_or_else(overflow)?;
         let size = persist_start.checked_add(persistent).ok_or_else(overflow)?;
