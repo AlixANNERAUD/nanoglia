@@ -76,6 +76,12 @@ fails to load with `Detail::UnsupportedOp` ([Errors](errors.md)),
 `ModelReport` reports it without a kernel, and its kernels, with the
 CMSIS-NN and ESP-NN functions they call, are not linked.
 
+`STABLEHLO_COMPOSITE` has no feature: it has no kernel, and loading
+replaces it by the operators of its decomposition subgraph in every
+build ([Composite operators](supported-operators.md#composite-operators)).
+These operators need their own features. `nanoglia check` lists them,
+each with the name of its composite (`MUL v1 in odml.rms_norm`).
+
 `all-ops`, a default feature, turns them all on. To link only the
 kernels of your models, turn the default features off and list the
 backends, the types and the operators

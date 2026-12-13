@@ -69,7 +69,10 @@ cases, see `testdata/README.md`).
   `nanoglia-c` and `nanoglia-tools`, and in their `all-ops`. Features only add: never gate code
   on the absence of one. `crates/nanoglia-tools/tests/op_features.rs` fails until all of this
   agrees, and `mise run op-features` builds each feature alone. A build with
-  `default-features = false` must name `all-ops` or its operators, or no model loads.
+  `default-features = false` must name `all-ops` or its operators, or no model loads. One
+  exception: `STABLEHLO_COMPOSITE` has no feature (`BuiltinOp::feature` returns `None`). Loading
+  inlines it in all builds and runs the operators of its decomposition, which need their own
+  features; `nanoglia check` lists them.
 
 ## Testing
 
