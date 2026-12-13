@@ -1100,9 +1100,10 @@ impl<'o> LoadOptions<'o> {
     ///
     /// Loading fails with [`Detail::IndexOutOfRange`] for an index that is not an input or an
     /// output, and with [`Detail::InvalidState`] (the position of the pair in `states`) if the
-    /// input or the output is constant, if they differ in type or shape, if a tensor is in two
-    /// pairs, or if the output is a graph input other than the input of its pair. An input that
-    /// is also pinned ([`Self::with_pinned_inputs`]) follows the rules of its state.
+    /// input or the output is constant, if they differ in type, shape or quantization, if a
+    /// tensor is in two pairs, if the output is a graph input other than the input of its pair,
+    /// or if the input is also another graph output. An input that is also pinned
+    /// ([`Self::with_pinned_inputs`]) follows the rules of its state.
     pub const fn with_states(mut self, states: &'o [StatePair]) -> Self {
         self.states = states;
         self
@@ -1176,7 +1177,9 @@ impl<'o> LoadOptions<'o> {
     /// after an inference that fails) until the application writes them
     /// ([`ExecutionContext::set_input`], [`ExecutionContext::input_mut`]). The application can
     /// therefore keep a state there, such as the key/value cache of a language model, and write
-    /// only the part that changes. A new context starts with zeros in its pinned inputs.
+    /// only the part that changes. A new context starts with zeros in its pinned inputs. A
+    /// pinned input that is also the input of a state follows the rules of the state
+    /// ([`Self::with_states`]).
     ///
     /// The other inputs must still be written before each inference: the planner reuses their
     /// memory once the operators have read them. Read the outputs you need, such as the new
@@ -1774,7 +1777,13 @@ fn check_states(subgraph: &SubGraph<'_>, states: &[StatePair], tensor_count: usi
         if input_desc.is_constant() || output_desc.is_constant() {
             return Err(invalid);
         }
-        if input_desc.dtype != output_desc.dtype || input_desc.dims != output_desc.dims {
+        let (iq, oq) = (&input_desc.quant, &output_desc.quant);
+        if input_desc.dtype != output_desc.dtype
+            || input_desc.dims != output_desc.dims
+            || iq.scale != oq.scale
+            || iq.zero_point != oq.zero_point
+            || iq.axis != oq.axis
+        {
             return Err(invalid);
         }
         for earlier in &states[..p] {
@@ -1785,6 +1794,14 @@ fn check_states(subgraph: &SubGraph<'_>, states: &[StatePair], tensor_count: usi
         }
         for raw in subgraph.inputs().iter() {
             if tensor_index(raw, tensor_count)? == Some(output) && output != input {
+                return Err(invalid);
+            }
+        }
+        // Another graph output that is the state input would show the new state after the copy
+        // at the end of the inference, not the input.
+        for (position, raw) in subgraph.outputs().iter().enumerate() {
+            let repeats = tensor_index(raw, tensor_count)? == Some(input);
+            if repeats && position != pair.output && output != input {
                 return Err(invalid);
             }
         }
