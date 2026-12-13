@@ -197,6 +197,7 @@ int64 bias.
 | `SLICE` | any type of 1, 2, 4 or 8 bytes | `rust/slice` | — |
 | `STRIDED_SLICE` | any type of 1, 2, 4 or 8 bytes | `rust/strided_slice` | — |
 | `BROADCAST_TO` | any type of 1, 2, 4 or 8 bytes | `rust/broadcast_to` | — |
+| `DYNAMIC_UPDATE_SLICE` | any type of 1, 2, 4 or 8 bytes | `rust/dynamic_update_slice` | - |
 | `GATHER` | f32, f16, bf16, int8, uint8, int16, int32, int64, bool | `rust/gather` | — |
 | `EMBEDDING_LOOKUP` | any type of 1, 2, 4 or 8 bytes, same type for the table and the output | `rust/embedding_lookup` | — |
 | | int8, uint8 table → f32 (hybrid) | `rust/embedding_lookup_hybrid` | float |
@@ -533,6 +534,36 @@ different declared shape is refused).
   int64 sizes, at most one of them -1 (the rest of the axis), the others
   non-negative and summing to the axis.
 
+### DYNAMIC_UPDATE_SLICE
+
+The operator writes its second input, the update, into a copy of its first
+input, the operand, at the positions that its third input, the start
+indices, gives. Like `TRANSPOSE`, it only copies bytes: the quantization of
+the tensors does not matter, and `rust/dynamic_update_slice` runs any type of
+1, 2, 4 or 8 bytes. The operand, the update and the output must have the
+same type, and the output must have the shape of the operand. The operator
+has no options. A decoding model uses it to write one new position into the
+key and value cache of an attention layer.
+
+- The start indices are an int32 or int64 vector with one value per
+  dimension of the operand. They can be a constant or computed at run
+  time, for example by `PACK`. The kernel reads them at each `compute`.
+- The update has the rank of the operand, and no dimension larger than the
+  matching dimension of the operand. Ranks go up to 6.
+- Each start index is clamped to `0..=operand dimension - update dimension`,
+  so that the update always fits, as LiteRT does. A value that is
+  negative, or that does not fit an int32, clamps like the others. No
+  start index makes `compute` fail.
+- An update that has as many elements as the operand replaces it.
+  An update without elements changes nothing.
+- The kernel always copies the operand to the output first. It does not
+  write in place.
+
+nanoglia refuses what LiteRT refuses, and two more cases: a rank above 6,
+and packed int4 tensors, which LiteRT handles with a separate path. The
+kernel needs no scratch memory and 68 bytes of persistent memory for its
+parameters.
+
 ### EMBEDDING_LOOKUP
 
 The first input holds the indices: an int32 vector, constant or computed
@@ -853,7 +884,7 @@ The golden cases of `testdata/` exercise `CONV_2D`, `DEPTHWISE_CONV_2D`,
 `DIV`, `SQUARED_DIFFERENCE`, `EQUAL`, `NOT_EQUAL`, `LESS`, `LESS_EQUAL`, `GREATER`,
 `GREATER_EQUAL`, `SELECT_V2`, `CAST`, `LOGISTIC`,
 `TANH`, `RELU`, `RELU6`, `CONCATENATION`, `QUANTIZE`, `DEQUANTIZE`,
-`TRANSPOSE`, `SLICE`, `STRIDED_SLICE`, `GATHER`, `EMBEDDING_LOOKUP`, `BROADCAST_TO`, `SPLIT`, `SPLIT_V`,
+`TRANSPOSE`, `SLICE`, `STRIDED_SLICE`, `GATHER`, `EMBEDDING_LOOKUP`, `BROADCAST_TO`, `DYNAMIC_UPDATE_SLICE`, `SPLIT`, `SPLIT_V`,
 `ARG_MAX`, `ARG_MIN`, `RESIZE_NEAREST_NEIGHBOR`, `RESIZE_BILINEAR`,
 `TRANSPOSE_CONV`, `BATCH_MATMUL`, `GELU` and `L2_NORMALIZATION` against
 LiteRT (see `testdata/README.md`; the last three, `SIN` and `COS` without tolerance, bit

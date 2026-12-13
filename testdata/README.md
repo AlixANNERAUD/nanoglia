@@ -102,6 +102,13 @@ that changes nothing and an empty output. They all have tolerance 0. LiteRT 2.3'
 resolver registers versions 2 to 4 only, so the cases declare version 2 (3 for int16): the
 version does not change the kernel.
 
+`DYNAMIC_UPDATE_SLICE` has cases of the update of a key and value cache (`[1, 128, 4, 8]` float32 and
+int8, one position of `[1, 1, 4, 8]`), a block in the middle and a block at the end, start indices
+that clamp (negative, past the end, int64 values and the extremes of int32), an update as large as
+the input, and elements of 1, 2, 4 and 8 bytes up to rank 6. The start indices are a model input, so
+that LiteRT does not fold them. They all have tolerance 0. The oracle checks each LiteRT output
+against NumPy.
+
 The vision operators:
 
 - `ARG_MAX` / `ARG_MIN` (`_f32`, `_int8`, `_uint8`, `_int32` inputs; LiteRT
@@ -195,7 +202,7 @@ Operators covered: `CONV_2D`, `DEPTHWISE_CONV_2D`, `FULLY_CONNECTED`,
 `SPACE_TO_DEPTH`, `DEPTH_TO_SPACE`, `SPACE_TO_BATCH_ND`, `BATCH_TO_SPACE_ND`, `PRELU`, `ABS`, `NEG`, `SQRT`,
 `RSQRT`, `EXP`, `LOG`, `DIV`, `SQUARED_DIFFERENCE`, `EQUAL`, `NOT_EQUAL`, `LESS`,
 `LESS_EQUAL`, `GREATER`, `GREATER_EQUAL`, `SELECT_V2`, `CAST`, `BATCH_MATMUL`,
-`SIN`, `COS`, `GELU`, `L2_NORMALIZATION`, `STABLEHLO_COMPOSITE`.
+`SIN`, `COS`, `GELU`, `L2_NORMALIZATION`, `DYNAMIC_UPDATE_SLICE`, `STABLEHLO_COMPOSITE`.
 
 `SIN` and `COS` have two `_f32` cases each, compared without tolerance. LiteRT calls the C
 library's `sinf` and `cosf`; nanoglia ports glibc 2.41's. `sin_f32` and `cos_f32` take values in

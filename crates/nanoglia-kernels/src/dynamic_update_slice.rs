@@ -7,8 +7,8 @@
 //! quantization. The kernel does not work in place: it always copies the input first.
 //!
 //! LiteRT clamps each start index to `[0, input_dim - update_dim]` at evaluation, so that the
-//! update always fits. Nothing in the model can make an index invalid, and nanoglia does the same.
-//! LiteRT has a separate path for 4-bit integers: nanoglia does not support them.
+//! update always fits, and nanoglia does the same: no start index makes the evaluation fail.
+//! LiteRT has a separate path for 4-bit integers, which nanoglia does not support.
 
 use crate::util::{
     check_aligned, elements, expect_arity, fixed_kernel, in_slice, input, out_slice, output,
