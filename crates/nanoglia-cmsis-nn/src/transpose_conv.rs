@@ -256,10 +256,10 @@ pub(crate) fn supports(op: &OpDesc<'_, '_>) -> bool {
 
 fn plan(op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
     let a = analyze(op).ok_or_else(|| common::unsupported(op))?;
-    Ok(KernelPlan {
-        persistent: layout(&a.params).size,
-        scratch: (a.params.scratch + a.params.reverse) as usize,
-    })
+    Ok(KernelPlan::new(
+        layout(&a.params).size,
+        (a.params.scratch + a.params.reverse) as usize,
+    ))
 }
 
 fn prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {

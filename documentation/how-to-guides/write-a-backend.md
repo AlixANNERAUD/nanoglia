@@ -82,10 +82,7 @@ impl Kernel for DmaReshape<'_> {
     fn plan(&self, op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
         reshape_bytes(op).ok_or_else(|| unsupported(op))?;
         // Persistent parameters: the byte count, as a little-endian u32.
-        Ok(KernelPlan {
-            persistent: 4,
-            scratch: 0,
-        })
+        Ok(KernelPlan::new(4, 0))
     }
 
     fn prepare(&self, op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {
@@ -129,6 +126,19 @@ fn unsupported(op: &OpDesc<'_, '_>) -> Error {
     })
 }
 ```
+
+`KernelPlan` is `#[non_exhaustive]`: build it with `KernelPlan::new(persistent,
+scratch)`, not with a struct literal.
+
+`KernelPlan::with_in_place(input, output)` declares that output `output`
+may take the memory of input `input`. The kernel must write the same
+output bytes with and without the merge. The declaration exists in the
+interface but nothing uses it yet: the planner ignores it and
+`EvalCtx::in_place` is always `None`. When the planner merges a pair,
+`EvalCtx::in_place` holds it, `inputs[input]` is an empty slice and
+`outputs[output]` holds the bytes of that input when `eval` starts.
+`EvalCtx::shares_input(output)` tells a kernel whether an output was
+merged.
 
 A kernel must compute exactly what TensorFlow Lite computes: a copy is
 trivially exact; for arithmetic, port the TFLite reference or TFLite

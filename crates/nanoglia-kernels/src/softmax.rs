@@ -141,10 +141,7 @@ fn softmax_i16_params(op: &OpDesc<'_, '_>) -> Result<SoftmaxI16Params> {
 
 fn softmax_i16_plan(op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
     softmax_i16_params(op)?;
-    Ok(KernelPlan {
-        persistent: softmax_i16_layout().3,
-        scratch: 0,
-    })
+    Ok(KernelPlan::new(softmax_i16_layout().3, 0))
 }
 
 fn softmax_i16_prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {

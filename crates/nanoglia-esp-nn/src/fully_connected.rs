@@ -132,10 +132,7 @@ impl EspOp for FullyConnected {
 
     fn plan(op: &OpDesc<'_, '_>) -> Option<KernelPlan> {
         let a = analyze(op)?;
-        Some(KernelPlan {
-            persistent: layout(&a.params).size,
-            scratch: 0,
-        })
+        Some(KernelPlan::new(layout(&a.params).size, 0))
     }
 
     fn prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {

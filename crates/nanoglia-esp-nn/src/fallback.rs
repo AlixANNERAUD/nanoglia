@@ -115,10 +115,10 @@ fn plans<T: EspOp>(op: &OpDesc<'_, '_>) -> Result<(KernelPlan, KernelPlan)> {
 
 fn plan<T: EspOp>(op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
     let (esp, fallback) = plans::<T>(op)?;
-    Ok(KernelPlan {
-        persistent: Header::new(esp.persistent, fallback.persistent)?.total(),
-        scratch: esp.scratch.max(fallback.scratch),
-    })
+    Ok(KernelPlan::new(
+        Header::new(esp.persistent, fallback.persistent)?.total(),
+        esp.scratch.max(fallback.scratch),
+    ))
 }
 
 fn prepare<T: EspOp>(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {

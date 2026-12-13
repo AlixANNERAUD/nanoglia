@@ -468,6 +468,7 @@ fn evaluation_survives_corrupted_parameters() {
             outputs: &mut outputs,
             persist,
             scratch: zeroed(0),
+            in_place: None,
         };
         let err = kernel.eval(&mut ctx).unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidArgument, "{words:?}");

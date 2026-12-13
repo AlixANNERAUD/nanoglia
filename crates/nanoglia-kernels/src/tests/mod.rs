@@ -176,6 +176,7 @@ pub(crate) fn run_keeping_outputs(
         outputs: &mut views,
         persist,
         scratch,
+        in_place: None,
     };
     let result = kernel.eval(&mut ctx);
     drop(views);

@@ -408,6 +408,8 @@ impl<G: GraphHandle, B: Allocator> GraphExecutionContext<G, B> {
                 outputs: &mut output_bytes[..op.outputs as usize],
                 persist: graph.persist(op),
                 scratch,
+                // The planner merges no input with an output yet.
+                in_place: None,
             };
             let result = op.kernel.eval(&mut ctx);
             // SAFETY: the kernel has returned, and its views of the arena are no longer used.

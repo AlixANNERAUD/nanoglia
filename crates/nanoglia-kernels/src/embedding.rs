@@ -193,10 +193,7 @@ mod hybrid {
     fn plan(op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
         let p = params(op)?;
         let scales = if p.per_row != 0 { p.rows } else { 0 };
-        Ok(KernelPlan {
-            persistent: layout(scales as usize).2,
-            scratch: 0,
-        })
+        Ok(KernelPlan::new(layout(scales as usize).2, 0))
     }
 
     fn prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {

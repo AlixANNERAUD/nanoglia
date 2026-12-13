@@ -239,10 +239,10 @@ pub(crate) fn select(op: &OpDesc<'_, '_>) -> Option<&'static FnKernel> {
 
 fn plan(op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
     let a = analyze(op).ok_or_else(|| common::unsupported(op))?;
-    Ok(KernelPlan {
-        persistent: ChannelLayout::<Params>::new(a.params.channels as usize, 0).size,
-        scratch: a.params.scratch as usize,
-    })
+    Ok(KernelPlan::new(
+        ChannelLayout::<Params>::new(a.params.channels as usize, 0).size,
+        a.params.scratch as usize,
+    ))
 }
 
 fn prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {

@@ -119,6 +119,7 @@ fn fully_connected(bias: i64) -> (&'static str, i16) {
             outputs: &mut outputs,
             persist: persist.bytes(),
             scratch: scratch.bytes_mut(),
+            in_place: None,
         })
         .unwrap();
     let value = i16::from_le_bytes(output.bytes().try_into().unwrap());

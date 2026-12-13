@@ -343,6 +343,7 @@ impl<'t> Op<'t> {
                     outputs: &mut outputs,
                     persist: persist.bytes(),
                     scratch: scratch.bytes_mut(),
+                    in_place: None,
                 };
                 kernel.eval(&mut ctx).expect("eval");
             }

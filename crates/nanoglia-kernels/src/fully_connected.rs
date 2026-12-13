@@ -243,10 +243,7 @@ fn fc_16x8_params(
 
 fn fc_16x8_plan(op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
     let p = fc_16x8_params(op, |_, _| {})?;
-    Ok(KernelPlan {
-        persistent: fc_16x8_layout(p.units as usize).2,
-        scratch: 0,
-    })
+    Ok(KernelPlan::new(fc_16x8_layout(p.units as usize).2, 0))
 }
 
 fn fc_16x8_prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {
@@ -409,11 +406,11 @@ fn fc_hybrid_params(op: &OpDesc<'_, '_>) -> Result<FullyConnectedHybridParams> {
 fn fc_hybrid_plan(op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
     let p = fc_hybrid_params(op)?;
     let scales = if p.per_channel != 0 { p.units } else { 0 };
-    Ok(KernelPlan {
-        persistent: fc_hybrid_layout(scales as usize).2,
-        // One input row, quantized to int8.
-        scratch: p.depth as usize,
-    })
+    // The scratch memory holds one input row, quantized to int8.
+    Ok(KernelPlan::new(
+        fc_hybrid_layout(scales as usize).2,
+        p.depth as usize,
+    ))
 }
 
 fn fc_hybrid_prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {

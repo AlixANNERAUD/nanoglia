@@ -156,10 +156,7 @@ impl<const MAX: bool> EspOp for Pool<MAX> {
 
     fn plan(op: &OpDesc<'_, '_>) -> Option<KernelPlan> {
         analyze(op, MAX)?;
-        Some(KernelPlan {
-            persistent: core::mem::size_of::<Params>(),
-            scratch: 0,
-        })
+        Some(KernelPlan::new(core::mem::size_of::<Params>(), 0))
     }
 
     fn prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {

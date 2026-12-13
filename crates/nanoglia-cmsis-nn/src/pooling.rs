@@ -189,10 +189,10 @@ fn is_int16(op: &OpDesc<'_, '_>) -> Option<bool> {
 
 fn plan(op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
     let (p, _) = analyze(op).ok_or_else(|| common::unsupported(op))?;
-    Ok(KernelPlan {
-        persistent: core::mem::size_of::<Params>(),
-        scratch: p.scratch as usize,
-    })
+    Ok(KernelPlan::new(
+        core::mem::size_of::<Params>(),
+        p.scratch as usize,
+    ))
 }
 
 fn prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {

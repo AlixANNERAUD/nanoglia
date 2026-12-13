@@ -55,10 +55,7 @@ pub(crate) fn plan_fixed<P: Pod>(
     params: fn(&OpDesc<'_, '_>) -> Result<P>,
 ) -> Result<KernelPlan> {
     params(op)?;
-    Ok(KernelPlan {
-        persistent: core::mem::size_of::<P>(),
-        scratch: 0,
-    })
+    Ok(KernelPlan::new(core::mem::size_of::<P>(), 0))
 }
 
 /// Writes the parameters returned by `params` at the start of `persist`.

@@ -118,10 +118,10 @@ impl EspOp for Softmax {
 
     fn plan(op: &OpDesc<'_, '_>) -> Option<KernelPlan> {
         let p = analyze(op)?;
-        Some(KernelPlan {
-            persistent: core::mem::size_of::<Params>(),
-            scratch: p.scratch as usize,
-        })
+        Some(KernelPlan::new(
+            core::mem::size_of::<Params>(),
+            p.scratch as usize,
+        ))
     }
 
     fn prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {
