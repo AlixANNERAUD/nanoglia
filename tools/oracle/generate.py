@@ -2346,7 +2346,25 @@ def composite_cases():
     save_op_case(name, b.build([x], [y]), [uniform(rng, shape, -2.0, 2.0)], tolerance=0)
 
 
+# --------------------------------------------------------------------------
+# RESHAPE to a scalar: the shape input is a constant tensor without elements
+# --------------------------------------------------------------------------
+#
+# A model exported from PyTorch with litert-torch writes this shape input: an int32 tensor of
+# shape [0] whose buffer has a data vector of zero bytes. LiteRT loads the model and the output
+# is a scalar.
+
+
+def reshape_scalar_cases():
+    x = uniform(rng_for("reshape_scalar_empty_shape_f32"), [1])
+    opts = schema.ReshapeOptionsT(newShape=[])
+    shape_t = np.zeros([0], dtype=np.int32)
+    model = single_op(Op.RESHAPE, [FLOAT], [[1]], FLOAT, [], opts, consts=[("shape", shape_t)])
+    save_op_case("reshape_scalar_empty_shape_f32", model, [x])
+
+
 def extra_cases():
+    reshape_scalar_cases()
     reduce_cases()
     layout_cases()
     prelu_cases()
