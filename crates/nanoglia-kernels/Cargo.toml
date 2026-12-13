@@ -26,7 +26,7 @@ single-rounding = ["nanoglia-core/single-rounding"]
 all-ops = [
   "op-abs", "op-add", "op-arg-max", "op-arg-min", "op-average-pool-2d", "op-batch-matmul",
   "op-batch-to-space-nd", "op-broadcast-to", "op-cast", "op-concatenation", "op-conv-2d",
-  "op-depthwise-conv-2d",
+  "op-cos", "op-depthwise-conv-2d",
   "op-depth-to-space", "op-dequantize", "op-div", "op-embedding-lookup", "op-equal", "op-exp",
   "op-expand-dims",
   "op-fully-connected", "op-gather", "op-gelu", "op-greater", "op-greater-equal", "op-hard-swish",
@@ -34,7 +34,7 @@ all-ops = [
   "op-maximum", "op-max-pool-2d", "op-mean", "op-minimum", "op-mul", "op-neg", "op-not-equal",
   "op-pack", "op-pad", "op-padv2", "op-prelu", "op-quantize", "op-reduce-max", "op-reduce-min",
   "op-relu", "op-relu6", "op-relu-n1-to-1", "op-reshape", "op-resize-bilinear",
-  "op-resize-nearest-neighbor", "op-rsqrt", "op-select-v2", "op-slice", "op-softmax",
+  "op-resize-nearest-neighbor", "op-rsqrt", "op-select-v2", "op-sin", "op-slice", "op-softmax",
   "op-space-to-batch-nd", "op-space-to-depth", "op-split", "op-split-v", "op-sqrt",
   "op-squared-difference", "op-squeeze", "op-strided-slice", "op-sub", "op-sum", "op-tanh",
   "op-transpose", "op-transpose-conv", "op-unpack",
@@ -53,6 +53,7 @@ op-broadcast-to = []
 op-cast = []
 op-concatenation = []
 op-conv-2d = []
+op-cos = []
 op-depthwise-conv-2d = []
 op-depth-to-space = []
 op-dequantize = []
@@ -95,6 +96,7 @@ op-resize-bilinear = []
 op-resize-nearest-neighbor = []
 op-rsqrt = []
 op-select-v2 = []
+op-sin = []
 op-slice = []
 op-softmax = []
 op-space-to-batch-nd = []

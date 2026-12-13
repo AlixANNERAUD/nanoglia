@@ -31,7 +31,7 @@ single-rounding = ["nanoglia/single-rounding", "nanoglia-cmsis-nn/single-roundin
 all-ops = [
   "op-abs", "op-add", "op-arg-max", "op-arg-min", "op-average-pool-2d", "op-batch-matmul",
   "op-batch-to-space-nd", "op-broadcast-to", "op-cast", "op-concatenation", "op-conv-2d",
-  "op-depthwise-conv-2d",
+  "op-cos", "op-depthwise-conv-2d",
   "op-depth-to-space", "op-dequantize", "op-div", "op-embedding-lookup", "op-equal", "op-exp",
   "op-expand-dims",
   "op-fully-connected", "op-gather", "op-gelu", "op-greater", "op-greater-equal", "op-hard-swish",
@@ -39,7 +39,7 @@ all-ops = [
   "op-maximum", "op-max-pool-2d", "op-mean", "op-minimum", "op-mul", "op-neg", "op-not-equal",
   "op-pack", "op-pad", "op-padv2", "op-prelu", "op-quantize", "op-reduce-max", "op-reduce-min",
   "op-relu", "op-relu6", "op-relu-n1-to-1", "op-reshape", "op-resize-bilinear",
-  "op-resize-nearest-neighbor", "op-rsqrt", "op-select-v2", "op-slice", "op-softmax",
+  "op-resize-nearest-neighbor", "op-rsqrt", "op-select-v2", "op-sin", "op-slice", "op-softmax",
   "op-space-to-batch-nd", "op-space-to-depth", "op-split", "op-split-v", "op-sqrt",
   "op-squared-difference", "op-squeeze", "op-strided-slice", "op-sub", "op-sum", "op-tanh",
   "op-transpose", "op-transpose-conv", "op-unpack",
@@ -57,6 +57,7 @@ op-broadcast-to = ["nanoglia-kernels/op-broadcast-to"]
 op-cast = ["nanoglia-kernels/op-cast"]
 op-concatenation = ["nanoglia-kernels/op-concatenation"]
 op-conv-2d = ["nanoglia-cmsis-nn/op-conv-2d", "nanoglia-esp-nn/op-conv-2d", "nanoglia-kernels/op-conv-2d"]
+op-cos = ["nanoglia-kernels/op-cos"]
 op-depthwise-conv-2d = ["nanoglia-cmsis-nn/op-depthwise-conv-2d", "nanoglia-esp-nn/op-depthwise-conv-2d", "nanoglia-kernels/op-depthwise-conv-2d"]
 op-depth-to-space = ["nanoglia-kernels/op-depth-to-space"]
 op-dequantize = ["nanoglia-kernels/op-dequantize"]
@@ -99,6 +100,7 @@ op-resize-bilinear = ["nanoglia-kernels/op-resize-bilinear"]
 op-resize-nearest-neighbor = ["nanoglia-kernels/op-resize-nearest-neighbor"]
 op-rsqrt = ["nanoglia-kernels/op-rsqrt"]
 op-select-v2 = ["nanoglia-kernels/op-select-v2"]
+op-sin = ["nanoglia-kernels/op-sin"]
 op-slice = ["nanoglia-kernels/op-slice"]
 op-softmax = ["nanoglia-cmsis-nn/op-softmax", "nanoglia-esp-nn/op-softmax", "nanoglia-kernels/op-softmax"]
 op-space-to-batch-nd = ["nanoglia-kernels/op-space-to-batch-nd"]

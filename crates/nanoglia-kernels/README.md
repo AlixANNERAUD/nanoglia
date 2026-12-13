@@ -21,7 +21,7 @@ They cover what the optimized C libraries lack: shape, data-movement and quantiz
 | `PRELU` | `f32`, `i8`, `u8`, `i16` (`i8` alpha), broadcasting |
 | `ABS` | `f32`, `i8`, `i16`, `i32` |
 | `NEG` | `f32`, `i32`, `i64` |
-| `SQRT`, `EXP`, `LOG` | `f32` |
+| `SQRT`, `EXP`, `LOG`, `SIN`, `COS` | `f32` |
 | `RSQRT` | `f32`, `i8` |
 | `DIV` | `f32`, `i32` (broadcasting) |
 | `SQUARED_DIFFERENCE` | `f32`, `i32`, `i8`, `i16` (broadcasting) |
@@ -57,4 +57,4 @@ One source file, `src/eigen.rs` (the Eigen functions of the float `GELU`, compil
 
 ## Operator features
 
-Each operator has a Cargo feature (`op-reshape`, `op-mean`, `op-conv-2d`...: its name in lower case with dashes after `op-`, 69 in this crate), all on by default through `all-ops`. Without the default features, the backend only has the operators whose feature is named: the others are not claimed and their kernels are not linked, which saves flash when the models are known. `RustKernels::has_operator` tells whether a build has an operator. The [`nanoglia`](https://crates.io/crates/nanoglia) crate forwards these features.
+Each operator has a Cargo feature (`op-reshape`, `op-mean`, `op-conv-2d`...: its name in lower case with dashes after `op-`, 71 in this crate), all on by default through `all-ops`. Without the default features, the backend only has the operators whose feature is named: the others are not claimed and their kernels are not linked, which saves flash when the models are known. `RustKernels::has_operator` tells whether a build has an operator. The [`nanoglia`](https://crates.io/crates/nanoglia) crate forwards these features.

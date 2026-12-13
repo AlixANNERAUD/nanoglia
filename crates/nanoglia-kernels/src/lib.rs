@@ -111,7 +111,9 @@ mod transpose_conv;
     feature = "op-sqrt",
     feature = "op-rsqrt",
     feature = "op-exp",
-    feature = "op-log"
+    feature = "op-log",
+    feature = "op-sin",
+    feature = "op-cos"
 ))]
 mod unary;
 mod util;
@@ -230,7 +232,7 @@ impl RustKernels {
                 prelu::PRELU_Q
             );
             "op-abs" ABS, "op-neg" NEG, "op-sqrt" SQRT, "op-rsqrt" RSQRT, "op-exp" EXP,
-            "op-log" LOG => kernels!(
+            "op-log" LOG, "op-sin" SIN, "op-cos" COS => kernels!(
                 #[cfg(feature = "float")]
                 unary::UNARY_F32,
                 unary::UNARY_INT,

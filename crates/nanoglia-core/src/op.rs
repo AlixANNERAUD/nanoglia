@@ -62,6 +62,7 @@ impl BuiltinOp {
     pub const LESS_EQUAL: Self = Self(63);
     pub const SELECT: Self = Self(64);
     pub const SLICE: Self = Self(65);
+    pub const SIN: Self = Self(66);
     pub const TRANSPOSE_CONV: Self = Self(67);
     pub const EXPAND_DIMS: Self = Self(70);
     pub const EQUAL: Self = Self(71);
@@ -85,6 +86,7 @@ impl BuiltinOp {
     pub const ABS: Self = Self(101);
     pub const SPLIT_V: Self = Self(102);
     pub const ADD_N: Self = Self(106);
+    pub const COS: Self = Self(108);
     pub const RESIZE_NEAREST_NEIGHBOR: Self = Self(97);
     pub const ELU: Self = Self(111);
     pub const QUANTIZE: Self = Self(114);
@@ -186,6 +188,7 @@ impl BuiltinOp {
             Self::CAST => "op-cast",
             Self::CONCATENATION => "op-concatenation",
             Self::CONV_2D => "op-conv-2d",
+            Self::COS => "op-cos",
             Self::DEPTHWISE_CONV_2D => "op-depthwise-conv-2d",
             Self::DEPTH_TO_SPACE => "op-depth-to-space",
             Self::DEQUANTIZE => "op-dequantize",
@@ -228,6 +231,7 @@ impl BuiltinOp {
             Self::RESIZE_NEAREST_NEIGHBOR => "op-resize-nearest-neighbor",
             Self::RSQRT => "op-rsqrt",
             Self::SELECT_V2 => "op-select-v2",
+            Self::SIN => "op-sin",
             Self::SLICE => "op-slice",
             Self::SOFTMAX => "op-softmax",
             Self::SPACE_TO_BATCH_ND => "op-space-to-batch-nd",
@@ -670,7 +674,7 @@ mod tests {
                 assert_eq!(f, expected, "{feature}");
             }
         }
-        assert_eq!(count, 69);
+        assert_eq!(count, 71);
         assert_eq!(BuiltinOp(-1).feature(), None);
         assert_eq!(BuiltinOp(210).feature(), None);
     }

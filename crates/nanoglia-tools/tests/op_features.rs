@@ -34,6 +34,7 @@ const FEATURES: &[(&str, bool)] = &[
     ("op-cast", cfg!(feature = "op-cast")),
     ("op-concatenation", cfg!(feature = "op-concatenation")),
     ("op-conv-2d", cfg!(feature = "op-conv-2d")),
+    ("op-cos", cfg!(feature = "op-cos")),
     (
         "op-depthwise-conv-2d",
         cfg!(feature = "op-depthwise-conv-2d"),
@@ -82,6 +83,7 @@ const FEATURES: &[(&str, bool)] = &[
     ),
     ("op-rsqrt", cfg!(feature = "op-rsqrt")),
     ("op-select-v2", cfg!(feature = "op-select-v2")),
+    ("op-sin", cfg!(feature = "op-sin")),
     ("op-slice", cfg!(feature = "op-slice")),
     ("op-softmax", cfg!(feature = "op-softmax")),
     (

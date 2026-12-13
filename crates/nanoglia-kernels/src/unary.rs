@@ -1,5 +1,5 @@
-//! Element-wise unary operators: `ABS`, `NEG`, `SQRT`, `RSQRT`, `EXP` and `LOG` on `f32`
-//! (TensorFlow Lite Micro `elementwise.cc`, `neg.cc`, `exp.cc`), `ABS` and `NEG` on plain
+//! Element-wise unary operators: `ABS`, `NEG`, `SQRT`, `RSQRT`, `EXP`, `LOG`, `SIN` and `COS` on
+//! `f32` (TensorFlow Lite Micro `elementwise.cc`, `neg.cc`, `exp.cc`), `ABS` and `NEG` on plain
 //! integers (LiteRT's reference kernels), and the quantized `ABS` (int8, int16) and `RSQRT`
 //! (int8) of TensorFlow Lite Micro's `elementwise.cc`.
 //!
@@ -29,6 +29,8 @@ const OP_SQRT: u32 = 2;
 const OP_RSQRT: u32 = 3;
 const OP_EXP: u32 = 4;
 const OP_LOG: u32 = 5;
+const OP_SIN: u32 = 6;
+const OP_COS: u32 = 7;
 
 /// The operator code of `op`.
 fn unary_code(op: &OpDesc<'_, '_>) -> Result<u32> {
@@ -39,6 +41,8 @@ fn unary_code(op: &OpDesc<'_, '_>) -> Result<u32> {
         Some(BuiltinOp::RSQRT) => OP_RSQRT,
         Some(BuiltinOp::EXP) => OP_EXP,
         Some(BuiltinOp::LOG) => OP_LOG,
+        Some(BuiltinOp::SIN) => OP_SIN,
+        Some(BuiltinOp::COS) => OP_COS,
         _ => return Err(unsupported(op)),
     })
 }
@@ -97,12 +101,14 @@ fn unary_f32_eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
         OP_SQRT => map(ctx, p.len, libm::sqrtf),
         OP_RSQRT => map(ctx, p.len, |x: f32| 1.0 / libm::sqrtf(x)),
         OP_EXP => map(ctx, p.len, crate::math::expf),
-        _ => map(ctx, p.len, libm::logf),
+        OP_LOG => map(ctx, p.len, libm::logf),
+        OP_SIN => map(ctx, p.len, crate::math::sinf),
+        _ => map(ctx, p.len, crate::math::cosf),
     }
 }
 
 fixed_kernel!(
-    /// `ABS`, `NEG`, `SQRT`, `RSQRT`, `EXP` and `LOG` on `f32`.
+    /// `ABS`, `NEG`, `SQRT`, `RSQRT`, `EXP`, `LOG`, `SIN` and `COS` on `f32`.
     UNARY_F32,
     "rust/unary_f32",
     unary_f32_params,
