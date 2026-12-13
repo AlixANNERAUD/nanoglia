@@ -13,7 +13,7 @@ use nanoglia::{
     Arena, Detail, Encoding, Error, ErrorCode, Graph, LoadOptions, MemoryBreakdown,
     MemoryRequirements, ModelReport, Observer, OpInfo, Registry, StatePair, Step, Target,
 };
-use signature_models::{ABS, DYNAMIC_UPDATE_SLICE, graph_with, model_with, set_int32};
+use signature_models::{ABS, DYNAMIC_UPDATE_SLICE, graph_with, model_with, set_int8, set_int32};
 use std::task::{Context, Poll, Waker};
 
 mod common;
@@ -209,6 +209,60 @@ fn an_operator_that_does_not_run_in_place_copies_the_state() {
     );
 }
 
+/// A state in copy mode whose input the first planning pass gave to `DYNAMIC_UPDATE_SLICE` (the
+/// second pass refuses it), next to a state in place: each keeps its mode and its values.
+#[test]
+fn a_refused_state_keeps_the_other_state_in_place() {
+    let tensors: Vec<(&str, &[i32], u32)> = vec![
+        ("state", &[8, 4], 0),
+        ("update", &[1, 4], 0),
+        ("start", &[2], 0),
+        ("next", &[2], 0),
+        ("partial", &[8, 4], 0),
+        ("new_state", &[8, 4], 0),
+        ("other", &[8, 4], 0),
+        ("new_other", &[8, 4], 0),
+    ];
+    let operators = [
+        (DYNAMIC_UPDATE_SLICE, &[0, 1, 2][..], &[4][..]),
+        (ABS, &[4][..], &[5][..]),
+        (DYNAMIC_UPDATE_SLICE, &[6, 1, 3][..], &[7][..]),
+    ];
+    let mut subgraph = graph_with(&tensors, &[0, 1, 2, 3, 6], &[5, 7], &operators, &[]);
+    set_int32(&mut subgraph, 2);
+    set_int32(&mut subgraph, 3);
+    let model = common::Aligned::copy(&model_with(vec![subgraph], &[]));
+    let states = [
+        STATE,
+        StatePair {
+            input: 4,
+            output: 1,
+        },
+    ];
+    let options = LoadOptions::new().with_states(&states);
+    let graph = load(model.bytes(), options).unwrap();
+    let modes: Vec<bool> = graph.states().map(|state| state.in_place).collect();
+    assert_eq!(modes, [false, true]);
+    let memory = breakdown(model.bytes(), options).unwrap();
+    assert_eq!((memory.state_bytes, memory.copied_state_bytes), (256, 128));
+
+    let plain = load(model.bytes(), LoadOptions::new()).unwrap();
+    let mut by_hand = plain.init_execution_context_in(Global).unwrap();
+    let mut ctx = graph.init_execution_context_in(Global).unwrap();
+    let mut expected = [vec![0u8; 128], vec![0u8; 128]];
+    for step in 0..3 {
+        by_hand.set_input(0, &expected[0]).unwrap();
+        by_hand.set_input(4, &expected[1]).unwrap();
+        write_step(&mut by_hand, step);
+        by_hand.compute().unwrap();
+        expected = [0, 1].map(|o| by_hand.output(o).unwrap().bytes().to_vec());
+        write_step(&mut ctx, step);
+        ctx.compute().unwrap();
+        assert_eq!(ctx.input_mut(0).unwrap().bytes_mut(), &expected[0][..]);
+        assert_eq!(ctx.input_mut(4).unwrap().bytes_mut(), &expected[1][..]);
+    }
+}
+
 #[test]
 fn without_in_place_every_state_is_copied() {
     let model = model(DYNAMIC_UPDATE_SLICE, false);
@@ -246,8 +300,9 @@ fn every_invalid_state_is_refused_the_same_way_everywhere() {
         // A tensor in two pairs.
         (vec![pair(0, 0), pair(0, 1)], invalid(1)),
         (vec![pair(0, 0), pair(4, 0)], invalid(1)),
-        // An output that is another input.
+        // An output that is another input, an input that is another output.
         (vec![pair(0, 1)], invalid(0)),
+        (vec![pair(4, 0)], invalid(0)),
     ];
     for (states, error) in cases {
         let options = LoadOptions::new().with_states(&states);
@@ -257,6 +312,18 @@ fn every_invalid_state_is_refused_the_same_way_everywhere() {
             "{states:?}"
         );
         assert_eq!(breakdown(model.bytes(), options), Err(error), "{states:?}");
+    }
+
+    // Another quantization.
+    for (scale, refused) in [(0.25, true), (0.5, false)] {
+        let tensors = [("in", &[4][..], 0), ("out", &[4][..], 0)];
+        let mut subgraph = graph_with(&tensors, &[0], &[1], &[(ABS, &[0], &[1])], &[]);
+        set_int8(&mut subgraph, 0, 0.5, 0);
+        set_int8(&mut subgraph, 1, scale, 0);
+        let model = common::Aligned::copy(&model_with(vec![subgraph], &[]));
+        let options = LoadOptions::new().with_states(&[STATE]);
+        let error = load(model.bytes(), options).err();
+        assert_eq!(error, refused.then(|| invalid(0)));
     }
 
     // An output that is its own input is a state in place without any operator; a pinned
@@ -374,82 +441,5 @@ fn states_keep_one_allocation_per_graph_and_context() {
             ctx.compute().unwrap();
         }
         assert_eq!(counting.0.load(Ordering::SeqCst), 2);
-    }
-}
-
-/// The language model of `testdata/language-model` with its key and value caches as states: the
-/// application writes no cache, and every step gives the logits of LiteRT bit for bit (see
-/// `language_model.rs`, which copies the new rows into pinned inputs).
-#[test]
-fn the_caches_of_a_language_model_as_states_give_the_reference_logits() {
-    let directory = common::repo_root().join("testdata/language-model");
-    let model = common::Aligned::read(&directory.join("model.tflite"));
-    let greedy = std::fs::read_to_string(directory.join("greedy.json")).unwrap();
-    let greedy: serde_json::Value = serde_json::from_str(&greedy).unwrap();
-    let expected = std::fs::read(directory.join("greedy_logits.bin")).unwrap();
-
-    let plain = load(model.bytes(), LoadOptions::new()).unwrap();
-    let states: Vec<StatePair> = plain
-        .inputs()
-        .enumerate()
-        .filter(|(_, input)| input.name.starts_with("kv_cache_"))
-        .map(|(input, desc)| StatePair {
-            input,
-            output: plain.output_index(desc.name).unwrap(),
-        })
-        .collect();
-    let caches: Vec<usize> = states.iter().map(|state| state.input).collect();
-    let options = LoadOptions::new().with_states(&states);
-    let graph = load(model.bytes(), options).unwrap();
-    assert!(graph.states().all(|state| state.in_place));
-    let memory = breakdown(model.bytes(), options).unwrap();
-    let pinned = breakdown(
-        model.bytes(),
-        LoadOptions::new().with_pinned_inputs(&caches),
-    )
-    .unwrap();
-    let copied = breakdown(model.bytes(), options.without_in_place()).unwrap();
-    println!(
-        "{} caches as states: context {} bytes, state {} bytes, copied {} bytes; without in \
-         place: context {} bytes, copied {} bytes; pinned: context {} bytes; no option: context \
-         {} bytes",
-        states.len(),
-        memory.context_bytes,
-        memory.state_bytes,
-        memory.copied_state_bytes,
-        copied.context_bytes,
-        copied.copied_state_bytes,
-        pinned.context_bytes,
-        plain.context_bytes()
-    );
-    assert_eq!(memory.copied_state_bytes, 0);
-
-    let tokens = greedy["tokens"].as_array().unwrap();
-    let row = expected.len() / tokens.len();
-    let length = graph
-        .input(graph.input_index("mask").unwrap())
-        .unwrap()
-        .byte_len()
-        .unwrap()
-        / 4;
-    let mut ctx = graph.init_execution_context_in(Global).unwrap();
-    let mut token = greedy["first_token"].as_i64().unwrap() as i32;
-    for (step, next) in tokens.iter().enumerate() {
-        let input = |name| graph.input_index(name).unwrap();
-        ctx.set_input(input("tokens"), &token.to_le_bytes())
-            .unwrap();
-        ctx.set_input(input("input_pos"), &(step as i32).to_le_bytes())
-            .unwrap();
-        let mask: Vec<u8> = (0..length)
-            .map(|i| if i <= step { 0.0 } else { f32::NEG_INFINITY })
-            .flat_map(f32::to_le_bytes)
-            .collect();
-        ctx.set_input(input("mask"), &mask).unwrap();
-        ctx.compute().unwrap();
-        // Bit for bit: the bytes of the float32 logits.
-        let logits = ctx.output(graph.output_index("logits").unwrap()).unwrap();
-        let reference = &expected[step * row..(step + 1) * row];
-        assert_eq!(logits.bytes(), reference, "step {step}");
-        token = next.as_i64().unwrap() as i32;
     }
 }

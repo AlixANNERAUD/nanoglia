@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 /// The repository root.
+#[allow(dead_code)]
 pub fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -14,6 +15,7 @@ pub struct Aligned {
 }
 
 impl Aligned {
+    #[allow(dead_code)]
     pub fn read(path: &Path) -> Self {
         let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         Self::copy(&bytes)

@@ -243,19 +243,6 @@ gives the bytes of the state buffers, and `copied_state_bytes` the
 bytes copied after each inference. The C API and `nanoglia check` do
 not have this option.
 
-Measured on 2026-12-13 on aarch64 Linux (64-bit build, default
-features, on top of commit `5d40c8c`) with `cargo test -p nanoglia
---test states -- --nocapture language`, for `testdata/language-model`
-with its four caches (8192 bytes in total) as states. Bytes per
-context:
-
-| Options | Context | `state_bytes` | `copied_state_bytes` |
-| --- | ---: | ---: | ---: |
-| No option (the application writes the caches before each compute) | 21008 | 0 | 0 |
-| Caches pinned | 29152 | 0 | 0 |
-| Caches as states | 21008 | 8192 | 0 |
-| Caches as states, `without_in_place()` | 29280 | 8192 | 8192 |
-
 ### Several contexts
 
 A graph is immutable after loading. Create one execution context per
