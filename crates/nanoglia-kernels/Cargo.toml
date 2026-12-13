@@ -27,7 +27,8 @@ all-ops = [
   "op-abs", "op-add", "op-arg-max", "op-arg-min", "op-average-pool-2d", "op-batch-matmul",
   "op-batch-to-space-nd", "op-broadcast-to", "op-cast", "op-concatenation", "op-conv-2d",
   "op-cos", "op-depthwise-conv-2d",
-  "op-depth-to-space", "op-dequantize", "op-div", "op-embedding-lookup", "op-equal", "op-exp",
+  "op-depth-to-space", "op-dequantize", "op-div", "op-dynamic-update-slice",
+  "op-embedding-lookup", "op-equal", "op-exp",
   "op-expand-dims",
   "op-fully-connected", "op-gather", "op-gelu", "op-greater", "op-greater-equal", "op-hard-swish",
   "op-l2-normalization", "op-leaky-relu", "op-less", "op-less-equal", "op-log", "op-logistic",
@@ -58,6 +59,7 @@ op-depthwise-conv-2d = []
 op-depth-to-space = []
 op-dequantize = []
 op-div = []
+op-dynamic-update-slice = []
 op-embedding-lookup = []
 op-equal = []
 op-exp = []

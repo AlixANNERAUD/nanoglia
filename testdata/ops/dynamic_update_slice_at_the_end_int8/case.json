@@ -1,0 +1,47 @@
+{
+  "model": "testdata/ops/dynamic_update_slice_at_the_end_int8/model.tflite",
+  "inputs": [
+    {
+      "name": "input_0",
+      "dtype": "int8",
+      "shape": [
+        4,
+        6
+      ],
+      "scale": 0.023499999195337296,
+      "zero_point": -7
+    },
+    {
+      "name": "input_1",
+      "dtype": "int8",
+      "shape": [
+        2,
+        3
+      ],
+      "scale": 0.023499999195337296,
+      "zero_point": -7
+    },
+    {
+      "name": "input_2",
+      "dtype": "int32",
+      "shape": [
+        2
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    }
+  ],
+  "outputs": [
+    {
+      "name": "output_0",
+      "dtype": "int8",
+      "shape": [
+        4,
+        6
+      ],
+      "scale": 0.023499999195337296,
+      "zero_point": -7
+    }
+  ],
+  "tolerance": 0
+}

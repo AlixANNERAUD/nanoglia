@@ -30,6 +30,7 @@ extern crate self as nanoglia;
         feature = "op-depth-to-space",
         feature = "op-dequantize",
         feature = "op-div",
+        feature = "op-dynamic-update-slice",
         feature = "op-embedding-lookup",
         feature = "op-equal",
         feature = "op-exp",

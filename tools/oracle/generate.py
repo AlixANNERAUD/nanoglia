@@ -2240,6 +2240,63 @@ def broadcast_to_cases():
     broadcast_to("broadcast_to_empty_output_f32", S["f32"], [1, 3], [0, 3])
 
 
+# --------------------------------------------------------------------------
+# DYNAMIC_UPDATE_SLICE: the input with an update written at start indices read at run time
+# --------------------------------------------------------------------------
+#
+# LiteRT's kernel copies bytes, so the type only changes the element size. The start indices are
+# a model input, so that LiteRT does not fold them. It clamps each of them to
+# [0, input dimension - update dimension].
+
+
+def dynamic_update_slice_ref(x, u, start):
+    """The input `x` with `u` written at the start indices `start`, clamped as LiteRT does."""
+    room = np.array(x.shape) - np.array(u.shape)
+    first = np.clip(np.asarray(start, dtype=np.int64), 0, room)
+    out = x.copy()
+    out[tuple(slice(int(f), int(f) + d) for f, d in zip(first, u.shape))] = u
+    return out
+
+
+def dynamic_update_slice(name, spec, shape, update_shape, start, index_type=np.int32):
+    """DYNAMIC_UPDATE_SLICE of a model input of `shape` by a model input of `update_shape`."""
+    move_case(name, spec, Op.DYNAMIC_UPDATE_SLICE, 1,
+              [("data", shape), ("data", update_shape),
+               ("input", np.array(start, dtype=index_type))], [shape], None,
+              dynamic_update_slice_ref)
+
+
+def dynamic_update_slice_cases():
+    S = MOVE_SPECS
+    # The update of the key and value cache of a decoding step: one position of the cache.
+    dynamic_update_slice("dynamic_update_slice_kv_cache_f32", S["f32"], [1, 128, 4, 8],
+                         [1, 1, 4, 8], [0, 37, 0, 0])
+    dynamic_update_slice("dynamic_update_slice_kv_cache_last_position_int8", S["int8"],
+                         [1, 128, 4, 8], [1, 1, 4, 8], [0, 127, 0, 0])
+    dynamic_update_slice("dynamic_update_slice_first_position_f32", S["f32"], [1, 16, 2, 4],
+                         [1, 1, 2, 4], [0, 0, 0, 0])
+    # A block in the middle, and a block that ends at the last row and column.
+    dynamic_update_slice("dynamic_update_slice_middle_f32", S["f32"], [3, 4, 5], [2, 2, 3],
+                         [1, 1, 2])
+    dynamic_update_slice("dynamic_update_slice_at_the_end_int8", S["int8"], [4, 6], [2, 3],
+                         [2, 3])
+    # Start indices below zero or past the last position clamp, with the two index types.
+    dynamic_update_slice("dynamic_update_slice_clamped_f32", S["f32"], [2, 6, 5], [1, 3, 2],
+                         [-4, 100, 9])
+    dynamic_update_slice("dynamic_update_slice_clamped_int64_indices_int16", S["int16"], [4, 5],
+                         [2, 3], [-(2**40), 2**40], index_type=np.int64)
+    dynamic_update_slice("dynamic_update_slice_clamped_int32_extremes_uint8", S["uint8"], [5, 4],
+                         [3, 2], [np.iinfo(np.int32).min, np.iinfo(np.int32).max])
+    # The update is as large as the input: it replaces it.
+    dynamic_update_slice("dynamic_update_slice_whole_input_int32", S["int32"], [2, 3], [2, 3],
+                         [1, 1])
+    # Elements of 1, 2, 4 and 8 bytes, rank 1 and rank 6.
+    dynamic_update_slice("dynamic_update_slice_rank1_int32", S["int32"], [9], [4], [3])
+    dynamic_update_slice("dynamic_update_slice_6d_int16", S["int16"], [1, 2, 3, 2, 2, 3],
+                         [1, 1, 2, 1, 2, 3], [0, 1, 1, 1, 0, 0])
+    dynamic_update_slice("dynamic_update_slice_int64", Spec("int64"), [3, 4], [1, 2], [2, 1])
+
+
 # The epsilon of the `odml.rms_norm` case: the constant of its decomposition and the attribute
 # of its composite operators.
 RMS_NORM_EPSILON = 1e-6
@@ -2300,6 +2357,7 @@ def extra_cases():
     hybrid_cases()
     embedding_lookup_cases()
     broadcast_to_cases()
+    dynamic_update_slice_cases()
     composite_cases()
 
 
