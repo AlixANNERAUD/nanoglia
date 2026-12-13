@@ -244,7 +244,7 @@ bytes copied after each inference. The C API and `nanoglia check` do
 not have this option.
 
 Measured on 2026-12-13 on aarch64 Linux (64-bit build, default
-features, on top of commit `6025507`) with `cargo test -p nanoglia
+features, on top of commit `3849dc1`) with `cargo test -p nanoglia
 --test language_model -- --nocapture`, for `testdata/language-model`
 with its four key and value caches (8192 bytes in total). Bytes per
 context:
