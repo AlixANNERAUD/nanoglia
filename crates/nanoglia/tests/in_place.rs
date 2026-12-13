@@ -69,6 +69,37 @@ fn cross(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
     Ok(())
 }
 
+/// Writes 7 in its output. It declares input 1, which the test model omits.
+static FILL: FnKernel = FnKernel {
+    name: "test/fill",
+    plan: |_| Ok(KernelPlan::new(0, 0).with_in_place(1, 0)),
+    prepare: |_, _| Ok(()),
+    eval: |ctx| {
+        assert!(ctx.in_place.is_none());
+        ctx.output_as::<f32>(0)?.fill(7.0);
+        Ok(())
+    },
+};
+
+/// Writes its input plus one and plus two in its two outputs. It declares output 5, which does
+/// not exist.
+static BEYOND: FnKernel = FnKernel {
+    name: "test/beyond",
+    plan: |_| Ok(KernelPlan::new(0, 0).with_in_place(0, 5)),
+    prepare: |_, _| Ok(()),
+    eval: |ctx| {
+        assert!(ctx.in_place.is_none());
+        let input: &[u8] = ctx.inputs[0];
+        for output in 0..2 {
+            ctx.output(output).copy_from_slice(input);
+            for value in ctx.output_as::<f32>(output)? {
+                *value += 1.0 + output as f32;
+            }
+        }
+        Ok(())
+    },
+};
+
 struct InPlace;
 
 impl Backend for InPlace {
@@ -77,10 +108,11 @@ impl Backend for InPlace {
     }
 
     fn select<'s>(&'s self, op: &OpDesc<'_, '_>) -> Option<&'s dyn Kernel> {
-        if op.inputs.len() == 2 {
-            Some(&CROSS)
-        } else {
-            Some(&ADD_ONE)
+        match (op.inputs.len(), op.outputs.len()) {
+            (2, _) => Some(&CROSS),
+            (3, _) => Some(&FILL),
+            (1, 2) => Some(&BEYOND),
+            _ => Some(&ADD_ONE),
         }
     }
 }
@@ -285,4 +317,42 @@ fn a_pair_of_other_slots_merges_and_a_tensor_at_two_slots_does_not() {
         assert_eq!(results[0][1][i], x[i] + 11.0);
         assert_eq!(results[0][2][i], x[i] + 20.0);
     }
+}
+
+/// `FILL(a, omitted, a) -> b` and `BEYOND(b) -> (c, d)`: neither declaration can merge.
+#[test]
+fn a_pair_of_an_omitted_input_or_a_missing_output_does_not_merge() {
+    let tensors: [(&str, &[i32], u32); 4] = [
+        ("a", &[64], 0),
+        ("b", &[64], 0),
+        ("c", &[64], 0),
+        ("d", &[64], 0),
+    ];
+    let operators = [(ABS, &[0, -1, 0][..], &[1][..]), (NEG, &[1], &[2, 3])];
+    let bytes = model_with(
+        vec![graph_with(&tensors, &[0], &[2, 3], &operators, &[])],
+        &[],
+    );
+    let registry = Registry::new(&BACKENDS);
+    let mut results = Vec::new();
+    for options in [LoadOptions::new(), LoadOptions::new().without_in_place()] {
+        let graph = Graph::load_with_options(
+            &registry,
+            &[&bytes],
+            Encoding::TensorFlowLite,
+            Target::Auto,
+            options,
+            Global,
+        )
+        .unwrap();
+        let mut ctx = graph.init_execution_context_in(Global).unwrap();
+        ctx.set_input(0, &input(0)).unwrap();
+        ctx.compute().unwrap();
+        let c = floats(ctx.output(0).unwrap().bytes());
+        let d = floats(ctx.output(1).unwrap().bytes());
+        assert_eq!(c, [8.0; 64]);
+        assert_eq!(d, [9.0; 64]);
+        results.push(graph.memory_requirements());
+    }
+    assert_eq!(results[0], results[1]);
 }
