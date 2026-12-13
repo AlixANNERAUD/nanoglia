@@ -54,7 +54,11 @@ these steps (`crates/nanoglia/src/graph.rs`):
    read stays in bounds, so a corrupted or hostile model gives an
    `Error`, never a panic or an out-of-bounds read. One subgraph is
    loaded: the only one, or the entry subgraph of a signature
-   (`LoadOptions::with_signature`). The other subgraphs are ignored.
+   (`LoadOptions::with_signature`). Each `STABLEHLO_COMPOSITE`
+   operator is replaced by the operators of its decomposition subgraph,
+   recursively (`crates/nanoglia/src/inline.rs`): the steps below walk
+   this *inlined graph*, without building it in memory. The other
+   subgraphs are ignored.
 2. **Select kernels and size the graph.** For each operator, nanoglia
    builds an `OpDesc` on the stack (its code, options and the
    descriptions of its tensors, borrowed from the model) and asks the
@@ -81,6 +85,15 @@ these steps (`crates/nanoglia/src/graph.rs`):
    parameters into its region of the graph block: requantization
    multipliers and shifts, paddings, activation ranges, lookup tables,
    precomputed sums. After this, kernels never read the model again.
+
+The inlined graph numbers its tensors across subgraphs: the tensors of
+the entry subgraph keep their indices, then each call of a
+decomposition takes the next range of indices, one per tensor of its
+subgraph. An input or output of a decomposition stands for the tensor
+of the composite operator at the same position, so the operators of
+the decomposition read and write the tensors of their caller. Each walk
+keeps the chain of calls in a fixed array on the stack (at most 4
+nested composite operators), so loading still makes one allocation.
 
 `MemoryRequirements::compute_with` runs steps 1, 2 and 4 with only the
 planner's working memory, and returns the two sizes without loading

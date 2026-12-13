@@ -151,9 +151,14 @@ For each blocking operator, in this order:
 Other reasons appear in the same column: a tensor type nanoglia cannot
 represent (strings, sparse tensors...), or an unsupported structure
 (variable tensors of stateful layers, more than 16 inputs or 8
-outputs). When the model cannot be walked at all, the table is replaced
-by the reason: not a TFLite model, a truncated file, or several
-subgraphs and not exactly one signature to select one. [Errors](../reference/errors.md#checking-modelreportcheck-check_in-check_with-check_with_options)
+outputs), or a `STABLEHLO_COMPOSITE` operator that cannot be inlined,
+with what was refused and a link to the
+[conditions](../reference/supported-operators.md#composite-operators).
+The operators of an inlined composite are listed in its place, each
+with the name of the composite: `MUL v1 in odml.rms_norm`. When the
+model cannot be walked at all, the table is replaced by the reason: not
+a TFLite model, a truncated file, or several subgraphs and not exactly
+one signature to select one. [Errors](../reference/errors.md#checking-modelreportcheck-check_in-check_with-check_with_options)
 lists them.
 
 ### Models with signatures
@@ -184,9 +189,11 @@ Without `--signature`, the check walks the only subgraph of a model,
 with the names of its tensors, or the entry subgraph of the only
 signature of a model with several subgraphs. A model with several
 subgraphs and several signatures does not run until you name one. A key
-that the model does not have exits with status 2. Only the entry
-subgraph is checked: an operator that calls another subgraph, such as
-`STABLEHLO_COMPOSITE`, has no kernel.
+that the model does not have exits with status 2. The check walks the
+entry subgraph and the decompositions of its `STABLEHLO_COMPOSITE`
+operators. It also walks the decompositions of the composite operators
+in a decomposition, up to 4 nested composite operators. The other
+operators that call a subgraph, `WHILE` and `IF`, have no kernel.
 
 ## 4. Give a RAM budget
 

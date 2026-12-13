@@ -100,9 +100,98 @@ pub fn signature(key: &str, entry: u32, input: &str, output: &str) -> Fields {
     signature_maps(key, entry, &[(input, 0)], &[(output, 1)])
 }
 
+/// A float32 tensor of [`graph_with`]: its name, its shape and its buffer (`0` for an
+/// activation, `n` for constant `n - 1` of [`model_with`]).
+pub type Tensor<'a> = (&'a str, &'a [i32], u32);
+
+/// A subgraph of these tensors and operators; each `(operator, subgraph)` of `composites` gives
+/// operator `operator` the `StableHLOCompositeOptions` of a composite named `test.<subgraph>`
+/// whose decomposition is `subgraph`.
+pub fn graph_with(
+    tensors: &[Tensor],
+    inputs: &[i32],
+    outputs: &[i32],
+    operators: &[Operator],
+    composites: &[(usize, i32)],
+) -> Fields {
+    let tensor = |&(name, shape, buffer): &Tensor| {
+        vec![
+            (id::tensor::SHAPE, ints(shape)),
+            (id::tensor::TYPE, Field::I8(0)),
+            (id::tensor::BUFFER, Field::U32(buffer)),
+            (id::tensor::NAME, s(name)),
+        ]
+    };
+    let mut operators: Vec<Fields> = operators
+        .iter()
+        .map(|&(opcode, inputs, outputs)| {
+            vec![
+                (id::operator::OPCODE_INDEX, Field::U32(opcode)),
+                (id::operator::INPUTS, ints(inputs)),
+                (id::operator::OUTPUTS, ints(outputs)),
+            ]
+        })
+        .collect();
+    for &(operator, subgraph) in composites {
+        let options = vec![
+            (id::composite::NAME, s(&format!("test.{subgraph}"))),
+            (
+                id::composite::DECOMPOSITION_SUBGRAPH_INDEX,
+                Field::I32(subgraph),
+            ),
+        ];
+        operators[operator].push((id::operator::BUILTIN_OPTIONS_2_TYPE, Field::U8(21)));
+        operators[operator].push((id::operator::BUILTIN_OPTIONS_2, table(options)));
+    }
+    vec![
+        (
+            id::subgraph::TENSORS,
+            tables(tensors.iter().map(tensor).collect()),
+        ),
+        (id::subgraph::INPUTS, ints(inputs)),
+        (id::subgraph::OUTPUTS, ints(outputs)),
+        (id::subgraph::OPERATORS, tables(operators)),
+    ]
+}
+
+/// A model of these subgraphs, with the operator codes of [`model`], one signature `main` for
+/// subgraph 0 (that names no tensor), and these constant buffers of four float32 values. The
+/// constants are stored after the flatbuffer, each at an offset that is a multiple of 16, so
+/// that they are aligned when the model is.
+pub fn model_with(subgraphs: Vec<Fields>, constants: &[[f32; 4]]) -> Vec<u8> {
+    let build = |offset: u64| {
+        let mut buffers = vec![vec![]];
+        for i in 0..constants.len() as u64 {
+            buffers.push(vec![
+                (id::buffer::OFFSET, Field::U64(offset + 16 * i)),
+                (id::buffer::SIZE, Field::U64(16)),
+            ]);
+        }
+        model_of(
+            subgraphs.clone(),
+            vec![signature_maps("main", 0, &[], &[])],
+            buffers,
+        )
+    };
+    // The offsets do not change the size of the flatbuffer: build it once to find the end.
+    let offset = build(2).len().next_multiple_of(16) as u64;
+    let mut bytes = build(offset);
+    bytes.resize(offset as usize, 0);
+    for constant in constants {
+        for value in constant {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    bytes
+}
+
 /// A model of these subgraphs and signatures, with the operator codes [`ABS`], [`NEG`],
 /// [`COMPOSITE`] (`STABLEHLO_COMPOSITE`) and [`ADD`].
 pub fn model(subgraphs: Vec<Fields>, signatures: Vec<Fields>) -> Vec<u8> {
+    model_of(subgraphs, signatures, vec![vec![]])
+}
+
+fn model_of(subgraphs: Vec<Fields>, signatures: Vec<Fields>, buffers: Vec<Fields>) -> Vec<u8> {
     let opcode = |code: BuiltinOp| {
         vec![
             (
@@ -125,7 +214,7 @@ pub fn model(subgraphs: Vec<Fields>, signatures: Vec<Fields>) -> Vec<u8> {
             ]),
         ),
         (id::model::SUBGRAPHS, tables(subgraphs)),
-        (id::model::BUFFERS, tables(vec![vec![]])),
+        (id::model::BUFFERS, tables(buffers)),
         (id::model::SIGNATURE_DEFS, tables(signatures)),
     ]))
 }
