@@ -11,7 +11,8 @@ The recipe was checked with stories260K, a model of 260 thousand
 parameters trained on the TinyStories data set: nanoglia gives the
 logits of LiteRT's reference kernels bit for bit over 32 greedy steps
 (sections 2 to 5 of this guide, on an x86_64 Linux computer on 2026-12-13,
-at commit `4363391`). The model of the golden case
+at commit `4363391`, before states existed: the caches were pinned
+inputs). The model of the golden case
 `testdata/language-model` comes from the same recipe with random
 weights. The golden case also passes on the emulated Cortex-M4F, M33,
 M0+ and riscv32imc cores of `mise run test-emulated`, but no board has
@@ -139,9 +140,10 @@ memory (bytes):
   model                 506768  borrowed where it is stored, never copied
 ```
 
-The memory figures of the two models, from `nanoglia check` on an
-x86_64 Linux computer on 2026-12-13, at commit `a54ff97` (64-bit build;
-see [Check whether a model runs](check-whether-a-model-runs.md)):
+The memory figures of the two models, from `nanoglia check` (64-bit
+build; see [Check whether a model runs](check-whether-a-model-runs.md)).
+The row of stories260K comes from an x86_64 Linux computer on
+2026-12-13, at commit `a54ff97`:
 
 | Model | Model file | Graph block | Execution context | One arena for both |
 | --- | --- | --- | --- | --- |
@@ -149,7 +151,7 @@ see [Check whether a model runs](check-whether-a-model-runs.md)):
 | `testdata/language-model`, 2 layers, cache of 32 | 130792 | 30000 | 21008 | 51023 |
 
 The row of `testdata/language-model` comes from `nanoglia check` on an
-aarch64 Linux computer on 2026-12-13, on top of commit `29c082d`, with the kernels of `DYNAMIC_UPDATE_SLICE`, `RESHAPE`, `SQUEEZE`
+aarch64 Linux computer on 2026-12-13, with the tree of commit `5d40c8c`, with the kernels of `DYNAMIC_UPDATE_SLICE`, `RESHAPE`, `SQUEEZE`
 and `EXPAND_DIMS` running in place (the planner merges their input and
 output, see [In-place pairs](../reference/memory.md#in-place-pairs)). Before
 that change the execution context took 23024 bytes and one arena 53039
@@ -275,7 +277,7 @@ application retries a step, it can load with `without_in_place()`
 model writes the new cache into a buffer of its own, and `compute` copies
 it into the state only when the step succeeds. The context is larger:
 29280 bytes for `testdata/language-model`, and the end of each step
-copies 8192 bytes. The C API and `nanoglia check` do not have states yet.
+copies 8192 bytes ([Memory](../reference/memory.md#states)). The C API and `nanoglia check` do not have states yet.
 
 ### Pinned inputs instead
 
@@ -284,8 +286,11 @@ If you cannot declare states, pin the cache inputs
 execution context from one step to the next, and the application copies
 only the row that the step wrote, after each `compute`: the model writes
 the new cache into the output, not into the input. The C API has this
-option (see [Use nanoglia from C](use-from-c.md)). Replace the options
-and add this at the end of the loop body:
+option (see [Use nanoglia from C](use-from-c.md)). In the code above,
+load with `LoadOptions::new().with_pinned_inputs(&pinned)` instead of
+`with_states`, where `pinned` holds the `input` of each `StatePair`, and
+remove the assertion on `graph.states()`. After `context.compute()`, call
+`copy_new_rows(&mut context, &states, step, length)`:
 
 ```rust
 use nanoglia::core::allocator_api2::alloc::Global;
@@ -325,7 +330,8 @@ step copies every cache twice.
 
 With stories260K, the 32 tokens after token 1 decode to "Once upon a
 time, there was a little girl named Lily. She loved to play outside in
-the park. One" (same computer, date and commit as the introduction).
+the park. One" (same computer, date and commit as the introduction,
+with the caches pinned).
 
 ## 5. Check the output against LiteRT
 
@@ -377,7 +383,7 @@ converter writes weights from -127 to 127.
 - **Decode only.** There is no prefill signature: a prompt of n tokens
   takes n steps.
 - **The caches are inputs and outputs of the model.** Declared as
-  states, they live in one buffer each and cost no copy. A failed step
+  states in place, they live in one buffer each and cost no copy. A failed step
   can leave a cache partly written: load with `without_in_place()` if
   the application retries a step (see step 4). The C API and
   `nanoglia check` do not have states yet: from C, pin the caches and

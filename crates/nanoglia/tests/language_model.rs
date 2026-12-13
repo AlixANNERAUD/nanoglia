@@ -12,6 +12,9 @@
 //! - as pinned inputs: after each step, the test copies only the row that the step wrote from
 //!   each cache output into the cache input, as an application can.
 //!
+//! The test finds the caches by the names of the inputs and outputs, and the cache length from
+//! the `mask` input: it does not read `model.json`.
+//!
 //! `NANOGLIA_LANGUAGE_MODEL_DIR` names another directory (an absolute path) with the same files, as
 //! `tools/llm-export` writes them for another model (`export.py`, then `golden.py`).
 
@@ -86,7 +89,8 @@ fn run(caches: Caches) {
     let directory = directory();
     let model = common::Aligned::read(&directory.join("model.tflite"));
     let greedy = read_json(&directory.join("greedy.json"));
-    let expected = std::fs::read(directory.join("greedy_logits.bin")).unwrap();
+    let path = directory.join("greedy_logits.bin");
+    let expected = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 
     let pairs = cache_pairs(model.bytes());
     assert!(!pairs.is_empty());
@@ -207,7 +211,7 @@ fn the_caches_as_states_take_no_copy_and_no_more_memory_than_plain_inputs() {
     let pinned: Vec<usize> = pairs.iter().map(|pair| pair.input).collect();
     let memory = |caches| breakdown(model.bytes(), options(caches, &pairs, &pinned));
     let plain = breakdown(model.bytes(), LoadOptions::new());
-    let (in_place, copied, pinned) = (
+    let (in_place, copied, pinned_memory) = (
         memory(Caches::States),
         memory(Caches::StatesCopied),
         memory(Caches::Pinned),
@@ -215,7 +219,7 @@ fn the_caches_as_states_take_no_copy_and_no_more_memory_than_plain_inputs() {
     println!("| Options | Context | `state_bytes` | `copied_state_bytes` |");
     for (name, memory) in [
         ("no option", plain),
-        ("caches pinned", pinned),
+        ("caches pinned", pinned_memory),
         ("caches as states", in_place),
         ("caches as states, without_in_place()", copied),
     ] {
@@ -234,6 +238,6 @@ fn the_caches_as_states_take_no_copy_and_no_more_memory_than_plain_inputs() {
     assert_eq!(copied.state_bytes, in_place.state_bytes);
     assert_eq!(copied.copied_state_bytes, copied.state_bytes);
     assert!(copied.context_bytes > in_place.context_bytes);
-    assert_eq!(pinned.state_bytes, 0);
-    assert!(pinned.context_bytes > plain.context_bytes);
+    assert_eq!(pinned_memory.state_bytes, 0);
+    assert!(pinned_memory.context_bytes > plain.context_bytes);
 }
