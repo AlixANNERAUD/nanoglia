@@ -1,7 +1,7 @@
 //! The two renderings of a check: a table for people, JSON for programs.
 
 use crate::args::Check;
-use crate::report::{Operator, Report, Signatures, Slot, Tensor, code_name, explain};
+use crate::report::{Operator, Report, Signatures, Slot, State, Tensor, code_name, explain};
 use nanoglia::{Detail, Error, MemoryBreakdown};
 use std::fmt::Write as _;
 
@@ -12,6 +12,8 @@ pub struct Outcome<'a> {
     pub model_bytes: usize,
     /// The signatures of the model, empty if it has none or is not a TFLite model.
     pub signatures: Signatures,
+    /// The states held in state buffers, as `--states` resolved them.
+    pub states: Vec<State>,
     /// The report, or why the operators could not be walked.
     pub report: Result<Report, Error>,
 }
@@ -54,6 +56,17 @@ impl Outcome<'_> {
     /// structure error caused by the choice of the subgraph, and not by a variable tensor or
     /// an operator with too many inputs or outputs.
     fn explain_model(&self, error: Error) -> String {
+        if let Detail::InvalidState { pair } = error.detail {
+            if let Some(state) = self.states.get(pair as usize) {
+                return format!(
+                    "input `{}` and output `{}` cannot hold one state: a constant tensor, \
+                     tensors that differ in type, shape or quantization, a tensor in two \
+                     states, an output that is another input, or an input that is also \
+                     another output",
+                    state.input_name, state.output_name
+                );
+            }
+        }
         let text = explain(error);
         if error.detail == Detail::UnsupportedStructure
             && self.args.signature.is_none()
@@ -160,6 +173,28 @@ fn blocking(operators: &[Operator]) -> String {
     parts.join(", ")
 }
 
+/// What the states of a check cost: their number, and how many bytes the end of each inference
+/// copies. The library reports no mode for each state, so the text says "all in place" or "all
+/// copied" only when the two sums decide it.
+fn states_text(states: &[State], memory: &MemoryBreakdown) -> String {
+    let count = states.len();
+    let plural = if count == 1 { "state" } else { "states" };
+    if count == 0 {
+        return "none: no graph input has the name of a graph output".to_owned();
+    }
+    let mode = if memory.copied_state_bytes == 0 {
+        ", all in place"
+    } else if memory.copied_state_bytes == memory.state_bytes {
+        ", all copied"
+    } else {
+        ""
+    };
+    format!(
+        "{count} {plural}{mode}, {} bytes copied after each inference",
+        memory.copied_state_bytes
+    )
+}
+
 /// The table and the summary.
 pub fn text(outcome: &Outcome<'_>) -> String {
     let mut out = String::new();
@@ -192,12 +227,17 @@ pub fn text(outcome: &Outcome<'_>) -> String {
     }
     let _ = writeln!(
         out,
-        "checked with: backends {}; features {}",
+        "checked with: backends {}; features {}{}",
         args.backends.names().join(", "),
         if enabled.is_empty() {
             "none".to_owned()
         } else {
             enabled.join(", ")
+        },
+        if args.without_in_place {
+            "; without in-place pairs"
+        } else {
+            ""
         },
     );
     let _ = writeln!(out);
@@ -271,6 +311,14 @@ pub fn text(outcome: &Outcome<'_>) -> String {
                 "  execution context  {:>9}  activations {} + scratch {}",
                 memory.context_bytes, memory.activation_bytes, memory.scratch_bytes
             );
+            if args.states.is_some() {
+                let _ = writeln!(
+                    out,
+                    "  states in context  {:>9}  {}",
+                    memory.state_bytes,
+                    states_text(&outcome.states, &memory)
+                );
+            }
             let _ = writeln!(
                 out,
                 "  one arena for both {arena:>9}  MemoryRequirements::arena_bytes(1)"
@@ -440,12 +488,15 @@ pub fn json(outcome: &Outcome<'_>) -> String {
     let memory = outcome.memory().map(|memory| {
         format!(
             "{{\"graph_bytes\": {}, \"context_bytes\": {}, \"persistent_bytes\": {}, \
-             \"activation_bytes\": {}, \"scratch_bytes\": {}, \"arena_bytes\": {}}}",
+             \"activation_bytes\": {}, \"scratch_bytes\": {}, \"state_bytes\": {}, \
+             \"copied_state_bytes\": {}, \"arena_bytes\": {}}}",
             memory.graph_bytes,
             memory.context_bytes,
             memory.persistent_bytes,
             memory.activation_bytes,
             memory.scratch_bytes,
+            memory.state_bytes,
+            memory.copied_state_bytes,
             memory.requirements().arena_bytes(1)
         )
     });
@@ -500,6 +551,23 @@ pub fn json(outcome: &Outcome<'_>) -> String {
         ),
         false,
     );
+    field(
+        "states",
+        option(args.states.as_ref().map(|_| {
+            array(outcome.states.iter().map(|state| {
+                format!(
+                    "{{\"input\": {}, \"output\": {}, \"input_index\": {}, \
+                     \"output_index\": {}}}",
+                    string(&state.input_name),
+                    string(&state.output_name),
+                    state.input,
+                    state.output
+                )
+            }))
+        })),
+        false,
+    );
+    field("without_in_place", args.without_in_place.to_string(), false);
     field("pointer_bits", usize::BITS.to_string(), false);
     field("passes", outcome.passes().to_string(), false);
     field("runs", outcome.runs().to_string(), false);

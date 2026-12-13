@@ -1,11 +1,11 @@
 //! Runs the check of the library and keeps what it reports.
 
-use crate::args::Backends;
+use crate::args::{Backends, States};
 use nanoglia::core::backend::Backend;
 use nanoglia::core::le::LeSlice;
 use nanoglia::{
     Arena, DataType, Detail, Encoding, Error, ErrorCode, LoadOptions, MemoryBreakdown, ModelReport,
-    OpCode, OperatorReport, Registry, SelectedKernel, Target, TensorDesc,
+    OpCode, OperatorReport, Registry, SelectedKernel, StatePair, Target, TensorDesc,
 };
 
 /// A tensor of an operator.
@@ -136,6 +136,83 @@ pub fn signatures(model: &[u8]) -> Option<Signatures> {
     })
 }
 
+/// The names of the inputs and of the outputs of the graph a check loads, in the order of
+/// `Graph::input` and `Graph::output`. `signature` is the position in `signatures.list` of the
+/// signature the check walks, if it walks one ([`Signatures::selected`]). `None` when the check
+/// walks no subgraph: not a TFLite model, or several subgraphs and no signature to select one.
+pub fn graph_names(
+    model: &[u8],
+    signatures: &Signatures,
+    signature: Option<usize>,
+) -> Option<(Vec<String>, Vec<String>)> {
+    if let Some(signature) = signature.and_then(|position| signatures.list.get(position)) {
+        return Some((signature.inputs.clone(), signature.outputs.clone()));
+    }
+    let model = nanoglia_tflite::Model::parse(model).ok()?;
+    if model.subgraph_count() != 1 {
+        return None;
+    }
+    let entry = model.subgraph(0).ok()?;
+    Some((
+        names(&entry, entry.inputs(), &[]),
+        names(&entry, entry.outputs(), &[]),
+    ))
+}
+
+/// A graph input and a graph output that hold one state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct State {
+    /// Index of the input, in the order of `Graph::input`.
+    pub input: usize,
+    /// Index of the output, in the order of `Graph::output`.
+    pub output: usize,
+    /// The name of the input.
+    pub input_name: String,
+    /// The name of the output.
+    pub output_name: String,
+}
+
+/// The states that `--states` asks for, in the order of the inputs (`auto`) or of the list.
+///
+/// `auto` pairs each input that has a name with the first output of the same name. A list
+/// takes each name as the first input and the first output that have it. The library takes
+/// indices: finding the names is the work of this tool.
+///
+/// # Errors
+///
+/// The message names a tensor of the list that is not an input, or not an output.
+pub fn resolve_states(
+    names: &(Vec<String>, Vec<String>),
+    states: &States,
+) -> Result<Vec<State>, String> {
+    let (inputs, outputs) = names;
+    let state = |input: usize, output: usize| State {
+        input,
+        output,
+        input_name: inputs[input].clone(),
+        output_name: outputs[output].clone(),
+    };
+    let find = |list: &[String], name: &str| list.iter().position(|known| known == name);
+    match states {
+        States::Auto => Ok(inputs
+            .iter()
+            .enumerate()
+            .filter(|(_, name)| !name.is_empty())
+            .filter_map(|(input, name)| Some(state(input, find(outputs, name)?)))
+            .collect()),
+        States::Names(list) => list
+            .iter()
+            .map(|name| {
+                let input = find(inputs, name)
+                    .ok_or_else(|| format!("no graph input named `{name}` to hold as a state"))?;
+                let output = find(outputs, name)
+                    .ok_or_else(|| format!("no graph output named `{name}` to hold as a state"))?;
+                Ok(state(input, output))
+            })
+            .collect(),
+    }
+}
+
 /// What the library reports for a model.
 #[derive(Clone, Debug)]
 pub struct Report {
@@ -222,9 +299,18 @@ const MAX_WORKING_BYTES: usize = 1 << 30;
 /// With `signature`, the entry subgraph of that signature is checked
 /// ([`LoadOptions::with_signature`]).
 ///
+/// With `states`, those pairs are held in state buffers ([`LoadOptions::with_states`]); with
+/// `without_in_place`, the planner merges no in-place pair ([`LoadOptions::without_in_place`]).
+///
 /// An error means the operators could not be walked at all: not a TFLite model, several
 /// subgraphs and no single signature to select one, or no signature with the key `signature`.
-pub fn check(model: &[u8], backends: Backends, signature: Option<&str>) -> Result<Report, Error> {
+pub fn check(
+    model: &[u8],
+    backends: Backends,
+    signature: Option<&str>,
+    states: &[State],
+    without_in_place: bool,
+) -> Result<Report, Error> {
     let mut list: Vec<&dyn Backend> = Vec::new();
     if backends.esp_nn {
         list.push(&nanoglia_esp_nn::BACKEND);
@@ -236,10 +322,20 @@ pub fn check(model: &[u8], backends: Backends, signature: Option<&str>) -> Resul
         list.push(&nanoglia_kernels::BACKEND);
     }
     let registry = Registry::new(&list);
-    let options = match signature {
-        Some(key) => LoadOptions::new().with_signature(key),
-        None => LoadOptions::new(),
-    };
+    let pairs: Vec<StatePair> = states
+        .iter()
+        .map(|state| StatePair {
+            input: state.input,
+            output: state.output,
+        })
+        .collect();
+    let mut options = LoadOptions::new().with_states(&pairs);
+    if let Some(key) = signature {
+        options = options.with_signature(key);
+    }
+    if without_in_place {
+        options = options.without_in_place();
+    }
 
     // The check only borrows working memory, from a buffer as a firmware would give it. Its size
     // depends on the model: when the buffer is too small, the check says how much it asked for
