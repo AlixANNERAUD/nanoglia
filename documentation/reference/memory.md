@@ -239,6 +239,39 @@ overlap a tensor alive at the same time, the strategy of TensorFlow Lite
 Micro's `GreedyMemoryPlanner`), then the scratch area shared by all
 operators: the largest scratch any kernel asks for.
 
+### In-place pairs
+
+A kernel can declare that one of its outputs may take the memory of one
+of its inputs (`KernelPlan::with_in_place`). The planner merges the pair,
+so that the two tensors use one buffer, only if all of these hold:
+
+- the input is not omitted, not constant, and an operator produces it or
+  it is a graph input;
+- the operator is the last one that reads the input: an input that a
+  later operator reads, a graph output and a pinned input keep their
+  memory;
+- the input is at no other input position of the operator;
+- the input and the output have the same number of bytes, more than
+  zero.
+
+The planner ignores a declaration that fails one of these conditions,
+and the kernel then writes its output into memory of its own. Pairs are
+merged in operator order, so a chain of operators that each declare a
+pair uses the memory of the first input only. A merged output can take
+the memory of a graph input that is not pinned: read the outputs before
+you write the inputs again.
+
+`LoadOptions::without_in_place()` turns the merges off. Compute the
+sizes with the same options (`MemoryRequirements::compute_with_options`,
+`ModelReport::check_with_options`). The C API and `nanoglia check` do not
+have this option: they always merge.
+
+No bundled kernel declares a pair, so the merges change none of the
+sizes below: `cargo test -p nanoglia --test memory -- --nocapture`
+printed the same MLPerf Tiny sizes with the in-place planner (2026-12-13,
+aarch64 Linux, 64-bit build, default features, this change on top of
+commit `f68ada3`).
+
 A hybrid `FULLY_CONNECTED` (f32 activations, int8 weights) with
 per-channel weights keeps one f32 scale per output channel in item 7 of
 the graph block, and asks for one input row of scratch (`depth` bytes).

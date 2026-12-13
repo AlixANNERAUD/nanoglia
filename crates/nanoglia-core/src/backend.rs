@@ -30,8 +30,9 @@ pub enum BackendKind {
 /// A source of kernels.
 ///
 /// A graph borrows the backends of its registry for as long as it lives. While loading, it calls
-/// [`Self::select`] twice per operator (once to size the graph block, once to fill it), so
-/// `select` must return the same kernel for the same operator.
+/// [`Self::select`] and [`Kernel::plan`] several times per operator (to size the graph block, to
+/// plan the memory, to fill the block), so `select` must return the same kernel and `plan` the
+/// same plan for the same operator.
 pub trait Backend: Sync {
     /// Short name, used in error details and diagnostics.
     fn name(&self) -> &'static str;
@@ -74,7 +75,9 @@ pub struct KernelPlan {
     /// A pair of an input and an output that the memory planner may merge. The kernel must write
     /// the same output bytes with and without the merge.
     ///
-    /// The planner does not read this field yet.
+    /// The planner merges the pair only if the input is not a constant of the model, is not read
+    /// after the operator, is at no other input position of the operator, and has the same number
+    /// of bytes as the output, more than zero. It ignores the declaration otherwise.
     pub in_place: Option<InPlace>,
 }
 
@@ -226,8 +229,7 @@ pub struct EvalCtx<'c, 'd> {
     ///
     /// When it holds a value, `inputs[input]` is an empty slice and `outputs[output]` holds the
     /// bytes of that input when `eval` starts. The executor sets it only when the planner merged
-    /// the pair declared in [`KernelPlan::in_place`]. The planner does not merge any pair yet, so
-    /// this field is always `None`.
+    /// the pair declared in [`KernelPlan::in_place`].
     pub in_place: Option<InPlace>,
 }
 

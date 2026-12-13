@@ -368,8 +368,14 @@ impl<G: GraphHandle, B: Allocator> GraphExecutionContext<G, B> {
                 ));
             }
 
+            // The pair whose input and output have the same memory: the input stays an empty
+            // slice, and the kernel finds its bytes in the output.
+            let in_place = op.in_place();
             let mut input_bytes: [&[u8]; MAX_OP_INPUTS] = [&[]; MAX_OP_INPUTS];
-            for (slot, &raw) in input_bytes.iter_mut().zip(inputs) {
+            for (i, (slot, &raw)) in input_bytes.iter_mut().zip(inputs).enumerate() {
+                if in_place.is_some_and(|pair| pair.input == i) {
+                    continue;
+                }
                 *slot = match graph.location(raw) {
                     Location::Unused => &[],
                     Location::Const { offset, len } => {
@@ -377,9 +383,26 @@ impl<G: GraphHandle, B: Allocator> GraphExecutionContext<G, B> {
                     }
                     Location::Arena { offset, len } => {
                         debug_assert!(offset as usize + len as usize <= arena_len);
-                        // SAFETY: the memory plan places every tensor inside the arena, and the
-                        // tensors alive during this operator (its inputs and outputs) do not
-                        // overlap each other nor the scratch region. Inputs are only read.
+                        // SAFETY: the memory plan places every tensor inside the arena. For this
+                        // operator, the arena ranges of its inputs and outputs and the scratch
+                        // region are pairwise disjoint, except the input and output of the
+                        // granted in-place pair, which have exactly the same range; no slice of
+                        // that input is made. Inputs are only read, so shared slices of inputs
+                        // that overlap each other are sound. Why the ranges are disjoint:
+                        // - the planner places every root (a tensor that is not merged with an
+                        //   input) apart from every root alive at the same operator, and the
+                        //   scratch region after all of them;
+                        // - a merged tensor has the range of its root (merged only if its size
+                        //   is exactly that of the root), and the lifetime of the root covers it;
+                        // - two tensors of one root are alive together only at the operator that
+                        //   hands the memory over, whose input and output are the granted pair:
+                        //   the input is read last there, and an operator cannot read its own
+                        //   output (the dataflow check refuses it);
+                        // - the merge is refused if the root is at another input of the operator,
+                        //   and the outputs of an operator are distinct tensors (the dataflow
+                        //   check refuses a tensor produced twice);
+                        // - loading checks that no output overlaps another output or an input,
+                        //   apart from the granted pair (`grant_in_place`).
                         unsafe {
                             core::slice::from_raw_parts(base.add(offset as usize), len as usize)
                         }
@@ -391,8 +414,8 @@ impl<G: GraphHandle, B: Allocator> GraphExecutionContext<G, B> {
             for (slot, &raw) in output_bytes.iter_mut().zip(outputs) {
                 if let Location::Arena { offset, len } = graph.location(raw) {
                     debug_assert!(offset as usize + len as usize <= arena_len);
-                    // SAFETY: as above; outputs of an operator are distinct tensors (checked at
-                    // load) that do not overlap its inputs.
+                    // SAFETY: as above. The only slice of the memory of the granted in-place
+                    // pair is this mutable one.
                     *slot = unsafe {
                         core::slice::from_raw_parts_mut(base.add(offset as usize), len as usize)
                     };
@@ -408,8 +431,7 @@ impl<G: GraphHandle, B: Allocator> GraphExecutionContext<G, B> {
                 outputs: &mut output_bytes[..op.outputs as usize],
                 persist: graph.persist(op),
                 scratch,
-                // The planner merges no input with an output yet.
-                in_place: None,
+                in_place,
             };
             let result = op.kernel.eval(&mut ctx);
             // SAFETY: the kernel has returned, and its views of the arena are no longer used.
@@ -514,6 +536,11 @@ impl<'a> OpInfo<'a> {
     }
 
     /// A read-only view of input `i`: its contents are those the kernel reads.
+    ///
+    /// If the operator ran in place (the input and an output of its kernel share memory, see
+    /// [`LoadOptions::without_in_place`](crate::LoadOptions::without_in_place)), the view of
+    /// that input shows the bytes of the output in [`Observer::after`]: the kernel wrote over
+    /// the input.
     ///
     /// Fails with [`Detail::IndexOutOfRange`] if `i >= self.input_count()`, and with
     /// [`Detail::TensorNotFound`] (code `NotFound`) for an omitted optional input.
