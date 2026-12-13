@@ -4,14 +4,14 @@
     "dim": 32,
     "layers": 2,
     "heads": 4,
-    "kv_heads": 2,
+    "key_value_heads": 2,
     "vocabulary": 128,
     "hidden": 96,
     "max_sequence_length": 32,
     "norm_epsilon": 1e-05,
     "head_size": 8
   },
-  "kv_cache_length": 32,
+  "cache_length": 32,
   "mask": {
     "visible": 0.0,
     "masked": "-inf"

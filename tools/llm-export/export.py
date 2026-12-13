@@ -30,7 +30,7 @@ inputs and outputs, in the order of nanoglia's input and output indices.
 litert-converter, a dependency of litert-torch, ships x86_64 Linux and macOS arm64 wheels only:
 
     uv run python -I export.py --checkpoint stories260K.pt --output model.tflite
-    uv run python -I export.py --random --seed 0 --kv-cache-length 32 --output model.tflite
+    uv run python -I export.py --random --seed 0 --cache-length 32 --output model.tflite
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ from pathlib import Path
 import numpy as np
 import torch
 from ai_edge_litert.interpreter import Interpreter
-from litert_torch.generative.layers import model_config as cfg
+from litert_torch.generative.layers import model_config
 from litert_torch.generative.utilities import converter, export_config, loader, model_builder
 
 # The names of the tensors in a llama2.c checkpoint.
@@ -68,7 +68,7 @@ class Dimensions:
     dim: int
     layers: int
     heads: int
-    kv_heads: int
+    key_value_heads: int
     vocabulary: int
     hidden: int
     max_sequence_length: int
@@ -89,7 +89,7 @@ def read_checkpoint(path: Path) -> tuple[Dimensions, dict[str, torch.Tensor]]:
         dim=arguments["dim"],
         layers=arguments["n_layers"],
         heads=arguments["n_heads"],
-        kv_heads=arguments.get("n_kv_heads") or arguments["n_heads"],
+        key_value_heads=arguments.get("n_kv_heads") or arguments["n_heads"],
         vocabulary=arguments["vocab_size"],
         hidden=state["layers.0.feed_forward.w1.weight"].shape[0],
         max_sequence_length=arguments["max_seq_len"],
@@ -105,55 +105,56 @@ def random_weights(dimensions: Dimensions, seed: int) -> dict[str, torch.Tensor]
     scale through the layers; the scales of the RMS normalizations are close to 1.
     """
     generator = torch.Generator().manual_seed(seed)
-    d = dimensions
 
     def matrix(rows: int, columns: int) -> torch.Tensor:
         return torch.randn(rows, columns, generator=generator) / columns**0.5
 
     def scale() -> torch.Tensor:
-        return 1 + 0.1 * torch.randn(d.dim, generator=generator)
+        return 1 + 0.1 * torch.randn(dimensions.dim, generator=generator)
 
-    state = {"tok_embeddings.weight": matrix(d.vocabulary, d.dim)}
-    for layer in range(d.layers):
+    dim, hidden = dimensions.dim, dimensions.hidden
+    query_rows = dimensions.heads * dimensions.head_size
+    key_value_rows = dimensions.key_value_heads * dimensions.head_size
+    state = {"tok_embeddings.weight": matrix(dimensions.vocabulary, dim)}
+    for layer in range(dimensions.layers):
         state |= {
             f"layers.{layer}.attention_norm.weight": scale(),
-            f"layers.{layer}.attention.wq.weight": matrix(d.heads * d.head_size, d.dim),
-            f"layers.{layer}.attention.wk.weight": matrix(d.kv_heads * d.head_size, d.dim),
-            f"layers.{layer}.attention.wv.weight": matrix(d.kv_heads * d.head_size, d.dim),
-            f"layers.{layer}.attention.wo.weight": matrix(d.dim, d.heads * d.head_size),
+            f"layers.{layer}.attention.wq.weight": matrix(query_rows, dim),
+            f"layers.{layer}.attention.wk.weight": matrix(key_value_rows, dim),
+            f"layers.{layer}.attention.wv.weight": matrix(key_value_rows, dim),
+            f"layers.{layer}.attention.wo.weight": matrix(dim, query_rows),
             f"layers.{layer}.ffn_norm.weight": scale(),
-            f"layers.{layer}.feed_forward.w1.weight": matrix(d.hidden, d.dim),
-            f"layers.{layer}.feed_forward.w2.weight": matrix(d.dim, d.hidden),
-            f"layers.{layer}.feed_forward.w3.weight": matrix(d.hidden, d.dim),
+            f"layers.{layer}.feed_forward.w1.weight": matrix(hidden, dim),
+            f"layers.{layer}.feed_forward.w2.weight": matrix(dim, hidden),
+            f"layers.{layer}.feed_forward.w3.weight": matrix(hidden, dim),
         }
     state["norm.weight"] = scale()
     # An output layer of its own: with the weights of the embedding (as llama2.c does), random
     # weights give each token its own largest logit, and greedy decoding repeats the first token.
-    state["output.weight"] = matrix(d.vocabulary, d.dim)
+    state["output.weight"] = matrix(dimensions.vocabulary, dimensions.dim)
     return state
 
 
 def build(dimensions: Dimensions, state: dict[str, torch.Tensor]) -> torch.nn.Module:
     """litert-torch's decoder-only model with the weights of `state`."""
-    d = dimensions
-    norm = cfg.NormalizationConfig(type=cfg.NormalizationType.RMS_NORM, epsilon=d.norm_epsilon)
-    config = cfg.ModelConfig(
-        vocab_size=d.vocabulary,
-        num_layers=d.layers,
-        max_seq_len=d.max_sequence_length,
-        embedding_dim=d.dim,
-        block_configs=cfg.TransformerBlockConfig(
-            attn_config=cfg.AttentionConfig(
-                num_heads=d.heads,
-                head_dim=d.head_size,
-                num_query_groups=d.kv_heads,
+    norm = model_config.NormalizationConfig(type=model_config.NormalizationType.RMS_NORM, epsilon=dimensions.norm_epsilon)
+    config = model_config.ModelConfig(
+        vocab_size=dimensions.vocabulary,
+        num_layers=dimensions.layers,
+        max_seq_len=dimensions.max_sequence_length,
+        embedding_dim=dimensions.dim,
+        block_configs=model_config.TransformerBlockConfig(
+            attn_config=model_config.AttentionConfig(
+                num_heads=dimensions.heads,
+                head_dim=dimensions.head_size,
+                num_query_groups=dimensions.key_value_heads,
                 rotary_base=10000,
                 rotary_percentage=1.0,
             ),
-            ff_config=cfg.FeedForwardConfig(
-                type=cfg.FeedForwardType.GATED,
-                activation=cfg.ActivationConfig(cfg.ActivationType.SILU),
-                intermediate_size=d.hidden,
+            ff_config=model_config.FeedForwardConfig(
+                type=model_config.FeedForwardType.GATED,
+                activation=model_config.ActivationConfig(model_config.ActivationType.SILU),
+                intermediate_size=dimensions.hidden,
             ),
             pre_attention_norm_config=norm,
             post_attention_norm_config=norm,
@@ -164,14 +165,13 @@ def build(dimensions: Dimensions, state: dict[str, torch.Tensor]) -> torch.nn.Mo
         ),
     )
     state = dict(state)
-    for layer in range(d.layers):
+    for layer in range(dimensions.layers):
         for name in (NAMES.attn_query_proj, NAMES.attn_key_proj):
             key = name.format(layer) + ".weight"
             # llama2.c rotates adjacent pairs of each head (0 and 1, 2 and 3, ...); litert-torch
             # rotates its two halves (0 and size / 2, ...): reorder the rows of the projection.
-            state[key] = (
-                state[key].reshape(-1, d.head_size // 2, 2, d.dim).transpose(1, 2).reshape(-1, d.dim)
-            )
+            pairs = state[key].reshape(-1, dimensions.head_size // 2, 2, dimensions.dim)
+            state[key] = pairs.transpose(1, 2).reshape(-1, dimensions.dim)
     # The mask is an input: the model keeps no mask of its own.
     model = model_builder.DecoderOnlyModel(config, mask_cache_size=0)
     loader.ModelLoader("", NAMES, lambda _: state).load(model, strict=True)
@@ -202,7 +202,7 @@ def describe(model_path: Path, dimensions: Dimensions, cache_length: int) -> dic
     return {
         "signature": "decode",
         "configuration": asdict(dimensions) | {"head_size": dimensions.head_size},
-        "kv_cache_length": cache_length,
+        "cache_length": cache_length,
         "mask": {"visible": 0.0, "masked": "-inf"},
         "inputs": tensors(signature.get_input_details(), interpreter.get_input_details()),
         "outputs": tensors(signature.get_output_details(), interpreter.get_output_details()),
@@ -216,19 +216,20 @@ def main() -> None:
     source.add_argument("--checkpoint", type=Path, help="llama2.c checkpoint (.pt)")
     source.add_argument("--random", action="store_true", help="random weights")
     parser.add_argument("--output", type=Path, required=True, help="the .tflite file to write")
-    parser.add_argument("--kv-cache-length", type=int, default=128,
+    parser.add_argument("--cache-length", type=int, default=128,
                         help="positions in the key and value caches (default 128)")
-    random = parser.add_argument_group("random weights")
-    random.add_argument("--seed", type=int, default=0)
-    random.add_argument("--dim", type=int, default=32, help="embedding size")
-    random.add_argument("--layers", type=int, default=2)
-    random.add_argument("--heads", type=int, default=4, help="query heads")
-    random.add_argument("--kv-heads", type=int, default=2, help="key and value heads")
-    random.add_argument("--vocabulary", type=int, default=128)
-    random.add_argument("--hidden", type=int, default=96, help="feed-forward size")
+    random_options = parser.add_argument_group("random weights")
+    random_options.add_argument("--seed", type=int, default=0)
+    random_options.add_argument("--dim", type=int, default=32, help="embedding size")
+    random_options.add_argument("--layers", type=int, default=2)
+    random_options.add_argument("--heads", type=int, default=4, help="query heads")
+    random_options.add_argument("--key-value-heads", type=int, default=2,
+                                help="key and value heads")
+    random_options.add_argument("--vocabulary", type=int, default=128)
+    random_options.add_argument("--hidden", type=int, default=96, help="feed-forward size")
     arguments = parser.parse_args()
 
-    length = arguments.kv_cache_length
+    length = arguments.cache_length
     if arguments.checkpoint is not None:
         dimensions, state = read_checkpoint(arguments.checkpoint)
     else:
@@ -236,14 +237,18 @@ def main() -> None:
             dim=arguments.dim,
             layers=arguments.layers,
             heads=arguments.heads,
-            kv_heads=arguments.kv_heads,
+            key_value_heads=arguments.key_value_heads,
             vocabulary=arguments.vocabulary,
             hidden=arguments.hidden,
             max_sequence_length=length,
         )
         state = random_weights(dimensions, arguments.seed)
+    if dimensions.dim % dimensions.heads or dimensions.heads % dimensions.key_value_heads:
+        parser.error("--dim must be a multiple of --heads, and --heads of --key-value-heads")
+    if dimensions.head_size % 2:
+        parser.error("the head size (--dim / --heads) must be even for rotary embeddings")
     if length > dimensions.max_sequence_length:
-        parser.error(f"--kv-cache-length {length} is above the maximum sequence length "
+        parser.error(f"--cache-length {length} is above the maximum sequence length "
                      f"{dimensions.max_sequence_length} of the model")
     torch.set_num_threads(1)
     model = build(dimensions, state)

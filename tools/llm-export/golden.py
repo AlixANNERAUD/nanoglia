@@ -80,7 +80,7 @@ def main() -> None:
     model = arguments.model.resolve()
     check_weights(model.read_bytes())
     description = json.loads(model.with_suffix(".json").read_text())
-    length = description["kv_cache_length"]
+    length = description["cache_length"]
     if not 0 < arguments.case_step < arguments.steps <= length:
         parser.error("need 0 < --case-step < --steps <= the cache length")
 
