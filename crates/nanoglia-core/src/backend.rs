@@ -77,7 +77,7 @@ pub struct KernelPlan {
     ///
     /// The planner merges the pair only if the input is not a constant of the model, is not read
     /// after the operator, is at no other input position of the operator, and has the same number
-    /// of bytes as the output. It ignores the declaration otherwise.
+    /// of bytes as the output, more than zero. It ignores the declaration otherwise.
     pub in_place: Option<InPlace>,
 }
 
