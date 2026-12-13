@@ -205,3 +205,6 @@ pub(crate) fn walk<'m>(
     }
     Ok(counts)
 }
+#[cfg(test)]
+#[path = "inline_tests.rs"]
+mod tests;

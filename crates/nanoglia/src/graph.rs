@@ -1643,3 +1643,6 @@ pub(crate) fn choose<'r>(
         io: desc.inputs.len() + desc.outputs.len(),
     })
 }
+#[cfg(test)]
+#[path = "graph_tests.rs"]
+mod tests;
