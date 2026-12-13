@@ -90,6 +90,7 @@ fn a_supported_model_passes() {
             "name": "CONV_2D",
             "custom": false,
             "version": 3,
+            "composite": null,
             "inputs": [
                 {"tensor": operators[0]["inputs"][0]["tensor"], "type": "int8", "shape": [1, 49, 10, 1], "constant": false},
                 {"tensor": operators[0]["inputs"][1]["tensor"], "type": "int8", "shape": [64, 10, 4, 1], "constant": true},
@@ -441,8 +442,11 @@ fn signatures_are_listed_and_checked() {
         "{stdout}"
     );
     assert!(stdout.contains(prefill), "{stdout}");
-    assert!(stdout.contains(" NEG v1 "), "{stdout}");
+    assert!(stdout.contains(" NEG v1 in odml.rms_norm "), "{stdout}");
     assert!(stdout.contains("RUNS: 1 of 1 operators have a kernel."));
+    let (status, json) = check_json(model, &["--signature", "decode"]);
+    assert_eq!(status, 0);
+    assert_eq!(json["operators"][0]["composite"], "odml.rms_norm");
 
     let (status, stdout, _) = nanoglia(&["check", model, "--signature=prefill"]);
     assert_eq!(status, 0, "{stdout}");

@@ -151,7 +151,9 @@ For each blocking operator, in this order:
 Other reasons appear in the same column: a tensor type nanoglia cannot
 represent (strings, sparse tensors...), or an unsupported structure
 (variable tensors of stateful layers, more than 16 inputs or 8
-outputs). When the model cannot be walked at all, the table is replaced
+outputs, a `STABLEHLO_COMPOSITE` operator that cannot be inlined). The
+operators of an inlined composite are listed in its place, each with
+the name of the composite: `MUL v1 in odml.rms_norm`. When the model cannot be walked at all, the table is replaced
 by the reason: not a TFLite model, a truncated file, or several
 subgraphs and not exactly one signature to select one. [Errors](../reference/errors.md#checking-modelreportcheck-check_in-check_with-check_with_options)
 lists them.

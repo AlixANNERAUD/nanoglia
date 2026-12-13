@@ -40,6 +40,9 @@ pub struct Operator {
     pub name: String,
     pub custom: bool,
     pub version: i32,
+    /// Name of the innermost `STABLEHLO_COMPOSITE` operator whose decomposition holds the
+    /// operator, `None` for an operator of the entry subgraph.
+    pub composite: Option<String>,
     pub inputs: Vec<Slot>,
     pub outputs: Vec<Slot>,
     /// The kernel that runs it, or why none does.
@@ -187,6 +190,7 @@ fn operator(op: &OperatorReport<'_>) -> Operator {
         name,
         custom,
         version: op.version(),
+        composite: op.composite().map(|options| options.name.to_owned()),
         inputs: (0..op.input_count())
             .map(|i| match op.input(i) {
                 Ok(Some(desc)) => Slot::Tensor(tensor(&desc)),
@@ -295,8 +299,8 @@ pub fn explain(error: Error) -> String {
             "tensor {tensor} has a type, rank or quantization scheme nanoglia cannot represent"
         ),
         Detail::UnsupportedStructure => "unsupported structure: several subgraphs without a \
-             signature to select one, a variable (stateful) tensor, or an operator with more than \
-             16 inputs or 8 outputs"
+             signature to select one, a variable (stateful) tensor, an operator with more than \
+             16 inputs or 8 outputs, or a composite operator that cannot be inlined"
             .to_owned(),
         // Defensive: main exits with status 2 before the check when the model has no signature
         // with the key of `--signature`, so a check does not return this error today.

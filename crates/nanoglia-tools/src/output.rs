@@ -121,10 +121,14 @@ fn slots_text(slots: &[Slot]) -> String {
 }
 
 fn operator_text(op: &Operator) -> String {
-    if op.custom {
+    let text = if op.custom {
         format!("custom {} v{}", op.name, op.version)
     } else {
         format!("{} v{}", op.name, op.version)
+    };
+    match &op.composite {
+        Some(composite) => format!("{text} in {composite}"),
+        None => text,
     }
 }
 
@@ -391,13 +395,14 @@ fn operator_json(op: &Operator) -> String {
     let kernel = op.kernel.as_ref().ok();
     format!(
         "{{\"index\": {}, \"opcode\": {}, \"name\": {}, \"custom\": {}, \"version\": {}, \
-         \"inputs\": {}, \"outputs\": {}, \"kernel\": {}, \"backend\": {}, \
-         \"persistent_bytes\": {}, \"scratch_bytes\": {}, \"error\": {}}}",
+         \"composite\": {}, \"inputs\": {}, \"outputs\": {}, \"kernel\": {}, \
+         \"backend\": {}, \"persistent_bytes\": {}, \"scratch_bytes\": {}, \"error\": {}}}",
         op.index,
         op.opcode,
         string(&op.name),
         op.custom,
         op.version,
+        option(op.composite.as_deref().map(string)),
         array(op.inputs.iter().map(slot_json)),
         array(op.outputs.iter().map(slot_json)),
         option(kernel.map(|kernel| string(kernel.name))),
