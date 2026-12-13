@@ -17,6 +17,7 @@ pub const ABS: u32 = 0;
 pub const NEG: u32 = 1;
 pub const COMPOSITE: u32 = 2;
 pub const ADD: u32 = 3;
+pub const DYNAMIC_UPDATE_SLICE: u32 = 4;
 
 /// An operator: its opcode index, its input and output tensors.
 pub type Operator<'a> = (u32, &'a [i32], &'a [i32]);
@@ -165,6 +166,16 @@ pub fn tensor_mut(subgraph: &mut Fields, t: usize) -> &mut Fields {
     tensor
 }
 
+/// Makes tensor `t` of a subgraph of [`graph_with`] an int32 tensor.
+pub fn set_int32(subgraph: &mut Fields, t: usize) {
+    for (field, value) in tensor_mut(subgraph, t).iter_mut() {
+        if *field == id::tensor::TYPE {
+            // `TensorType.INT32`.
+            *value = Field::I8(2);
+        }
+    }
+}
+
 /// Makes tensor `t` of a subgraph of [`graph_with`] an int8 tensor with this per-tensor
 /// quantization.
 pub fn set_int8(subgraph: &mut Fields, t: usize, scale: f32, zero_point: i64) {
@@ -219,7 +230,7 @@ pub fn model_with(subgraphs: Vec<Fields>, constants: &[[f32; 4]]) -> Vec<u8> {
 }
 
 /// A model of these subgraphs and signatures, with the operator codes [`ABS`], [`NEG`],
-/// [`COMPOSITE`] (`STABLEHLO_COMPOSITE`) and [`ADD`].
+/// [`COMPOSITE`] (`STABLEHLO_COMPOSITE`), [`ADD`] and [`DYNAMIC_UPDATE_SLICE`].
 pub fn model(subgraphs: Vec<Fields>, signatures: Vec<Fields>) -> Vec<u8> {
     model_of(subgraphs, signatures, vec![vec![]])
 }
@@ -244,6 +255,7 @@ fn model_of(subgraphs: Vec<Fields>, signatures: Vec<Fields>, buffers: Vec<Fields
                 opcode(BuiltinOp::NEG),
                 opcode(BuiltinOp::STABLEHLO_COMPOSITE),
                 opcode(BuiltinOp::ADD),
+                opcode(BuiltinOp::DYNAMIC_UPDATE_SLICE),
             ]),
         ),
         (id::model::SUBGRAPHS, tables(subgraphs)),

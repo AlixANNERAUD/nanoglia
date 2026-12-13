@@ -62,7 +62,7 @@ bytes and prepared parameters can be shared. `input_mut` and `output` access ten
 storage directly; adapters need not allocate staging tensors.
 
 Inputs must be written before every inference: memory planning can reuse their storage.
-Pinned inputs are the exception ([below](#pinned-inputs)). After a failed `compute`, the
+Pinned inputs ([below](#pinned-inputs)) and [states](#states) are the exception. After a failed `compute`, the
 outputs are not valid.
 
 ### Allocators
@@ -190,6 +190,59 @@ Pinned inputs do not cover state that the model keeps itself (variable
 tensors, `VAR_HANDLE`, `READ_VARIABLE`, `ASSIGN_VARIABLE`): such models
 are still refused at load.
 
+### States
+
+A state is a graph input and a graph output that carry one value from
+an inference to the next, such as the key and value caches of a
+language model: each cache is an input and an output of the same type,
+shape and quantization, and the model writes the row of the new token into it with
+`DYNAMIC_UPDATE_SLICE`. Declare each pair (indices in the order of
+`Graph::input` and `Graph::output`) when the graph is loaded:
+
+```rust
+let states = [StatePair { input: 2, output: 1 }, StatePair { input: 3, output: 2 }];
+let options = LoadOptions::new().with_states(&states);
+```
+
+The context holds each pair in one buffer, the state buffer: the input
+(`set_input`, `input_mut`) and the output (`output`) of the pair are
+views of it. A new context starts with zeros in it. Write it to set or
+reset the state. Loading fails with `IndexOutOfRange` or `InvalidState`
+for a pair that cannot hold a state ([Errors](errors.md)). An input
+that is also pinned follows the rules of its state.
+
+The planner gives each state one of two modes (`Graph::states`,
+`StateInfo::in_place`):
+
+- **In place.** Each operator from the input to the output runs in
+  place: the planner merges its [in-place pair](#in-place-pairs). The
+  first operator of this chain must be the last one that reads the
+  input of the state, and each operator the last one that reads the
+  tensor before it. The operators write the state buffer directly (one
+  row for `DYNAMIC_UPDATE_SLICE`), and no other tensor uses it. The
+  output takes no memory of its own.
+- **Copy.** Any other pair, for example when an operator of the chain
+  declares no in-place pair, or when an operator after the chain reads
+  the input. The output has its own memory, alive until after the last
+  operator. No other tensor takes the memory of the state buffer during
+  the inference. When the last operator succeeds, `compute`, `step` and
+  `compute_async` copy the output into the state buffer.
+
+In copy mode, the state changes only at the end of a successful
+inference: after an inference that fails, that the application cancels
+(`cancel`, a dropped `compute_async` future) or that an `Observer`
+interrupts, the state is the one before it. In place, the operators
+write the state while they run: such an inference can leave the state
+partly updated, and no copy protects it. To retry an inference, keep a
+copy of the state yourself, or load with `without_in_place()`: every
+state is then in copy mode.
+
+`MemoryRequirements` counts the state buffers in `context_bytes`:
+compute the sizes with the same options. `MemoryBreakdown::state_bytes`
+gives the bytes of the state buffers, and `copied_state_bytes` the
+bytes copied after each inference. The C API and `nanoglia check` do
+not have this option.
+
 ### Several contexts
 
 A graph is immutable after loading. Create one execution context per
@@ -212,9 +265,11 @@ The graph block, in this order (`crates/nanoglia/src/graph.rs`):
 5. the segments: for each run of consecutive operators of one
    subgraph, the index of its first operator in the graph and in the
    subgraph, and the index of the subgraph, 12 bytes per segment;
-6. the memory planner's working memory, 20 bytes per tensor of the
+6. the states ([below](#states)): for each pair, the index of its input
+   and of its output and its mode, 12 bytes per state;
+7. the memory planner's working memory, 20 bytes per tensor of the
    graph: a lifetime interval (16 bytes) and an ordering slot (4 bytes);
-7. the prepared parameters of each operator (multipliers, shifts,
+8. the prepared parameters of each operator (multipliers, shifts,
    shapes, lookup tables), each rounded up to 16 bytes.
 
 Items 4 and 5 are empty when the entry subgraph is the only subgraph
@@ -227,7 +282,7 @@ A model with `STABLEHLO_COMPOSITE` operators runs the operators of their
 decomposition subgraphs, inlined at load
 ([Composite operators](supported-operators.md#composite-operators)).
 Each call of a decomposition is an instance with tensors of its own, so
-items 1 to 3 and 6 count the operators and tensors of the inlined graph,
+items 1 to 3 and 7 count the operators and tensors of the inlined graph,
 and items 4 and 5 let an `Observer` find the code and the tensors of each
 operator. A model without composite operator has neither table: its
 graph block keeps the size it had before inlining existed. The constants
@@ -259,7 +314,8 @@ and the kernel then writes its output into memory of its own. Pairs are
 merged in operator order, so a chain of operators that each declare a
 pair uses the memory of the first input only. A merged output can take
 the memory of a graph input that is not pinned: read the outputs before
-you write the inputs again.
+you write the inputs again. The input of a [state](#states) follows the
+rules of its state.
 
 `LoadOptions::without_in_place()` turns the merges off. Compute the
 sizes with the same options (`MemoryRequirements::compute_with_options`,
@@ -279,10 +335,10 @@ feature `esp-nn` (2026-12-13, aarch64 Linux, 64-bit build, default
 features, on top of commit `29c082d`).
 
 A hybrid `FULLY_CONNECTED` (f32 activations, int8 weights) with
-per-channel weights keeps one f32 scale per output channel in item 7 of
+per-channel weights keeps one f32 scale per output channel in item 8 of
 the graph block, and asks for one input row of scratch (`depth` bytes).
 A hybrid `EMBEDDING_LOOKUP` (int8 or uint8 table, f32 output) with one scale per
-row of the table keeps one f32 scale per row in item 7 of the graph block, and
+row of the table keeps one f32 scale per row in item 8 of the graph block, and
 asks for no scratch.
 
 `ModelReport` reports these sizes for a model without loading it, as a
@@ -292,10 +348,12 @@ asks for no scratch.
 | Field | Contents |
 | --- | --- |
 | `graph_bytes` | The graph block, as `Graph::graph_bytes()`. |
-| `persistent_bytes` | Item 7 of the graph block: the prepared parameters. For keyword spotting, 5984 of the 7712 bytes on a 64-bit host. |
+| `persistent_bytes` | Item 8 of the graph block: the prepared parameters. For keyword spotting, 5984 of the 7712 bytes on a 64-bit host. |
 | `context_bytes` | The context block, as `Graph::context_bytes()`: `activation_bytes + scratch_bytes`. |
 | `activation_bytes` | The activation tensors as the planner packs them, rounded up to 16 bytes (16000 for keyword spotting). |
 | `scratch_bytes` | The scratch area, rounded up to 16 bytes (160 for keyword spotting, with CMSIS-NN's portable C code). |
+| `state_bytes` | Part of `activation_bytes`: the buffers of the [states](#states), each counted once (0 without states). |
+| `copied_state_bytes` | The bytes that each successful inference copies into the buffers of the states in copy mode (0 when every state is in place). |
 
 `requirements()` gives the `MemoryRequirements` (`graph_bytes` and
 `context_bytes`). Each operator's `SelectedKernel::plan` holds what its

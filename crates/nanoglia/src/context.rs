@@ -14,7 +14,8 @@ use nanoglia_core::{
 /// Write the inputs ([`Self::set_input`] or [`Self::input_mut`]) before every
 /// [`Self::compute`]: the memory plan reuses input memory once it has been consumed. Inputs
 /// pinned when the graph was loaded ([`LoadOptions::with_pinned_inputs`](crate::LoadOptions::with_pinned_inputs))
-/// are the exception: they keep their contents from one inference to the next. Outputs stay
+/// are the exception: they keep their contents from one inference to the next, and so do the
+/// states ([`LoadOptions::with_states`](crate::LoadOptions::with_states)). Outputs stay
 /// valid until the next call that borrows the context mutably.
 ///
 /// ```
@@ -125,7 +126,8 @@ impl<G: GraphHandle, B: Allocator> GraphExecutionContext<G, B> {
     ///
     /// It holds what the application last wrote only for a pinned input
     /// ([`LoadOptions::with_pinned_inputs`](crate::LoadOptions::with_pinned_inputs)); after an
-    /// inference, the other inputs can hold anything.
+    /// inference, the other inputs can hold anything. The input of a state
+    /// ([`LoadOptions::with_states`](crate::LoadOptions::with_states)) is the state buffer.
     pub fn input_mut(&mut self, index: usize) -> Result<TensorMut<'_>> {
         let (desc, location) = self.graph.graph().input_tensor(index)?;
         let Location::Arena { offset, len } = location else {
@@ -139,6 +141,9 @@ impl<G: GraphHandle, B: Allocator> GraphExecutionContext<G, B> {
     }
 
     /// A read-only view of output `index`.
+    ///
+    /// The output of a state ([`LoadOptions::with_states`](crate::LoadOptions::with_states))
+    /// is the state buffer, as its input: after a successful inference it holds the new state.
     pub fn output(&self, index: usize) -> Result<TensorRef<'_>> {
         let (desc, location) = self.graph.graph().output_tensor(index)?;
         let data: &[u8] = match location {
@@ -222,13 +227,33 @@ impl<G: GraphHandle, B: Allocator> GraphExecutionContext<G, B> {
     /// # Ok(())
     /// # }
     /// ```
+    ///
+    /// When the last operator succeeds, the outputs of the states in copy mode are copied into
+    /// their state buffers ([`LoadOptions::with_states`](crate::LoadOptions::with_states)). If
+    /// an operator fails or the observer stops the inference, they are not.
     #[inline]
     pub fn compute_with<O: Observer + ?Sized>(&mut self, observer: &mut O) -> Result<()> {
         self.next = None;
         for index in 0..self.graph.graph().operator_count() {
             self.run_operator(index, observer)?;
         }
+        self.copy_states();
         Ok(())
+    }
+
+    /// Copies the output of each state in copy mode into its state buffer, at the end of a
+    /// successful inference.
+    fn copy_states(&mut self) {
+        let graph = self.graph.graph();
+        let arena = self.arena.as_mut_slice();
+        for (output, buffer, len) in graph.state_copies() {
+            // The two ranges are in the arena and do not overlap: both tensors are alive after
+            // the last operator, so the planner placed them apart.
+            let fits = |start: usize| start.checked_add(len).is_some_and(|end| end <= arena.len());
+            if fits(output) && fits(buffer) {
+                arena.copy_within(output..output + len, buffer);
+            }
+        }
     }
 
     /// Runs the next operator of the current inference, starting a new inference (on the current
@@ -244,6 +269,8 @@ impl<G: GraphHandle, B: Allocator> GraphExecutionContext<G, B> {
     /// inputs that are not pinned.
     /// Outputs hold their final values only once `step` returns [`Step::Done`]. If an operator
     /// fails, its error is returned and the inference is abandoned: the next `step` starts over.
+    /// The step that runs the last operator also copies the states in copy mode, as
+    /// [`Self::compute_with`] does; an abandoned inference does not.
     ///
     /// ```
     /// # #[repr(C, align(16))]
@@ -283,6 +310,7 @@ impl<G: GraphHandle, B: Allocator> GraphExecutionContext<G, B> {
         // `next` stays `None` if the operator fails: the inference is abandoned.
         self.run_operator(index, observer)?;
         if index + 1 == count {
+            self.copy_states();
             Ok(Step::Done)
         } else {
             self.next = Some(index + 1);
