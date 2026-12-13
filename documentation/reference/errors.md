@@ -68,7 +68,7 @@ with a `_` arm.
 | --- | --- | --- |
 | `InvalidArgument` / `None` | `builders` does not hold exactly one buffer. | Pass `&[model_bytes]`. |
 | `InvalidEncoding` / `UnknownEncoding` | Not a TFLite flatbuffer (with `Encoding::Autodetect` or `Encoding::TensorFlowLite`). | Check that you pass the `.tflite` file. |
-| `InvalidEncoding` / `MalformedModel` | The flatbuffer is truncated or corrupted, or the graph consumes a tensor before producing it, produces it twice, or writes a constant. | Re-export the model; compare the bytes with the file. |
+| `InvalidEncoding` / `MalformedModel` | The flatbuffer is truncated or corrupted, or the graph consumes a tensor before producing it, produces it twice, or writes a constant. A tensor without elements (a dimension of 0) that an operator reads and no operator produces is accepted: it needs no data, and the kernels see an activation without elements. | Re-export the model; compare the bytes with the file. |
 | `UnsupportedOperation` / `UnsupportedSchema` | Schema version other than 3. | Convert with a current LiteRT converter. |
 | `UnsupportedOperation` / `UnsupportedStructure` | See the table above. | Name the signature to load (`LoadOptions::with_signature`) if the model has several subgraphs. Export a model without state (no control flow, no variables). |
 | `NotFound` / `None` | No signature of the model has the key of `LoadOptions::with_signature`. | Use a key that the model has: `nanoglia check` lists them. |

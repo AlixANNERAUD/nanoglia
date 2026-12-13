@@ -487,7 +487,8 @@ zero bits.
 
 The output shape is read from the output tensor (it must be static); the
 input and output have the same type and element count. The bytes are
-copied unchanged.
+copied unchanged. The shape input of `RESHAPE` is not read. A shape input
+without elements, for a scalar output, needs no data buffer.
 
 ### CONCATENATION
 
