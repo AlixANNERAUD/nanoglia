@@ -166,9 +166,14 @@ enum nanoglia_detail
    */
   NANOGLIA_DETAIL_BACKEND = 14,
   /**
-   * A detail this version of the C API does not know.
+   * The pair `index` of `nanoglia_load_options::states` cannot hold one state.
    */
-  NANOGLIA_DETAIL_UNKNOWN = 15,
+  NANOGLIA_DETAIL_INVALID_STATE = 15,
+  /**
+   * A detail this version of the C API does not know. Its value stays -1 when new details are
+   * added.
+   */
+  NANOGLIA_DETAIL_UNKNOWN = -1,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -318,6 +323,20 @@ typedef struct {
 } nanoglia_error;
 
 /**
+ * A graph input and a graph output that hold one state: see `nanoglia_load_options::states`.
+ */
+typedef struct {
+  /**
+   * Index of the input, in the order of nanoglia_input().
+   */
+  size_t input;
+  /**
+   * Index of the output, in the order of nanoglia_output().
+   */
+  size_t output;
+} nanoglia_state_pair;
+
+/**
  * Options of nanoglia_load_with_options() and nanoglia_memory_requirements_with_options().
  *
  * Zero-initialize it (`nanoglia_load_options options = {0};`) for the defaults, which
@@ -337,7 +356,8 @@ typedef struct {
    * The planner does not guarantee a bound: compute the sizes with the same options.
    *
    * An index that is not an input gives `NANOGLIA_STATUS_INVALID_ARGUMENT` with detail
-   * `NANOGLIA_DETAIL_INDEX_OUT_OF_RANGE`. The array is read during the call only.
+   * `NANOGLIA_DETAIL_INDEX_OUT_OF_RANGE`. The array is read during the call only. An array
+   * that is not aligned for `size_t` gives `NANOGLIA_STATUS_INVALID_ARGUMENT`.
    */
   const size_t *pinned_inputs;
   /**
@@ -371,7 +391,65 @@ typedef struct {
    * Number of bytes in `signature`.
    */
   size_t signature_length;
+  /**
+   * The pairs of an input and an output that hold one state, or null when `state_count` is
+   * 0.
+   *
+   * A state is a buffer that keeps its contents from one inference to the next: the output
+   * of an inference is the input of the following one, so you write no state input and copy
+   * no state output, such as the key/value cache of a language model. A new handle starts
+   * with zeros in the buffer. Write the input only to change the state by hand. When the
+   * operators that produce the output can write over the input (`DYNAMIC_UPDATE_SLICE`,
+   * `RESHAPE`...), the state is in place, and the buffer is the memory of the input and of the
+   * output. Otherwise a successful inference copies the output into the buffer at its end.
+   * nanoglia_state_info() tells which. The input and the output of a pair have the same type,
+   * shape and quantization. A state costs one buffer in the context. Compute the sizes with
+   * the same options.
+   *
+   * An index that is not an input or an output gives `NANOGLIA_STATUS_INVALID_ARGUMENT` with
+   * detail `NANOGLIA_DETAIL_INDEX_OUT_OF_RANGE`. A pair that cannot hold a state gives
+   * `NANOGLIA_STATUS_INVALID_ARGUMENT` with detail `NANOGLIA_DETAIL_INVALID_STATE`, and the
+   * position of the pair in `states` as `index`: a constant tensor, tensors of different
+   * types, shapes or quantization, a tensor in two pairs, an output that is another input, or
+   * an input that is also another output (unless the output of the pair is the input
+   * itself). The array is read during the call only. An array that is not aligned for
+   * `nanoglia_state_pair` gives `NANOGLIA_STATUS_INVALID_ARGUMENT`.
+   */
+  const nanoglia_state_pair *states;
+  /**
+   * Number of pairs in `states`.
+   */
+  size_t state_count;
+  /**
+   * If `true`, the memory planner never lets an output take the memory of an input, so every
+   * state is in copy mode and the context is larger. The results are the same. Use it to
+   * compare the two modes. `false` by default. Any byte other than 0 is `true`.
+   */
+  bool forbid_in_place;
 } nanoglia_load_options;
+
+/**
+ * A state of a loaded handle, as nanoglia_state_info() reports it.
+ */
+typedef struct {
+  /**
+   * Index of the input of the pair.
+   */
+  size_t input;
+  /**
+   * Index of the output of the pair.
+   */
+  size_t output;
+  /**
+   * Bytes of the state buffer.
+   */
+  size_t bytes;
+  /**
+   * `true` if the operators update the state buffer in place, `false` if each successful
+   * inference copies the output into it.
+   */
+  bool in_place;
+} nanoglia_state;
 
 /**
  * An input or output tensor of a loaded model.
@@ -453,10 +531,11 @@ nanoglia_status nanoglia_memory_requirements(const uint8_t *model,
  * # Safety
  *
  * As nanoglia_memory_requirements(), and `options` must be null or point to a readable
- * `nanoglia_load_options` whose `pinned_inputs` points to `pinned_input_count` readable indices
- * and whose `signature` is null or points to `signature_length` readable bytes. A null
- * `pinned_inputs` with a nonzero count, or a null `signature` with a nonzero length, returns
- * `NANOGLIA_STATUS_INVALID_ARGUMENT`.
+ * `nanoglia_load_options` whose `pinned_inputs` points to `pinned_input_count` readable indices,
+ * whose `states` points to `state_count` readable pairs and whose `signature` is null or points
+ * to `signature_length` readable bytes. A null `pinned_inputs` or `states` with a nonzero count,
+ * or a null `signature` with a nonzero length, returns `NANOGLIA_STATUS_INVALID_ARGUMENT`. The
+ * options and their arrays must not overlap `memory`.
  */
 nanoglia_status nanoglia_memory_requirements_with_options(const uint8_t *model,
                                                           size_t model_length,
@@ -497,8 +576,8 @@ nanoglia_status nanoglia_load(const uint8_t *model,
 
 /**
  * Loads a model with `options`, for example inputs that keep their contents between two
- * inferences (`pinned_inputs`) or the signature to load (`signature`): as nanoglia_load()
- * otherwise. Null `options` are the defaults.
+ * inferences (`pinned_inputs`, `states`) or the signature to load (`signature`): as
+ * nanoglia_load() otherwise. Null `options` are the defaults.
  *
  * `memory` needs `memory_bytes` bytes of nanoglia_memory_requirements_with_options() with the
  * same options.
@@ -506,10 +585,11 @@ nanoglia_status nanoglia_load(const uint8_t *model,
  * # Safety
  *
  * As nanoglia_load(), and `options` must be null or point to a readable
- * `nanoglia_load_options` whose `pinned_inputs` points to `pinned_input_count` readable indices
- * and whose `signature` is null or points to `signature_length` readable bytes. A null
- * `pinned_inputs` with a nonzero count, or a null `signature` with a nonzero length, returns
- * `NANOGLIA_STATUS_INVALID_ARGUMENT`.
+ * `nanoglia_load_options` whose `pinned_inputs` points to `pinned_input_count` readable indices,
+ * whose `states` points to `state_count` readable pairs and whose `signature` is null or points
+ * to `signature_length` readable bytes. A null `pinned_inputs` or `states` with a nonzero count,
+ * or a null `signature` with a nonzero length, returns `NANOGLIA_STATUS_INVALID_ARGUMENT`. The
+ * options and their arrays must not overlap `memory`.
  */
 nanoglia_status nanoglia_load_with_options(const uint8_t *model,
                                            size_t model_length,
@@ -559,11 +639,34 @@ size_t nanoglia_output_count(const nanoglia *nn);
 size_t nanoglia_operator_count(const nanoglia *nn);
 
 /**
+ * Number of states of the handle (`nanoglia_load_options::states`); `0` for a null or released
+ * handle.
+ *
+ * # Safety
+ *
+ * `nn` must be null or a handle written by nanoglia_load() whose buffer is still valid.
+ */
+size_t nanoglia_state_count(const nanoglia *nn);
+
+/**
+ * Describes state `index`, in the order of `nanoglia_load_options::states`: its input, its
+ * output, the bytes of its buffer and whether it is in place.
+ *
+ * # Safety
+ *
+ * `nn` must be null or a handle written by nanoglia_load() whose buffer is still valid, and
+ * `state` must point to a writable `nanoglia_state` or be null. A null argument returns
+ * `NANOGLIA_STATUS_INVALID_ARGUMENT`, as does an `index` out of range.
+ */
+nanoglia_status nanoglia_state_info(const nanoglia *nn, size_t index, nanoglia_state *state);
+
+/**
  * Describes input `index` and gives its writable contents, in the buffer of the handle.
  *
  * Write the inputs before each inference (nanoglia_compute(), or the first
  * nanoglia_step()): the memory plan reuses their memory once the operators have read them.
- * Inputs pinned with nanoglia_load_with_options() keep their contents between inferences.
+ * Inputs pinned with nanoglia_load_with_options() keep their contents between inferences; the
+ * input of a state holds the last output of its pair.
  * The pointer stays the same until the handle is released.
  *
  * # Safety

@@ -14,6 +14,7 @@ fn testdata() -> PathBuf {
 }
 
 /// Bytes on a 16-byte boundary, at `offset` bytes past it.
+#[derive(Debug)]
 struct Buffer {
     storage: Vec<u128>,
     offset: usize,
@@ -386,6 +387,9 @@ fn a_pinned_input_keeps_its_bytes() {
         pinned_input_count: pinned.len(),
         signature: ptr::null(),
         signature_length: 0,
+        states: ptr::null(),
+        state_count: 0,
+        forbid_in_place: false,
     };
     let mut scratch = vec![0u8; 64 * 1024];
     let mut needs = core::mem::MaybeUninit::<Memory>::uninit();
@@ -441,6 +445,9 @@ fn a_pinned_input_keeps_its_bytes() {
         pinned_input_count: 0,
         signature: ptr::null(),
         signature_length: 0,
+        states: ptr::null(),
+        state_count: 0,
+        forbid_in_place: false,
     };
     for options in [ptr::null(), &raw const defaults] {
         let mut sizes = core::mem::MaybeUninit::<Memory>::uninit();
@@ -468,6 +475,9 @@ fn a_pinned_input_keeps_its_bytes() {
         pinned_input_count: outside.len(),
         signature: ptr::null(),
         signature_length: 0,
+        states: ptr::null(),
+        state_count: 0,
+        forbid_in_place: false,
     };
     // SAFETY: valid pointers and lengths.
     let status = unsafe {
@@ -486,6 +496,258 @@ fn a_pinned_input_keeps_its_bytes() {
     assert_eq!(report.index, 1);
 }
 
+/// The language model of `testdata/language-model`: inputs `tokens`, `input_pos`, four key/value
+/// caches and `mask`; outputs `logits` and the four caches. Its 16 greedy steps start with
+/// token 1; `greedy_logits.bin` has the logits of each step.
+fn language_model() -> Buffer {
+    Buffer::from(&std::fs::read(testdata().join("language-model/model.tflite")).unwrap())
+}
+
+/// The cache inputs 2 to 5 with the cache outputs 1 to 4.
+const CACHES: [StatePair; 4] = [
+    StatePair {
+        input: 2,
+        output: 1,
+    },
+    StatePair {
+        input: 3,
+        output: 2,
+    },
+    StatePair {
+        input: 4,
+        output: 3,
+    },
+    StatePair {
+        input: 5,
+        output: 4,
+    },
+];
+
+fn state_options(states: &[StatePair], forbid_in_place: bool) -> LoadOptions {
+    LoadOptions {
+        pinned_inputs: ptr::null(),
+        pinned_input_count: 0,
+        signature: ptr::null(),
+        signature_length: 0,
+        states: states.as_ptr(),
+        state_count: states.len(),
+        forbid_in_place,
+    }
+}
+
+/// Loads `model` with `options` (readable, or null) in a buffer of the exact size.
+fn load_with_options(
+    model: &mut Buffer,
+    options: *const LoadOptions,
+) -> Result<(Buffer, *mut Nanoglia), ErrorInfo> {
+    let mut scratch = vec![0u8; 64 * 1024];
+    let mut needs = Memory {
+        graph_bytes: 0,
+        context_bytes: 0,
+        memory_bytes: 0,
+    };
+    let mut report = error();
+    // SAFETY: valid pointers and lengths; `options` points to valid states.
+    let status = unsafe {
+        nanoglia_memory_requirements_with_options(
+            model.ptr(),
+            model.len,
+            options,
+            scratch.as_mut_ptr().cast(),
+            scratch.len(),
+            &mut needs,
+            &mut report,
+        )
+    };
+    assert_eq!(status, report.status);
+    if status != Status::Ok {
+        return Err(report);
+    }
+    let mut memory = Buffer::zeroed(needs.memory_bytes, 0);
+    let mut nn = ptr::null_mut();
+    // SAFETY: valid pointers and lengths; the buffers outlive the handle in every test.
+    let status = unsafe {
+        nanoglia_load_with_options(
+            model.ptr(),
+            model.len,
+            options,
+            memory.ptr().cast(),
+            memory.len,
+            &mut nn,
+            &mut report,
+        )
+    };
+    assert_eq!(status, report.status);
+    if status == Status::Ok {
+        Ok((memory, nn))
+    } else {
+        Err(report)
+    }
+}
+
+/// Writes input `index`, whole.
+fn set_input(nn: *mut Nanoglia, index: usize, bytes: &[u8]) {
+    let mut tensor = core::mem::MaybeUninit::<Tensor>::uninit();
+    // SAFETY: a live handle and a writable tensor.
+    let status = unsafe { nanoglia_input(nn, index, tensor.as_mut_ptr()) };
+    assert_eq!(status, Status::Ok);
+    // SAFETY: written on success.
+    let tensor = unsafe { tensor.assume_init() };
+    assert_eq!(tensor.size, bytes.len());
+    // SAFETY: `size` writable bytes in the buffer of the handle.
+    unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), tensor.data.cast(), bytes.len()) };
+}
+
+/// The logits of the 16 greedy steps of the language model: each step writes the token, the
+/// position and the mask, never a cache.
+fn decode(nn: *mut Nanoglia) -> Vec<u8> {
+    let (mut token, mut logits) = (1i32, Vec::new());
+    for step in 0..16usize {
+        set_input(nn, 0, &token.to_le_bytes());
+        set_input(nn, 1, &(step as i32).to_le_bytes());
+        let mask: Vec<u8> = (0..32)
+            .map(|i| if i <= step { 0.0 } else { f32::NEG_INFINITY })
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        set_input(nn, 6, &mask);
+        // SAFETY: a live handle.
+        assert_eq!(unsafe { nanoglia_compute(nn, ptr::null_mut()) }, Status::Ok);
+        let bytes = output(nn);
+        let step_logits: Vec<f32> = bytes
+            .chunks_exact(4)
+            .map(|v| f32::from_le_bytes(v.try_into().unwrap()))
+            .collect();
+        // The first largest logit.
+        let mut best = 0;
+        for (i, value) in step_logits.iter().enumerate() {
+            if *value > step_logits[best] {
+                best = i;
+            }
+        }
+        token = best as i32;
+        logits.extend(bytes);
+    }
+    logits
+}
+
+fn state_info(nn: *const Nanoglia, index: usize) -> Result<State, ErrorInfo> {
+    let mut state = State {
+        input: usize::MAX,
+        output: usize::MAX,
+        bytes: usize::MAX,
+        in_place: false,
+    };
+    // SAFETY: a live handle and a writable state.
+    let status = unsafe { nanoglia_state_info(nn, index, &mut state) };
+    match status {
+        Status::Ok => Ok(state),
+        _ => {
+            let mut report = error();
+            report.status = status;
+            Err(report)
+        }
+    }
+}
+
+#[test]
+fn states_keep_the_caches_between_inferences() {
+    let expected = std::fs::read(testdata().join("language-model/greedy_logits.bin")).unwrap();
+    let mut model = language_model();
+    let mut contexts = Vec::new();
+    for forbid_in_place in [false, true] {
+        let options = state_options(&CACHES, forbid_in_place);
+        let (memory, nn) = load_with_options(&mut model, &options).unwrap();
+        // SAFETY: a live handle.
+        assert_eq!(unsafe { nanoglia_state_count(nn) }, CACHES.len());
+        for (i, pair) in CACHES.iter().enumerate() {
+            let state = state_info(nn, i).unwrap();
+            assert_eq!((state.input, state.output), (pair.input, pair.output));
+            assert_eq!(state.bytes, 32 * 2 * 8 * 4);
+            // The decoder writes each cache with DYNAMIC_UPDATE_SLICE, which runs in place.
+            assert_eq!(state.in_place, !forbid_in_place, "state {i}");
+        }
+        assert_eq!(decode(nn), expected, "forbid_in_place {forbid_in_place}");
+        assert_eq!(
+            state_info(nn, CACHES.len()).unwrap_err().status,
+            Status::InvalidArgument
+        );
+        contexts.push(memory.len);
+        release(nn);
+    }
+    // Forbidding in-place pairs costs memory.
+    assert!(contexts[1] > contexts[0], "{contexts:?}");
+}
+
+#[test]
+fn invalid_states_are_refused() {
+    let mut model = language_model();
+    let outside = [StatePair {
+        input: 7,
+        output: 1,
+    }];
+    let beyond = [StatePair {
+        input: 2,
+        output: 5,
+    }];
+    // `tokens` is an int32 input and `logits` a float32 output: they cannot hold one state. The
+    // pair is the second one.
+    let mixed = [
+        CACHES[0],
+        StatePair {
+            input: 0,
+            output: 0,
+        },
+    ];
+    for (states, detail, index) in [
+        (&outside[..], DetailKind::IndexOutOfRange, 7),
+        (&beyond[..], DetailKind::IndexOutOfRange, 5),
+        (&mixed[..], DetailKind::InvalidState, 1),
+    ] {
+        let report = load_with_options(&mut model, &state_options(states, false)).unwrap_err();
+        assert_eq!(report.status, Status::InvalidArgument);
+        assert_eq!(report.detail, detail);
+        assert_eq!(report.index, index);
+    }
+
+    // A null array with a count: also the memory requirements.
+    let mut options = state_options(&CACHES, false);
+    options.states = ptr::null();
+    let report = load_with_options(&mut model, &options).unwrap_err();
+    assert_eq!(report.status, Status::InvalidArgument);
+    assert_eq!(report.detail, DetailKind::None);
+    // A null array without a count is no state.
+    options.state_count = 0;
+    let (_memory, nn) = load_with_options(&mut model, &options).unwrap();
+    // SAFETY: a live handle.
+    assert_eq!(unsafe { nanoglia_state_count(nn) }, 0);
+    release(nn);
+
+    // A C `bool` that holds 2 is true: every state is in copy mode.
+    let mut bytes = core::mem::MaybeUninit::new(state_options(&CACHES, false));
+    let flag = core::mem::offset_of!(LoadOptions, forbid_in_place);
+    // SAFETY: the byte of `forbid_in_place`, inside `bytes`; never read as a Rust `bool`.
+    unsafe { bytes.as_mut_ptr().cast::<u8>().add(flag).write(2) };
+    let (_memory, nn) = load_with_options(&mut model, bytes.as_ptr()).unwrap();
+    for i in 0..CACHES.len() {
+        assert!(!state_info(nn, i).unwrap().in_place, "state {i}");
+    }
+    release(nn);
+
+    // The getters check their arguments.
+    // SAFETY: null pointers.
+    unsafe {
+        assert_eq!(nanoglia_state_count(ptr::null()), 0);
+        assert_eq!(
+            nanoglia_state_info(ptr::null(), 0, ptr::null_mut()),
+            Status::InvalidArgument
+        );
+    }
+    assert_eq!(
+        state_info(ptr::null(), 0).unwrap_err().status,
+        Status::InvalidArgument
+    );
+}
+
 /// Loads `model` with the signature `key` (none for `None`) in `memory`.
 fn load_signature(
     model: &mut Buffer,
@@ -497,6 +759,9 @@ fn load_signature(
         pinned_input_count: 0,
         signature: key.map_or(ptr::null(), |key| key.as_ptr().cast()),
         signature_length: key.map_or(0, <[u8]>::len),
+        states: ptr::null(),
+        state_count: 0,
+        forbid_in_place: false,
     };
     let mut nn = ptr::null_mut();
     let mut report = error();
@@ -571,6 +836,9 @@ fn requirements_with_signature(
         pinned_input_count: 0,
         signature: key.map_or(ptr::null(), |key| key.as_ptr().cast()),
         signature_length: key.map_or(0, <[u8]>::len),
+        states: ptr::null(),
+        state_count: 0,
+        forbid_in_place: false,
     };
     let mut scratch = vec![0u8; 64 * 1024];
     let mut needs = core::mem::MaybeUninit::<Memory>::uninit();
@@ -736,6 +1004,9 @@ fn invalid_arguments() {
                     pinned_input_count: 1,
                     signature: ptr::null(),
                     signature_length: 0,
+                    states: ptr::null(),
+                    state_count: 0,
+                    forbid_in_place: false,
                 },
                 s,
                 1024,
@@ -750,6 +1021,9 @@ fn invalid_arguments() {
                     pinned_input_count: 1,
                     signature: ptr::null(),
                     signature_length: 0,
+                    states: ptr::null(),
+                    state_count: 0,
+                    forbid_in_place: false,
                 },
                 memory.ptr().cast(),
                 memory.len,
@@ -765,6 +1039,9 @@ fn invalid_arguments() {
                     pinned_input_count: 0,
                     signature: ptr::null(),
                     signature_length: 6,
+                    states: ptr::null(),
+                    state_count: 0,
+                    forbid_in_place: false,
                 },
                 s,
                 1024,
@@ -779,6 +1056,9 @@ fn invalid_arguments() {
                     pinned_input_count: 0,
                     signature: ptr::null(),
                     signature_length: 6,
+                    states: ptr::null(),
+                    state_count: 0,
+                    forbid_in_place: false,
                 },
                 memory.ptr().cast(),
                 memory.len,
@@ -794,6 +1074,9 @@ fn invalid_arguments() {
                     pinned_input_count: 0,
                     signature: c"decode".as_ptr(),
                     signature_length: usize::MAX,
+                    states: ptr::null(),
+                    state_count: 0,
+                    forbid_in_place: false,
                 },
                 memory.ptr().cast(),
                 memory.len,
