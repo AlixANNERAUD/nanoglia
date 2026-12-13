@@ -1,8 +1,10 @@
 """Write `.tflite` flatbuffers directly, with full control of every field.
 
-The models have one subgraph. Constant tensors get their own buffer, whose data
-starts on a 16-byte boundary of the file (as `force_align: 16` in the TFLite
-schema asks); every other tensor points at buffer 0, the empty buffer.
+A model has one subgraph, `main`, unless `add_subgraph` adds others (the
+decompositions of `STABLEHLO_COMPOSITE` operators). Constant tensors get their
+own buffer, whose data starts on a 16-byte boundary of the file (as
+`force_align: 16` in the TFLite schema asks); every other tensor points at
+buffer 0, the empty buffer.
 
 The schema classes come from the `schema_py_generated` module that the
 `ai_edge_litert` package ships.
@@ -22,9 +24,17 @@ from collections.abc import Sequence
 
 import flatbuffers
 import numpy as np
+from flatbuffers import flexbuffers
 from ai_edge_litert import schema_py_generated as schema
 
-__all__ = ["ModelBuilder", "schema", "tensor_type", "SCHEMA_VERSION", "FILE_IDENTIFIER"]
+__all__ = [
+    "ModelBuilder",
+    "schema",
+    "tensor_type",
+    "composite_options",
+    "SCHEMA_VERSION",
+    "FILE_IDENTIFIER",
+]
 
 SCHEMA_VERSION = 3
 FILE_IDENTIFIER = b"TFL3"
@@ -67,23 +77,61 @@ class _AlignedBufferT(schema.BufferT):
         return schema.BufferEnd(builder)
 
 
-def _options_type(options) -> int:
-    """The `BuiltinOptions` union tag of an options object (`Conv2DOptionsT`...)."""
+def _options_type(options, union=schema.BuiltinOptions) -> int:
+    """The union tag of an options object (`Conv2DOptionsT`...) in `union`."""
     name = type(options).__name__
     if not name.endswith("T"):
         raise TypeError(f"not an object-API options table: {name}")
-    return getattr(schema.BuiltinOptions, name[:-1])
+    return getattr(union, name[:-1])
+
+
+def composite_options(name: str, decomposition: int) -> schema.StableHLOCompositeOptionsT:
+    """The options of a `STABLEHLO_COMPOSITE` operator named `name` that runs subgraph
+    `decomposition`, with no attributes. LiteRT refuses a composite operator without
+    `composite_attributes`, so they are an empty FlexBuffers map."""
+    options = schema.StableHLOCompositeOptionsT()
+    options.name = name
+    options.decompositionSubgraphIndex = decomposition
+    options.compositeAttributes = list(flexbuffers.Dumps({}))
+    options.compositeAttributesFormat = schema.CustomOptionsFormat.FLEXBUFFERS
+    options.version = 1
+    return options
 
 
 class ModelBuilder:
-    """Accumulates tensors and operators of one subgraph, then serializes them."""
+    """Accumulates tensors and operators of the subgraphs of a model, then serializes them."""
 
     def __init__(self, description: str = "nanoglia oracle"):
         self.description = description
-        self._tensors: list[schema.TensorT] = []
         self._buffers: list[schema.BufferT] = [_AlignedBufferT()]  # buffer 0: empty
         self._opcodes: list[tuple[int, int]] = []
-        self._operators: list[schema.OperatorT] = []
+        self._subgraphs: list[schema.SubGraphT] = []
+        self.add_subgraph("main")
+
+    @property
+    def _tensors(self) -> list[schema.TensorT]:
+        return self._subgraphs[-1].tensors
+
+    @property
+    def _operators(self) -> list[schema.OperatorT]:
+        return self._subgraphs[-1].operators
+
+    def add_subgraph(self, name: str) -> int:
+        """Start a subgraph and return its index: the tensors and operators added next
+        belong to it. `set_io` gives its inputs and outputs once its tensors exist."""
+        subgraph = schema.SubGraphT()
+        subgraph.name = name
+        subgraph.tensors = []
+        subgraph.operators = []
+        subgraph.inputs = []
+        subgraph.outputs = []
+        self._subgraphs.append(subgraph)
+        return len(self._subgraphs) - 1
+
+    def set_io(self, inputs: Sequence[int], outputs: Sequence[int]) -> None:
+        """Set the inputs and outputs of the subgraph being built."""
+        self._subgraphs[-1].inputs = [int(i) for i in inputs]
+        self._subgraphs[-1].outputs = [int(o) for o in outputs]
 
     def add_tensor(
         self,
@@ -146,8 +194,10 @@ class ModelBuilder:
         options=None,
         *,
         version: int = 1,
+        options_2=None,
     ) -> int:
-        """Add a builtin operator; `options` is an object-API table (`AddOptionsT`...).
+        """Add a builtin operator; `options` is an object-API table (`AddOptionsT`...),
+        `options_2` one of `builtin_options_2` (`composite_options`).
 
         An input index of -1 marks an omitted optional input.
         """
@@ -161,17 +211,17 @@ class ModelBuilder:
         if options is not None:
             op.builtinOptionsType = _options_type(options)
             op.builtinOptions = options
+        if options_2 is not None:
+            op.builtinOptions2Type = _options_type(options_2, schema.BuiltinOptions2)
+            op.builtinOptions2 = options_2
         self._operators.append(op)
         return len(self._operators) - 1
 
     def build(self, inputs: Sequence[int], outputs: Sequence[int]) -> bytes:
-        """Serialize the model with the given subgraph inputs and outputs."""
-        subgraph = schema.SubGraphT()
-        subgraph.tensors = self._tensors
-        subgraph.inputs = [int(i) for i in inputs]
-        subgraph.outputs = [int(o) for o in outputs]
-        subgraph.operators = self._operators
-        subgraph.name = "main"
+        """Serialize the model with the given inputs and outputs of subgraph `main`."""
+        main = self._subgraphs[0]
+        main.inputs = [int(i) for i in inputs]
+        main.outputs = [int(o) for o in outputs]
 
         opcodes = []
         for code, version in self._opcodes:
@@ -184,7 +234,11 @@ class ModelBuilder:
         model = schema.ModelT()
         model.version = SCHEMA_VERSION
         model.operatorCodes = opcodes
-        model.subgraphs = [subgraph]
+        model.subgraphs = self._subgraphs
+        if len(self._subgraphs) > 1:
+            # A model of several subgraphs names its entry subgraph with a signature, as the
+            # converters write it: nanoglia loads such a model only through a signature.
+            model.signatureDefs = [self._signature(main)]
         model.description = self.description
         model.buffers = self._buffers
 
@@ -193,6 +247,27 @@ class ModelBuilder:
         out = bytes(builder.Output())
         _check_alignment(out)
         return out
+
+    @staticmethod
+    def _signature(main: schema.SubGraphT) -> schema.SignatureDefT:
+        """A signature `serving_default` for subgraph 0 that names its inputs and outputs
+        after their tensors."""
+
+        def maps(indices):
+            result = []
+            for index in indices:
+                tensor_map = schema.TensorMapT()
+                tensor_map.name = main.tensors[index].name
+                tensor_map.tensorIndex = index
+                result.append(tensor_map)
+            return result
+
+        signature = schema.SignatureDefT()
+        signature.signatureKey = "serving_default"
+        signature.subgraphIndex = 0
+        signature.inputs = maps(main.inputs)
+        signature.outputs = maps(main.outputs)
+        return signature
 
 
 def _check_alignment(model_bytes: bytes) -> None:
