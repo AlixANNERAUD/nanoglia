@@ -418,9 +418,10 @@ fn parameters_map_by_position() {
 #[test]
 fn a_constant_argument_stays_in_the_model() {
     // y = COMPOSITE(x, K), K given as the weight of `odml.rms_norm` is: the decomposition
-    // adds its two inputs.
-    let operators = [(ADD, &[0, 1][..], &[2][..])];
-    let decomposition = graph_with(&tensors(&["a", "w", "c"]), &[0, 1], &[2], &operators, &[]);
+    // computes a + NEG(w), which changes if its inputs are swapped.
+    let operators = [(NEG, &[1][..], &[2][..]), (ADD, &[0, 2], &[3])];
+    let names = ["a", "w", "n", "c"];
+    let decomposition = graph_with(&tensors(&names), &[0, 1], &[3], &operators, &[]);
     let operators = [(COMPOSITE, &[0, 1][..], &[2][..])];
     let entry = graph_with(
         &tensors(&["x", "k", "y"]),
@@ -429,9 +430,25 @@ fn a_constant_argument_stays_in_the_model() {
         &operators,
         &[(0, 1)],
     );
-    let operators = [(ADD, &[0, 1][..], &[2][..])];
-    let flat = graph_with(&tensors(&["x", "k", "y"]), &[0], &[2], &operators, &[]);
-    assert_models_agree(vec![entry, decomposition], flat, &[K]);
+    let operators = [(NEG, &[1][..], &[2][..]), (ADD, &[0, 2], &[3])];
+    let flat = graph_with(&tensors(&["x", "k", "n", "y"]), &[0], &[3], &operators, &[]);
+    assert_models_agree(vec![entry.clone(), decomposition.clone()], flat, &[K]);
+    let composite = Aligned::copy(&model_with(vec![entry, decomposition], &[K]));
+    let (output, _, _) = run(composite.bytes());
+    assert_eq!(output, [bits(&[-1.5, 1.75, -2.0, -4.0])]);
+}
+
+#[test]
+fn one_tensor_can_be_two_arguments() {
+    // y = COMPOSITE(x, x) = ABS(a) + b: two parameters for the same tensor of the caller.
+    let operators = [(ABS, &[0][..], &[2][..]), (ADD, &[2, 1], &[3])];
+    let names = ["a", "b", "m", "c"];
+    let decomposition = graph_with(&tensors(&names), &[0, 1], &[3], &operators, &[]);
+    let operators = [(COMPOSITE, &[0, 0][..], &[1][..])];
+    let entry = graph_with(&tensors(&["x", "y"]), &[0], &[1], &operators, &[(0, 1)]);
+    let operators = [(ABS, &[0][..], &[1][..]), (ADD, &[1, 0], &[2])];
+    let flat = graph_with(&tensors(&["x", "m", "y"]), &[0], &[2], &operators, &[]);
+    assert_models_agree(vec![entry, decomposition], flat, &[]);
 }
 
 #[test]
