@@ -471,9 +471,26 @@ mod tests {
     #[ignore = "checks all 2^32 inputs: run in release mode"]
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     fn sin_cos_match_glibc_everywhere() {
+        assert_eq!(sin_cos_glibc_mismatches(1), (1 << 32, 0));
+    }
+
+    /// The same comparison on one bit pattern in 65,521 (a prime, so that every exponent and
+    /// many mantissas are visited), fast enough for the normal test suite.
+    #[test]
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    fn sin_cos_match_glibc_sampled() {
+        let step = 65_521;
+        assert_eq!(sin_cos_glibc_mismatches(step), ((1 << 32) / step + 1, 0));
+    }
+
+    /// Compares `sinf` and `cosf` with the host C library on the bit patterns `0, step, 2 * step,
+    /// ...` below 2^32, on up to 8 threads. Returns the number of patterns visited and the number
+    /// of mismatches, and prints each mismatch.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    fn sin_cos_glibc_mismatches(step: u64) -> (u64, u64) {
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8)) as u64;
         let chunk = (1u64 << 32) / threads;
-        let (checked, mismatches) = std::thread::scope(|scope| {
+        std::thread::scope(|scope| {
             let workers: std::vec::Vec<_> = (0..threads)
                 .map(|t| {
                     scope.spawn(move || {
@@ -483,7 +500,10 @@ mod tests {
                             (t + 1) * chunk
                         };
                         let mut mismatches = 0u64;
-                        for bits in t * chunk..end {
+                        let mut visited = 0u64;
+                        let first = (t * chunk).div_ceil(step) * step;
+                        for bits in (first..end).step_by(step as usize) {
+                            visited += 1;
                             let x = f32::from_bits(bits as u32);
                             // SAFETY: plain C math functions.
                             let (s, c) = unsafe { (c_sinf(x), c_cosf(x)) };
@@ -496,7 +516,7 @@ mod tests {
                                 std::eprintln!("cosf({x:e}) bits {bits:#010x}");
                             }
                         }
-                        (end - t * chunk, mismatches)
+                        (visited, mismatches)
                     })
                 })
                 .collect();
@@ -504,9 +524,7 @@ mod tests {
                 .into_iter()
                 .map(|w| w.join().unwrap())
                 .fold((0, 0), |(a, b), (c, d)| (a + c, b + d))
-        });
-        assert_eq!(checked, 1 << 32);
-        assert_eq!(mismatches, 0);
+        })
     }
 
     #[test]
