@@ -110,6 +110,9 @@ then for each output, in turn):
   `MalformedModel` otherwise;
 - inlining adds at most 65,535 units to the graph (see below);
   `UnsupportedStructure` otherwise;
+- the tensor ids of the inlined graph, up to the end of this instance,
+  are at most 2,147,483,647 (`i32::MAX`, as tensor indices in the
+  model); `UnsupportedStructure` otherwise;
 - no input of the operator is omitted (`-1`); each input and output of
   the decomposition appears once in its lists, is not a constant nor a
   variable, and has the type, shape and quantization of the tensor of
