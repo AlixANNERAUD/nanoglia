@@ -1,7 +1,7 @@
 /*
  * Tests of the C API, from C: the golden keyword-spotting samples with nanoglia_compute() and
- * nanoglia_step(), cancellation, the exact buffer size, buffers too small, corrupted models and
- * invalid arguments.
+ * nanoglia_step(), cancellation, the exact buffer size, buffers too small, corrupted models,
+ * invalid arguments, and the states of a small language model.
  *
  *     nanoglia_test TESTDATA_DIRECTORY
  */
@@ -9,6 +9,8 @@
 #undef NDEBUG
 
 #include <assert.h>
+#include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +26,17 @@ static size_t model_length;
 static _Alignas(16) unsigned char memory[MEMORY_CAPACITY + 16];
 static _Alignas(16) unsigned char corrupted[MODEL_CAPACITY];
 static nanoglia_memory needs;
+
+#define LANGUAGE_MODEL_CAPACITY (192 * 1024)
+#define LANGUAGE_MEMORY_CAPACITY (320 * 1024)
+#define LANGUAGE_STEPS 16
+#define LANGUAGE_VOCABULARY 128
+#define LANGUAGE_CACHE_LENGTH 32
+#define LANGUAGE_CACHE_BYTES (LANGUAGE_CACHE_LENGTH * 2 * 8 * sizeof(float))
+
+static _Alignas(16) unsigned char language_model[LANGUAGE_MODEL_CAPACITY];
+static size_t language_model_length;
+static _Alignas(16) unsigned char language_memory[LANGUAGE_MEMORY_CAPACITY];
 
 static size_t read_file(const char *path, unsigned char *buffer, size_t capacity) {
     char full[1024];
@@ -349,6 +362,155 @@ static void names_a_signature(void) {
     assert(error.detail == NANOGLIA_DETAIL_NONE && nn == NULL);
 }
 
+/*
+ * The language model of testdata/language-model: inputs `tokens`, `input_pos`, four key/value
+ * caches (inputs 2 to 5) and `mask`; outputs `logits` and the four caches (outputs 1 to 4).
+ */
+static const nanoglia_state_pair caches[] = {{2, 1}, {3, 2}, {4, 3}, {5, 4}};
+#define CACHE_COUNT (sizeof caches / sizeof caches[0])
+
+/* Loads the language model with `options` in `language_memory`, after checking that the sizes
+ * fit; NULL with the error when either call fails. */
+static nanoglia *load_language_model(const nanoglia_load_options *options, size_t *memory_bytes,
+                                     nanoglia_error *error) {
+    nanoglia_memory sizes;
+    nanoglia_status status = nanoglia_memory_requirements_with_options(
+        language_model, language_model_length, options, memory, MEMORY_CAPACITY, &sizes, error);
+    if (status != NANOGLIA_STATUS_OK) {
+        return NULL;
+    }
+    assert(sizes.memory_bytes <= LANGUAGE_MEMORY_CAPACITY);
+    *memory_bytes = sizes.memory_bytes;
+    nanoglia *nn = NULL;
+    status = nanoglia_load_with_options(language_model, language_model_length, options, language_memory,
+                                        sizes.memory_bytes, &nn, error);
+    assert(status == error->status);
+    assert((status == NANOGLIA_STATUS_OK) == (nn != NULL));
+    return nn;
+}
+
+static void set_input(nanoglia *nn, size_t index, const void *bytes, size_t size) {
+    nanoglia_tensor input;
+    assert(nanoglia_input(nn, index, &input) == NANOGLIA_STATUS_OK);
+    assert(input.size == size);
+    memcpy(input.data, bytes, size);
+}
+
+/* Decodes greedily from token 1: each step writes the token, the position and the mask, never a
+ * cache, and gives the logits of golden data. */
+static void decodes_greedily(nanoglia *nn) {
+    static unsigned char expected[LANGUAGE_STEPS * LANGUAGE_VOCABULARY * sizeof(float)];
+    assert(read_file("language-model/greedy_logits.bin", expected, sizeof expected) == sizeof expected);
+    int32_t token = 1;
+    for (int32_t step = 0; step < LANGUAGE_STEPS; step++) {
+        float mask[LANGUAGE_CACHE_LENGTH];
+        for (int32_t i = 0; i < LANGUAGE_CACHE_LENGTH; i++) {
+            mask[i] = i <= step ? 0.0f : -(float)INFINITY;
+        }
+        set_input(nn, 0, &token, sizeof token);
+        set_input(nn, 1, &step, sizeof step);
+        set_input(nn, 6, mask, sizeof mask);
+        assert(nanoglia_compute(nn, NULL) == NANOGLIA_STATUS_OK);
+
+        nanoglia_tensor logits;
+        assert(nanoglia_output(nn, 0, &logits) == NANOGLIA_STATUS_OK);
+        assert(logits.size == LANGUAGE_VOCABULARY * sizeof(float));
+        assert(memcmp(logits.data, expected + (size_t)step * logits.size, logits.size) == 0);
+        /* The first largest logit. */
+        const float *scores = logits.data;
+        int32_t best = 0;
+        for (int32_t i = 1; i < LANGUAGE_VOCABULARY; i++) {
+            if (scores[i] > scores[best]) {
+                best = i;
+            }
+        }
+        token = best;
+    }
+}
+
+static void holds_states(void) {
+    size_t sizes[2];
+    for (int forbid = 0; forbid < 2; forbid++) {
+        nanoglia_load_options options = {0};
+        options.states = caches;
+        options.state_count = CACHE_COUNT;
+        options.forbid_in_place = forbid != 0;
+        nanoglia_error error;
+        nanoglia *nn = load_language_model(&options, &sizes[forbid], &error);
+        assert(nn != NULL);
+
+        assert(nanoglia_state_count(nn) == CACHE_COUNT);
+        for (size_t i = 0; i < CACHE_COUNT; i++) {
+            nanoglia_state state;
+            assert(nanoglia_state_info(nn, i, &state) == NANOGLIA_STATUS_OK);
+            assert(state.input == caches[i].input && state.output == caches[i].output);
+            assert(state.bytes == LANGUAGE_CACHE_BYTES);
+            /* DYNAMIC_UPDATE_SLICE writes a cache in place, unless the planner is forbidden to. */
+            assert(state.in_place == (forbid == 0));
+        }
+        nanoglia_state unused;
+        assert(nanoglia_state_info(nn, CACHE_COUNT, &unused) == NANOGLIA_STATUS_INVALID_ARGUMENT);
+        assert(nanoglia_state_info(nn, 0, NULL) == NANOGLIA_STATUS_INVALID_ARGUMENT);
+
+        /* The same logits in both modes, bit for bit. */
+        decodes_greedily(nn);
+        assert(nanoglia_release(nn) == NANOGLIA_STATUS_OK);
+    }
+    /* Without the in-place pairs, a context needs more memory. */
+    assert(sizes[1] > sizes[0]);
+
+    /* Without states. */
+    assert(nanoglia_state_count(NULL) == 0);
+    assert(nanoglia_state_info(NULL, 0, NULL) == NANOGLIA_STATUS_INVALID_ARGUMENT);
+    size_t unused_bytes;
+    nanoglia_error error;
+    nanoglia *nn = load_language_model(NULL, &unused_bytes, &error);
+    assert(nn != NULL && nanoglia_state_count(nn) == 0);
+    assert(nanoglia_release(nn) == NANOGLIA_STATUS_OK);
+}
+
+static void rejects_invalid_states(void) {
+    size_t unused;
+    nanoglia_error error;
+    nanoglia_load_options options = {0};
+    options.state_count = 1;
+
+    /* A null array with a count. */
+    assert(load_language_model(&options, &unused, &error) == NULL);
+    assert(error.status == NANOGLIA_STATUS_INVALID_ARGUMENT && error.detail == NANOGLIA_DETAIL_NONE);
+
+    /* An index that is not an input, or not an output. */
+    const nanoglia_state_pair beyond_inputs[] = {{7, 1}};
+    options.states = beyond_inputs;
+    assert(load_language_model(&options, &unused, &error) == NULL);
+    assert(error.status == NANOGLIA_STATUS_INVALID_ARGUMENT);
+    assert(error.detail == NANOGLIA_DETAIL_INDEX_OUT_OF_RANGE && error.index == 7);
+    const nanoglia_state_pair beyond_outputs[] = {{2, 5}};
+    options.states = beyond_outputs;
+    assert(load_language_model(&options, &unused, &error) == NULL);
+    assert(error.detail == NANOGLIA_DETAIL_INDEX_OUT_OF_RANGE && error.index == 5);
+
+    /* `tokens` is an int32 input and `logits` a float32 output: the second pair cannot hold a
+     * state. */
+    const nanoglia_state_pair mixed[] = {{2, 1}, {0, 0}};
+    options.states = mixed;
+    options.state_count = 2;
+    assert(load_language_model(&options, &unused, &error) == NULL);
+    assert(error.status == NANOGLIA_STATUS_INVALID_ARGUMENT);
+    assert(error.detail == NANOGLIA_DETAIL_INVALID_STATE && error.index == 1);
+
+    /* The loading refuses them as the sizes do. */
+    nanoglia *nn = NULL;
+    assert(nanoglia_load_with_options(language_model, language_model_length, &options, language_memory,
+                                      LANGUAGE_MEMORY_CAPACITY, &nn, &error) == NANOGLIA_STATUS_INVALID_ARGUMENT);
+    assert(error.detail == NANOGLIA_DETAIL_INVALID_STATE && error.index == 1 && nn == NULL);
+    options.states = NULL;
+    assert(nanoglia_load_with_options(language_model, language_model_length, &options, language_memory,
+                                      LANGUAGE_MEMORY_CAPACITY, &nn, &error) == NANOGLIA_STATUS_INVALID_ARGUMENT);
+    assert(error.detail == NANOGLIA_DETAIL_NONE && nn == NULL);
+    assert(strcmp(nanoglia_detail_description(NANOGLIA_DETAIL_INVALID_STATE), "invalid state") == 0);
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) {
         fprintf(stderr, "usage: %s TESTDATA_DIRECTORY\n", argv[0]);
@@ -356,12 +518,15 @@ int main(int argc, char **argv) {
     }
     testdata = argv[1];
     model_length = read_file("mlperf-tiny/kws_ref_model.tflite", model, sizeof model);
+    language_model_length = read_file("language-model/model.tflite", language_model, sizeof language_model);
 
     computes_memory_requirements();
     runs_the_golden_samples();
     cancels();
     keeps_pinned_inputs();
     names_a_signature();
+    holds_states();
+    rejects_invalid_states();
     needs_exactly_memory_bytes();
     rejects_corrupted_models();
     describes_tensors();
