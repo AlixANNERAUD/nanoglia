@@ -16,7 +16,7 @@ allocations is fixed:
 | `Graph::init_execution_context_in` (and `init_execution_context`) | 1 per context, kept until the context is dropped | `context_bytes()` |
 | `ExecutionContext::compute` (and `compute_with`) | none (an `Observer` may allocate on its own) | — |
 | `ExecutionContext::set_input`, `input_mut`, `output`, `output_by_name` | none | — |
-| `MemoryRequirements::compute_in` (and `compute`, `compute_with`, `compute_with_options`) | 1, freed before returning | the planner's working memory: 20 bytes per tensor of the model |
+| `MemoryRequirements::compute_in` (and `compute`, `compute_with`, `compute_with_options`) | 1, freed before returning | the planner's working memory: 20 bytes per tensor of the graph (the tensors of the entry subgraph, plus those of each inlined `STABLEHLO_COMPOSITE` decomposition) |
 | `ModelReport::check_in` (and `check`, `check_with`, `check_with_options`) | 1, freed before returning (the closure it calls may allocate on its own) | the planner's working memory, rounded up to 16 bytes, plus the largest prepared parameters of an operator: each kernel is prepared there in turn |
 
 The CMSIS-NN C code calls no `malloc`: `mise run no-malloc` checks that
@@ -212,8 +212,8 @@ The graph block, in this order (`crates/nanoglia/src/graph.rs`):
 5. the segments: for each run of consecutive operators of one
    subgraph, the index of its first operator in the graph and in the
    subgraph, and the index of the subgraph, 12 bytes per segment;
-6. the memory planner's working memory, 20 bytes per tensor: a lifetime
-   interval (16 bytes) and an ordering slot (4 bytes);
+6. the memory planner's working memory, 20 bytes per tensor of the
+   graph: a lifetime interval (16 bytes) and an ordering slot (4 bytes);
 7. the prepared parameters of each operator (multipliers, shifts,
    shapes, lookup tables), each rounded up to 16 bytes.
 
@@ -222,6 +222,16 @@ that the graph runs.
 
 The size of items 1 to 3 depends on the pointer width, so a 32-bit
 target needs a little less than a 64-bit host.
+
+A model with `STABLEHLO_COMPOSITE` operators runs the operators of their
+decomposition subgraphs, inlined at load
+([Supported operators](supported-operators.md#composite-operators)).
+Each call of a decomposition is an instance with tensors of its own, so
+items 1 to 3 and 6 count the operators and tensors of the inlined graph,
+and items 4 and 5 let an `Observer` find the code and the tensors of each
+operator. A model without composite operator has neither table: its
+graph block keeps the size it had before inlining existed. The constants
+of a decomposition stay in the model bytes, shared by all its instances.
 
 The context block holds the activation tensors, placed by a greedy
 planner (largest tensors first, each at the lowest offset that does not

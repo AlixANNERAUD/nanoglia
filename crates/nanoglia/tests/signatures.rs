@@ -9,10 +9,8 @@ use nanoglia::{
 
 mod signature_models;
 
-use signature_models::flatbuffer::{Field, s};
 use signature_models::{
-    ABS, ADD, COMPOSITE, Fields, NEG, graph, model, signature, signature_maps, subgraph,
-    two_signatures,
+    ABS, ADD, Fields, NEG, graph, model, signature, signature_maps, subgraph, two_signatures,
 };
 
 fn load<'m>(model: &'m [u8], options: LoadOptions<'_>) -> nanoglia::Result<Graph<'m, Global>> {
@@ -136,49 +134,6 @@ fn one_subgraph_keeps_its_tensor_names() {
     let graph = load(&bytes, LoadOptions::new().with_signature("serving_default")).unwrap();
     assert_eq!(graph.input(0).unwrap().name, "x");
     assert_eq!(compute(&graph), [1.0, 2.0, 3.0, 4.0]);
-}
-
-#[test]
-fn a_composite_operator_has_no_kernel() {
-    let composite = vec![
-        (0, s("odml.rms_norm")),
-        // The decomposition: subgraph 1.
-        (1, Field::I32(1)),
-    ];
-    let bytes = model(
-        vec![
-            subgraph(["x", "y"], COMPOSITE, Some(composite)),
-            subgraph(["a", "b"], ABS, None),
-        ],
-        vec![signature("decode", 0, "tokens", "logits")],
-    );
-    let unsupported = Error::unsupported(Detail::UnsupportedOp {
-        op_index: 0,
-        opcode: BuiltinOp::STABLEHLO_COMPOSITE.0,
-    });
-    assert_eq!(load(&bytes, LoadOptions::new()).unwrap_err(), unsupported);
-
-    let options = LoadOptions::new().with_signature("decode");
-    let mut opcodes = Vec::new();
-    let report = ModelReport::check_with_options(
-        &Registry::default(),
-        &[&bytes],
-        Encoding::Autodetect,
-        Target::Auto,
-        options,
-        Global,
-        |op| opcodes.push((op.opcode(), op.kernel().map(|_| ()))),
-    )
-    .unwrap();
-    assert_eq!(
-        opcodes,
-        [(
-            OpCode::Builtin(BuiltinOp::STABLEHLO_COMPOSITE),
-            Err(unsupported)
-        )]
-    );
-    assert_eq!((report.operators, report.unsupported), (1, 1));
-    assert_eq!(report.memory, Err(unsupported));
 }
 
 #[test]

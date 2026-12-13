@@ -1,0 +1,349 @@
+//! `STABLEHLO_COMPOSITE` operators, inlined at load: each is replaced by the operators of its
+//! decomposition subgraph. Every model that loads gives the same bits as the same operators
+//! written as one subgraph.
+#![cfg(feature = "float")]
+
+use nanoglia::core::allocator_api2::alloc::Global;
+use nanoglia::{
+    BuiltinOp, Detail, Encoding, Error, Graph, MemoryRequirements, ModelReport, Observer, OpCode,
+    OpInfo, Target,
+};
+
+#[allow(dead_code)]
+mod common;
+mod signature_models;
+
+use common::Aligned;
+use signature_models::{ABS, ADD, COMPOSITE, Fields, NEG, Tensor, graph_with, model_with};
+
+/// The constant of the decompositions, buffer 1.
+const K: [f32; 4] = [0.5, 0.25, -1.0, 8.0];
+
+/// `[4]` tensors with these names; the tensor named `k` is the constant [`K`].
+fn tensors<'a>(names: &[&'a str]) -> Vec<Tensor<'a>> {
+    let buffer = |name| u32::from(name == "k");
+    names
+        .iter()
+        .map(|&name| (name, &[4][..], buffer(name)))
+        .collect()
+}
+
+/// A decomposition `c = NEG(a) + K`.
+fn negate_add() -> Fields {
+    let operators = [(NEG, &[0][..], &[1][..]), (ADD, &[1, 2], &[3])];
+    graph_with(&tensors(&["a", "b", "k", "c"]), &[0], &[3], &operators, &[])
+}
+
+/// A subgraph `y = COMPOSITE(x)` calling `decomposition`.
+fn call(decomposition: i32) -> Fields {
+    let operators = [(COMPOSITE, &[0][..], &[1][..])];
+    graph_with(
+        &tensors(&["x", "y"]),
+        &[0],
+        &[1],
+        &operators,
+        &[(0, decomposition)],
+    )
+}
+
+/// A model of one subgraph of these tensors and operators, with the constant [`K`].
+fn flat(names: &[&str], output: i32, operators: &[signature_models::Operator]) -> Aligned {
+    let subgraph = graph_with(&tensors(names), &[0], &[output], operators, &[]);
+    Aligned::copy(&model_with(vec![subgraph], &[K]))
+}
+
+fn load(model: &[u8]) -> nanoglia::Result<Graph<'_, Global>> {
+    Graph::load_in(&[model], Encoding::Autodetect, Target::Auto, Global)
+}
+
+/// The operators of a graph, as an observer sees them: the operator code and the output bits.
+#[derive(Default)]
+struct Trace(Vec<(BuiltinOp, Vec<u32>)>);
+
+impl Observer for Trace {
+    fn after(&mut self, op: &OpInfo<'_>, result: &nanoglia::Result<()>) {
+        result.unwrap();
+        let OpCode::Builtin(code) = op.opcode().unwrap() else {
+            unreachable!()
+        };
+        self.0
+            .push((code, bits(op.output(0).unwrap().as_slice().unwrap())));
+    }
+}
+
+fn bits(values: &[f32]) -> Vec<u32> {
+    values.iter().map(|v| v.to_bits()).collect()
+}
+
+/// Runs `model` on `[-1, 2, -3, 4]`: the bits of the output, the trace and the kernel names.
+fn run(model: &[u8]) -> (Vec<u32>, Trace, Vec<&'static str>) {
+    let graph = load(model).unwrap();
+    let mut ctx = graph.init_execution_context_in(Global).unwrap();
+    ctx.set_input(0, bytemuck_f32(&[-1.0, 2.0, -3.0, 4.0]))
+        .unwrap();
+    let mut trace = Trace::default();
+    ctx.compute_with(&mut trace).unwrap();
+    let output = bits(ctx.output(0).unwrap().as_slice().unwrap());
+    let kernels = (0..graph.operator_count())
+        .map(|i| graph.kernel_name(i).unwrap())
+        .collect();
+    (output, trace, kernels)
+}
+
+fn bytemuck_f32(values: &[f32]) -> &[u8] {
+    // SAFETY: an `f32` slice is a valid byte slice of four times its length.
+    unsafe { core::slice::from_raw_parts(values.as_ptr().cast(), values.len() * 4) }
+}
+
+/// Checks that `composite` and `flat` give the same bits, the same operators and the same
+/// kernels, and that loading, sizing and checking agree on the memory.
+fn assert_same_as_flat(composite: &[u8], flat: &[u8]) {
+    let (output, trace, kernels) = run(composite);
+    let (flat_output, flat_trace, flat_kernels) = run(flat);
+    assert_eq!(output, flat_output);
+    assert_eq!(trace.0, flat_trace.0);
+    assert_eq!(kernels, flat_kernels);
+
+    let graph = load(composite).unwrap();
+    let needs =
+        MemoryRequirements::compute_in(&[composite], Encoding::Autodetect, Target::Auto, Global);
+    assert_eq!(needs, Ok(graph.memory_requirements()));
+    let (report, _) = report(composite);
+    assert_eq!(report.operators, graph.operator_count());
+    let memory = report.memory.unwrap().requirements();
+    assert_eq!(memory, graph.memory_requirements());
+}
+
+/// What the check reports for each operator: its index, subgraph, composite name, code and the
+/// tensor ids of its inputs (`u32::MAX` for an omitted one) and outputs.
+type Reported = (usize, usize, Option<String>, BuiltinOp, Vec<u32>, Vec<u32>);
+
+fn report(model: &[u8]) -> (ModelReport, Vec<Reported>) {
+    let mut ops = Vec::new();
+    let report =
+        ModelReport::check_in(&[model], Encoding::Autodetect, Target::Auto, Global, |op| {
+            let OpCode::Builtin(code) = op.opcode() else {
+                unreachable!()
+            };
+            let inputs = (0..op.input_count())
+                .map(|i| op.input(i).unwrap().map_or(u32::MAX, |desc| desc.index))
+                .collect();
+            let outputs = (0..op.output_count())
+                .map(|i| op.output(i).unwrap().index)
+                .collect();
+            let composite = op.composite().map(|options| options.name.to_owned());
+            ops.push((op.index(), op.subgraph(), composite, code, inputs, outputs));
+        })
+        .unwrap();
+    (report, ops)
+}
+
+#[test]
+fn a_composite_runs_its_decomposition() {
+    // y = NEG(ABS(x)) + K, the NEG and ADD in a composite.
+    let operators = [(ABS, &[0][..], &[1][..]), (COMPOSITE, &[1], &[2])];
+    let entry = graph_with(
+        &tensors(&["x", "h", "y"]),
+        &[0],
+        &[2],
+        &operators,
+        &[(1, 1)],
+    );
+    let composite = Aligned::copy(&model_with(vec![entry, negate_add()], &[K]));
+    let operators = [
+        (ABS, &[0][..], &[1][..]),
+        (NEG, &[1], &[2]),
+        (ADD, &[2, 3], &[4]),
+    ];
+    let flat = flat(&["x", "h", "b", "k", "y"], 4, &operators);
+    assert_same_as_flat(composite.bytes(), flat.bytes());
+    let (output, _, _) = run(composite.bytes());
+    assert_eq!(output, bits(&[-0.5, -1.75, -4.0, 4.0]));
+
+    // The tensors of the instance follow the three of the entry subgraph: `b` is 3 + 1, `k`
+    // 3 + 2; `a` and `c` stand for `h` (1) and `y` (2).
+    let name = Some("test.1".to_owned());
+    let (_, ops) = report(composite.bytes());
+    assert_eq!(
+        ops,
+        [
+            (0, 0, None, BuiltinOp::ABS, vec![0], vec![1]),
+            (1, 1, name.clone(), BuiltinOp::NEG, vec![1], vec![4]),
+            (2, 1, name, BuiltinOp::ADD, vec![4, 5], vec![2]),
+        ]
+    );
+}
+
+#[test]
+fn each_call_is_a_separate_instance() {
+    // y = NEG(NEG(x) + K) + K: two calls of the same decomposition.
+    let operators = [(COMPOSITE, &[0][..], &[1][..]), (COMPOSITE, &[1], &[2])];
+    let composites = [(0, 1), (1, 1)];
+    let entry = graph_with(
+        &tensors(&["x", "h", "y"]),
+        &[0],
+        &[2],
+        &operators,
+        &composites,
+    );
+    let composite = Aligned::copy(&model_with(vec![entry, negate_add()], &[K]));
+    let operators = [
+        (NEG, &[0][..], &[1][..]),
+        (ADD, &[1, 2], &[3]),
+        (NEG, &[3], &[4]),
+        (ADD, &[4, 2], &[5]),
+    ];
+    let flat = flat(&["x", "b1", "k", "h", "b2", "y"], 5, &operators);
+    assert_same_as_flat(composite.bytes(), flat.bytes());
+
+    // Instance 1 has the ids 3 to 6, instance 2 the ids 7 to 10: the intermediate `b` is 4,
+    // then 8; the constant is described once per instance, from the same model bytes.
+    let (_, ops) = report(composite.bytes());
+    let ids: Vec<_> = ops.iter().map(|op| (op.4.clone(), op.5.clone())).collect();
+    assert_eq!(
+        ids,
+        [
+            (vec![0], vec![4]),
+            (vec![4, 5], vec![1]),
+            (vec![1], vec![8]),
+            (vec![8, 9], vec![2]),
+        ]
+    );
+}
+
+#[test]
+fn a_composite_inside_a_decomposition_is_inlined_too() {
+    // Subgraph 1: c = ABS(COMPOSITE(a)), the composite calling subgraph 2.
+    let operators = [(COMPOSITE, &[0][..], &[1][..]), (ABS, &[1], &[2])];
+    let outer = graph_with(
+        &tensors(&["a", "b", "c"]),
+        &[0],
+        &[2],
+        &operators,
+        &[(0, 2)],
+    );
+    let composite = Aligned::copy(&model_with(vec![call(1), outer, negate_add()], &[K]));
+    let operators = [
+        (NEG, &[0][..], &[1][..]),
+        (ADD, &[1, 2], &[3]),
+        (ABS, &[3], &[4]),
+    ];
+    let flat = flat(&["x", "b", "k", "c", "y"], 4, &operators);
+    assert_same_as_flat(composite.bytes(), flat.bytes());
+
+    // The innermost composite names the operator; ABS follows the inner decomposition.
+    let (_, ops) = report(composite.bytes());
+    let names: Vec<_> = ops.iter().map(|op| (op.1, op.2.clone())).collect();
+    let (inner, outer) = (Some("test.2".to_owned()), Some("test.1".to_owned()));
+    assert_eq!(names, [(2, inner.clone()), (2, inner), (1, outer)]);
+}
+
+/// A chain of `depth` nested composites: subgraph `i` calls subgraph `i + 1`, the last one
+/// computes `NEG(a) + K`.
+fn chain(depth: usize) -> Vec<u8> {
+    let mut subgraphs: Vec<Fields> = (1..=depth).map(|i| call(i as i32)).collect();
+    subgraphs.push(negate_add());
+    model_with(subgraphs, &[K])
+}
+
+/// Checks that loading, sizing and checking `model` fail with `error`, the check at operator
+/// `index`.
+fn assert_refused(model: &[u8], error: Error, index: usize) {
+    let model = Aligned::copy(model);
+    let model = model.bytes();
+    assert_eq!(load(model).unwrap_err(), error);
+    let needs =
+        MemoryRequirements::compute_in(&[model], Encoding::Autodetect, Target::Auto, Global);
+    assert_eq!(needs, Err(error));
+    let (report, ops) = report(model);
+    assert_eq!(report.memory, Err(error));
+    let refused: Vec<_> = ops
+        .iter()
+        .filter(|op| op.3 == BuiltinOp::STABLEHLO_COMPOSITE)
+        .map(|op| op.0)
+        .collect();
+    assert_eq!(refused.first(), Some(&index));
+}
+
+fn malformed() -> Error {
+    Error::malformed(0)
+}
+
+fn unsupported() -> Error {
+    Error::unsupported(Detail::UnsupportedStructure)
+}
+
+#[test]
+fn nesting_is_limited_to_four_composites() {
+    let four = Aligned::copy(&chain(4));
+    let (output, _, _) = run(four.bytes());
+    assert_eq!(output, bits(&[1.5, -1.75, 2.0, 4.0]));
+    assert_refused(&chain(5), unsupported(), 0);
+}
+
+#[test]
+fn a_decomposition_that_calls_itself_is_malformed() {
+    // Subgraph 1 calls itself.
+    assert_refused(&model_with(vec![call(1), call(1)], &[]), malformed(), 0);
+    // Subgraph 1 calls 2, which calls 1.
+    let model = model_with(vec![call(1), call(2), call(1)], &[]);
+    assert_refused(&model, malformed(), 0);
+    // A decomposition calls the entry subgraph.
+    assert_refused(&model_with(vec![call(1), call(0)], &[]), malformed(), 0);
+}
+
+#[test]
+fn a_call_must_match_its_decomposition() {
+    let call_with = |inputs: &'static [i32]| {
+        let operators = [(COMPOSITE, inputs, &[1][..])];
+        graph_with(&tensors(&["x", "y"]), &[0], &[1], &operators, &[(0, 1)])
+    };
+    // Two inputs, one parameter.
+    let model = model_with(vec![call_with(&[0, 0]), negate_add()], &[K]);
+    assert_refused(&model, malformed(), 0);
+    // An omitted input.
+    let model = model_with(vec![call_with(&[-1]), negate_add()], &[K]);
+    assert_refused(&model, unsupported(), 0);
+
+    // One output, two results.
+    let operators = [(NEG, &[0][..], &[1][..]), (ABS, &[0], &[2])];
+    let two = graph_with(&tensors(&["a", "b", "c"]), &[0], &[1, 2], &operators, &[]);
+    assert_refused(&model_with(vec![call(1), two], &[]), malformed(), 0);
+
+    // A parameter of another shape.
+    let other = [("a", &[2, 2][..], 0), ("b", &[2, 2], 0)];
+    let other = graph_with(&other, &[0], &[1], &[(NEG, &[0], &[1])], &[]);
+    assert_refused(&model_with(vec![call(1), other], &[]), unsupported(), 0);
+
+    // A decomposition that passes its input through as its output.
+    let through = graph_with(&tensors(&["a"]), &[0], &[0], &[], &[]);
+    assert_refused(&model_with(vec![call(1), through], &[]), unsupported(), 0);
+}
+
+#[test]
+fn inlining_adds_at_most_65535_units() {
+    // Each call of the decomposition costs 1 + 1 operator + 1000 tensors = 1002 units: the
+    // budget holds 65 calls, and refuses the 66th.
+    let names: Vec<String> = (0..1000).map(|i| format!("t{i}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let decomposition = graph_with(&tensors(&names), &[0], &[1], &[(NEG, &[0], &[1])], &[]);
+
+    let calls = 100;
+    let entry_names: Vec<String> = (0..=calls).map(|i| format!("x{i}")).collect();
+    let entry_names: Vec<&str> = entry_names.iter().map(String::as_str).collect();
+    let entry_ids: Vec<[i32; 2]> = (0..calls as i32).map(|i| [i, i + 1]).collect();
+    let entry_ops: Vec<_> = entry_ids
+        .iter()
+        .map(|pair| (COMPOSITE, &pair[..1], &pair[1..]))
+        .collect();
+    let composites: Vec<(usize, i32)> = (0..calls).map(|i| (i, 1)).collect();
+    let entry = graph_with(
+        &tensors(&entry_names),
+        &[0],
+        &[calls as i32],
+        &entry_ops,
+        &composites,
+    );
+    let model = model_with(vec![entry, decomposition], &[]);
+    assert_refused(&model, unsupported(), 65);
+}

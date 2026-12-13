@@ -116,6 +116,57 @@ fn a_signature_keeps_one_allocation_per_graph_and_context() {
     assert_eq!(counting.live_bytes.load(Ordering::SeqCst), 0);
 }
 
+#[cfg(feature = "float")]
+#[test]
+fn a_composite_keeps_one_allocation_per_graph_and_context() {
+    use signature_models::{ABS, COMPOSITE, NEG, graph_with, model_with};
+
+    // y = ABS(COMPOSITE(x)), the composite computing NEG twice in its decomposition.
+    let entry = graph_with(
+        &[("x", &[4], 0), ("h", &[4], 0), ("y", &[4], 0)],
+        &[0],
+        &[2],
+        &[(COMPOSITE, &[0], &[1]), (ABS, &[1], &[2])],
+        &[(0, 1)],
+    );
+    let decomposition = graph_with(
+        &[("a", &[4], 0), ("b", &[4], 0), ("c", &[4], 0)],
+        &[0],
+        &[2],
+        &[(NEG, &[0], &[1]), (NEG, &[1], &[2])],
+        &[],
+    );
+    let model = common::Aligned::copy(&model_with(vec![entry, decomposition], &[]));
+    let counting = Counting::default();
+    let graph = Graph::load_in(
+        &[model.bytes()],
+        Encoding::Autodetect,
+        Target::Auto,
+        &counting,
+    )
+    .unwrap();
+    assert_eq!(graph.operator_count(), 3);
+    assert_eq!(counting.allocations.load(Ordering::SeqCst), 1);
+
+    let mut ctx = graph.init_execution_context_in(&counting).unwrap();
+    assert_eq!(counting.allocations.load(Ordering::SeqCst), 2);
+    ctx.input_mut(0)
+        .unwrap()
+        .as_mut_slice::<f32>()
+        .unwrap()
+        .copy_from_slice(&[-1.0, 2.0, -3.0, 4.0]);
+    ctx.compute().unwrap();
+    assert_eq!(
+        ctx.output(0).unwrap().as_slice::<f32>().unwrap(),
+        [1.0, 2.0, 3.0, 4.0]
+    );
+    assert_eq!(counting.allocations.load(Ordering::SeqCst), 2);
+
+    drop(ctx);
+    drop(graph);
+    assert_eq!(counting.live_bytes.load(Ordering::SeqCst), 0);
+}
+
 #[test]
 fn static_arena_without_heap() {
     let model = kws();

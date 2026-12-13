@@ -36,8 +36,9 @@ pub(crate) struct OpEntry<'k> {
     pub outputs: u16,
 }
 
-/// An instance of a subgraph in the graph (instance 0 is the entry subgraph). Its tensors have
-/// the ids from `base` to `base` plus the number of tensors of the subgraph.
+/// An instance of a subgraph in the inlined graph: the entry subgraph (instance 0), or the
+/// decomposition subgraph of a composite operator. Its tensors have the ids from `base` to
+/// `base` plus the number of tensors of the subgraph.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Instance {
     /// Index of the subgraph in the model.
@@ -397,7 +398,7 @@ impl<'m, A: Allocator> Graph<'m, A> {
             let Visit::Instance { subgraph, base } = visit else {
                 return Ok(());
             };
-            // A graph of one instance has no table of instances.
+            // A graph without composite operator has no table of instances.
             let instances = sections.instances.uninit(memory);
             if !instances.is_empty() {
                 instances
@@ -451,6 +452,7 @@ impl<'m, A: Allocator> Graph<'m, A> {
         inline::walk(model, entry, |visit| {
             let (index, scope, op, starts) = match visit {
                 Visit::Instance { .. } => return Ok(()),
+                Visit::Refused { error, .. } => return Err(error),
                 Visit::Operator {
                     index,
                     scope,
@@ -494,7 +496,7 @@ impl<'m, A: Allocator> Graph<'m, A> {
                 inputs: inputs as u16,
                 outputs: outputs as u16,
             });
-            // A graph of one instance has no table of segments.
+            // A graph without composite operator has no table of segments.
             let segments = sections.segments.uninit(memory);
             if starts && !segments.is_empty() {
                 segments
@@ -648,7 +650,8 @@ impl<'m, A: Allocator> Graph<'m, A> {
         self.arena_size
     }
 
-    /// Number of operators.
+    /// Number of operators, in the graph where each `STABLEHLO_COMPOSITE` operator is replaced
+    /// by the operators of its decomposition subgraph.
     pub fn operator_count(&self) -> usize {
         self.ops.len
     }
@@ -933,9 +936,10 @@ impl<'o> LoadOptions<'o> {
     ///   (code [`ErrorCode::UnsupportedOperation`]): name the signature to load.
     ///
     /// Loading fails with [`ErrorCode::NotFound`] (detail [`Detail::None`]) if no signature
-    /// has this key. If several signatures have it, the first one is loaded. The subgraphs that
-    /// the entry subgraph does not hold are not loaded: an operator that calls one, such as
-    /// `STABLEHLO_COMPOSITE`, has no kernel.
+    /// has this key. If several signatures have it, the first one is loaded. Each
+    /// `STABLEHLO_COMPOSITE` operator is replaced by the operators of its decomposition
+    /// subgraph, recursively; the other subgraphs are not loaded, and an operator that calls
+    /// one, such as `WHILE`, has no kernel.
     pub const fn with_signature(mut self, key: &'o str) -> Self {
         self.signature = Some(key);
         self
@@ -1340,6 +1344,7 @@ impl Sizing<'_> {
         let counts = inline::walk(opened.model, opened.entry, |visit| {
             let (index, scope, op) = match visit {
                 Visit::Instance { .. } => return Ok(()),
+                Visit::Refused { error, .. } => return Err(error),
                 Visit::Operator {
                     index, scope, op, ..
                 } => (index, scope, op),
@@ -1364,8 +1369,8 @@ impl Sizing<'_> {
         let ops = Section::new(&mut layout, counts.operators)?;
         let locations = Section::new(&mut layout, counts.tensors)?;
         let io = Section::new(&mut layout, io_total)?;
-        // When the entry subgraph is the only instance, it is also the only segment: the graph
-        // needs no table for them, and keeps the size it had before the tables existed.
+        // Without composite operator, the entry subgraph is the only instance and segment: the
+        // graph needs no table for them, and keeps the size it had before inlining existed.
         let tables = counts.instances > 1;
         let instances = Section::new(&mut layout, if tables { counts.instances } else { 0 })?;
         let segments = Section::new(&mut layout, if tables { counts.segments } else { 0 })?;
@@ -1442,6 +1447,7 @@ fn plan_activations(
     let counts = inline::walk(opened.model, opened.entry, |visit| {
         let (index, scope, op) = match visit {
             Visit::Instance { .. } => return Ok(()),
+            Visit::Refused { error, .. } => return Err(error),
             Visit::Operator {
                 index, scope, op, ..
             } => (index, scope, op),

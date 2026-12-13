@@ -46,9 +46,11 @@ Which kernels exist also depends on the Cargo features
 
 - One subgraph runs: the only subgraph of the model, or the entry
   subgraph of a signature (`LoadOptions::with_signature`; a model with
-  several subgraphs and one signature loads that signature). Operators
-  that call another subgraph, such as `STABLEHLO_COMPOSITE`, `WHILE` and
-  `IF`, have no kernel. No variable tensors, at most 16 inputs and 8
+  several subgraphs and one signature loads that signature).
+  `STABLEHLO_COMPOSITE` operators are replaced by the operators of their
+  decomposition subgraphs ([Composite operators](#composite-operators)).
+  Other operators that call a subgraph, such as `WHILE` and `IF`, have no
+  kernel. No variable tensors, at most 16 inputs and 8
   outputs per operator, static shapes of rank 6 at most. Element counts
   must fit an `i32`, as in TFLite.
 - Quantized activations are quantized per tensor, with a finite, positive
@@ -64,6 +66,52 @@ Which kernels exist also depends on the Cargo features
 - Constant buffers must be aligned for their element type in memory
   (`Detail::Misaligned` otherwise); a model placed on a 16-byte boundary
   meets this, see [Memory](memory.md#model-bytes).
+
+## Composite operators
+
+A `STABLEHLO_COMPOSITE` operator (builtin code 206) names an operation,
+such as `odml.rms_norm` or `odml.scaled_dot_product_attention` in models
+exported with litert-torch, and calls its decomposition subgraph: the
+inputs of the subgraph receive the inputs of the operator in order, and
+its outputs give the outputs of the operator. LiteRT's reference kernel
+runs this subgraph. nanoglia replaces the operator by the operators of
+the subgraph when it loads the model, recursively, and runs them with
+the kernels of the table below. The result is the same as LiteRT's: the
+same operators in the same order. No kernel is selected by the name of
+the composite, and the attributes of the operator are not read (the
+reference kernel does not read them either).
+
+Each call is a separate instance: the tensors of the decomposition get
+new indices in the graph, after those of the entry subgraph (the memory
+planner reuses their memory as for any tensor), and its constants are
+read from the model bytes, never copied. `OperatorReport::composite`
+names the innermost composite an operator comes from, and
+`nanoglia check` shows it as `MUL v1 in odml.rms_norm`. Operator
+indices (`OperatorReport::index`, `OpInfo::index`,
+`Graph::kernel_name`, `Detail::UnsupportedOp`) count the operators of
+the inlined graph in execution order.
+
+Conditions, checked when the model loads:
+
+- at most 4 nested composite operators (a composite operator of the
+  entry subgraph is at depth 1); `UnsupportedStructure` otherwise;
+- a decomposition does not call itself, directly or through other
+  decompositions, nor the entry subgraph; `MalformedModel` otherwise;
+- the decomposition has as many inputs and outputs as the operator,
+  which has at most 16 inputs and 8 outputs; `MalformedModel` for
+  different counts, `UnsupportedStructure` above the limits;
+- each input and output of the decomposition appears once in its lists,
+  is not a constant nor a variable, and has the type, shape and
+  quantization of the tensor of the operator at the same position; no
+  input of the operator is omitted; `UnsupportedStructure` otherwise;
+- inlining adds at most 65535 units to the graph: each instance counts
+  1, plus the operators and the tensors of its subgraph;
+  `UnsupportedStructure` otherwise. This bounds the work and the memory
+  of loading a model whose decompositions call each other many times.
+
+`ModelReport` reports a composite operator that does not meet these
+conditions as an operator without a kernel, with the reason, and skips
+its decomposition.
 
 ## Matrix
 

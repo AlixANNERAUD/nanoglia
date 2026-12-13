@@ -330,7 +330,7 @@ fn wrong_arguments_and_unreadable_files_exit_with_2() {
 }
 
 /// A model with two subgraphs, each the entry of a signature: `decode` runs a
-/// `STABLEHLO_COMPOSITE` that calls subgraph 1, `prefill` runs `NEG`. The signature of
+/// `STABLEHLO_COMPOSITE` whose decomposition is subgraph 1, `prefill` runs `NEG`. The signature of
 /// `prefill` gives its input an empty name: the input keeps the name of its tensor.
 fn two_signatures() -> PathBuf {
     use flatbuffer::{Field, Value, finish, id, ints, s, table, tables};
@@ -433,16 +433,16 @@ fn signatures_are_listed_and_checked() {
     assert!(stdout.contains("DOES NOT RUN: unsupported structure: several subgraphs"));
     assert!(stdout.contains("--signature"));
 
-    // The composite operator of `decode` has no kernel.
+    // The composite operator of `decode` runs the NEG of its decomposition.
     let (status, stdout, _) = nanoglia(&["check", model, "--signature", "decode"]);
-    assert_eq!(status, 1);
+    assert_eq!(status, 0, "{stdout}");
     assert!(
         stdout.contains("signature decode (checked): subgraph 0"),
         "{stdout}"
     );
     assert!(stdout.contains(prefill), "{stdout}");
-    assert!(stdout.contains("STABLEHLO_COMPOSITE v1"), "{stdout}");
-    assert!(stdout.contains("DOES NOT RUN: 1 of 1 operators has no kernel"));
+    assert!(stdout.contains(" NEG v1 "), "{stdout}");
+    assert!(stdout.contains("RUNS: 1 of 1 operators have a kernel."));
 
     let (status, stdout, _) = nanoglia(&["check", model, "--signature=prefill"]);
     assert_eq!(status, 0, "{stdout}");

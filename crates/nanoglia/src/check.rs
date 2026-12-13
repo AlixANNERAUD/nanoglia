@@ -5,7 +5,9 @@ use crate::inline::{self, Scope, Visit};
 use crate::{Encoding, LoadOptions, MemoryBreakdown, Registry, Target};
 use core::alloc::Layout;
 use nanoglia_core::backend::{BackendKind, KernelPlan};
-use nanoglia_core::{ALIGN, Allocator, Block, Detail, Error, OpCode, Result, TensorDesc, align_up};
+use nanoglia_core::{
+    ALIGN, Allocator, Block, CompositeOptions, Detail, Error, OpCode, Result, TensorDesc, align_up,
+};
 use nanoglia_tflite::OperatorHeader;
 
 /// The kernel selected for an operator, in an [`OperatorReport`].
@@ -31,6 +33,11 @@ pub struct SelectedKernel {
 ///
 /// It borrows the model bytes (`'a`), not the check: the operator code and the tensor
 /// descriptions it returns can be kept after the closure returns.
+///
+/// The operators are those of the graph that loading builds: each `STABLEHLO_COMPOSITE`
+/// operator is replaced by the operators of its decomposition subgraph
+/// ([`Self::composite`] names it), and a composite operator that cannot be replaced is
+/// reported as an operator without a kernel.
 #[derive(Clone, Copy)]
 pub struct OperatorReport<'a> {
     scope: Scope<'a>,
@@ -43,6 +50,7 @@ impl core::fmt::Debug for OperatorReport<'_> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("OperatorReport")
             .field("index", &self.index)
+            .field("composite", &self.composite().map(|options| options.name))
             .field("opcode", &self.header.code)
             .field("version", &self.header.version)
             .field("kernel", &self.kernel)
@@ -51,9 +59,25 @@ impl core::fmt::Debug for OperatorReport<'_> {
 }
 
 impl<'a> OperatorReport<'a> {
-    /// Index of the operator in the graph (execution order).
+    /// Index of the operator in the graph (execution order), as in
+    /// [`Graph::kernel_name`](crate::Graph::kernel_name). The operators of a decomposition take
+    /// the indices from the place of their composite operator, and the operators after it
+    /// follow them.
     pub fn index(&self) -> usize {
         self.index
+    }
+
+    /// Index of the subgraph of the model that holds the operator: the entry subgraph, or the
+    /// decomposition subgraph it was inlined from.
+    pub fn subgraph(&self) -> usize {
+        self.scope.subgraph_index()
+    }
+
+    /// The options of the innermost `STABLEHLO_COMPOSITE` operator whose decomposition holds
+    /// this operator, such as the name `odml.rms_norm`; `None` for an operator of the entry
+    /// subgraph.
+    pub fn composite(&self) -> Option<CompositeOptions<'a>> {
+        self.scope.composite()
     }
 
     /// The operator code. [`BuiltinOp::name`](nanoglia_core::BuiltinOp::name) gives the name of
@@ -78,7 +102,9 @@ impl<'a> OperatorReport<'a> {
     }
 
     /// Description of input `i` (type, shape, quantization, constant data); `None` for an omitted
-    /// optional input.
+    /// optional input. Its index is its tensor id in the graph: the tensors of the entry
+    /// subgraph keep their indices, and an input or output of a decomposition subgraph is the
+    /// tensor of the composite operator.
     ///
     /// # Errors
     ///
@@ -171,7 +197,8 @@ impl<'a> OperatorReport<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct ModelReport {
-    /// Number of operators of the model.
+    /// Number of operators of the model, as [`Graph::operator_count`](crate::Graph::operator_count)
+    /// counts them, with one for each composite operator that cannot be inlined.
     pub operators: usize,
     /// Number of operators without a kernel: those whose [`OperatorReport::kernel`] is an error.
     pub unsupported: usize,
@@ -295,6 +322,12 @@ impl ModelReport {
         let counts = inline::walk(opened.model, opened.entry, |step| {
             let (index, scope, op, kernel) = match step {
                 Visit::Instance { .. } => return Ok(()),
+                Visit::Refused {
+                    index,
+                    scope,
+                    op,
+                    error,
+                } => (index, scope, op, Err(error)),
                 Visit::Operator {
                     index, scope, op, ..
                 } => {
