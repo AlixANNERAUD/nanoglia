@@ -749,3 +749,189 @@ fn a_reader_that_closes_the_pipe_is_not_an_error() {
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty());
 }
+
+const LANGUAGE_MODEL: &str = "testdata/language-model/model.tflite";
+
+/// The text of the line of the memory table that gives the states.
+fn states_line(stdout: &str) -> &str {
+    stdout
+        .lines()
+        .find(|line| line.starts_with("  states in context "))
+        .unwrap_or_else(|| panic!("no line for the states:\n{stdout}"))
+}
+
+#[test]
+fn states_are_paired_by_name_and_held_in_place() {
+    let model = repo(LANGUAGE_MODEL);
+    let model = model.to_str().unwrap();
+
+    // Without the option, the output has no line for the states.
+    let (status, stdout, stderr) = nanoglia(&["check", model]);
+    assert_eq!((status, stderr.as_str()), (0, ""));
+    assert!(!stdout.contains("states in context"), "{stdout}");
+    assert!(
+        stdout.contains("  execution context      21008  "),
+        "{stdout}"
+    );
+    let (_, json) = check_json(LANGUAGE_MODEL, &[]);
+    assert_eq!(json["states"], Value::Null);
+    assert_eq!(json["without_in_place"], false);
+    assert_eq!(json["memory"]["state_bytes"], 0);
+    assert_eq!(json["memory"]["copied_state_bytes"], 0);
+
+    // The four caches are inputs and outputs of the signature `decode`: 8192 bytes, updated in
+    // place by DYNAMIC_UPDATE_SLICE, so no copy and the context is as large as without states.
+    let (status, stdout, stderr) = nanoglia(&["check", model, "--states", "auto"]);
+    assert_eq!((status, stderr.as_str()), (0, ""));
+    assert_eq!(
+        states_line(&stdout),
+        "  states in context       8192  4 states, all in place, 0 bytes copied after each inference"
+    );
+    assert!(
+        stdout.contains("  execution context      21008  "),
+        "{stdout}"
+    );
+    assert!(stdout.contains("RUNS: 157 of 157 operators have a kernel."));
+
+    // One name, in the form with an equal sign too.
+    let (status, stdout, _) = nanoglia(&["check", model, "--states=kv_cache_k_0"]);
+    assert_eq!(status, 0, "{stdout}");
+    assert_eq!(
+        states_line(&stdout),
+        "  states in context       2048  1 state, all in place, 0 bytes copied after each inference"
+    );
+    let (_, json) = check_json(LANGUAGE_MODEL, &["--states", "kv_cache_v_1, kv_cache_k_0"]);
+    assert_eq!(
+        json["states"],
+        serde_json::json!([
+            {"input": "kv_cache_v_1", "output": "kv_cache_v_1", "input_index": 5, "output_index": 4},
+            {"input": "kv_cache_k_0", "output": "kv_cache_k_0", "input_index": 2, "output_index": 1},
+        ])
+    );
+    assert_eq!(json["memory"]["state_bytes"], 4096);
+
+    let (status, json) = check_json(LANGUAGE_MODEL, &["--states", "auto"]);
+    assert_eq!(status, 0);
+    assert_eq!(json["states"].as_array().unwrap().len(), 4);
+    assert_eq!(json["states"][0]["input"], "kv_cache_k_0");
+    assert_eq!(json["states"][0]["input_index"], 2);
+    assert_eq!(json["states"][0]["output_index"], 1);
+    assert_eq!(json["memory"]["state_bytes"], 8192);
+    assert_eq!(json["memory"]["copied_state_bytes"], 0);
+    assert_eq!(json["memory"]["context_bytes"], 21008);
+}
+
+#[test]
+fn without_in_place_copies_the_states() {
+    let model = repo(LANGUAGE_MODEL);
+    let model = model.to_str().unwrap();
+    let (status, stdout, stderr) =
+        nanoglia(&["check", model, "--states", "auto", "--without-in-place"]);
+    assert_eq!((status, stderr.as_str()), (0, ""));
+    assert!(stdout.contains("; without in-place pairs\n"), "{stdout}");
+    assert_eq!(
+        states_line(&stdout),
+        "  states in context       8192  4 states, all copied, 8192 bytes copied after each inference"
+    );
+    assert!(
+        stdout.contains("  execution context      29280  "),
+        "{stdout}"
+    );
+
+    let (status, json) = check_json(LANGUAGE_MODEL, &["--without-in-place", "--states", "auto"]);
+    assert_eq!(status, 0);
+    assert_eq!(json["without_in_place"], true);
+    assert_eq!(json["memory"]["state_bytes"], 8192);
+    assert_eq!(json["memory"]["copied_state_bytes"], 8192);
+    assert_eq!(json["memory"]["context_bytes"], 29280);
+
+    // Without states, the option only changes the other in-place pairs: nothing is copied.
+    let (_, json) = check_json(LANGUAGE_MODEL, &["--without-in-place"]);
+    assert_eq!(json["memory"]["copied_state_bytes"], 0);
+    assert!(json["memory"]["context_bytes"].as_u64().unwrap() > 21008);
+}
+
+#[test]
+fn a_name_that_is_not_an_input_and_an_output_exits_with_2() {
+    let model = repo(LANGUAGE_MODEL);
+    let model = model.to_str().unwrap();
+    for (name, role) in [("nope", "input"), ("tokens", "output"), ("logits", "input")] {
+        let (status, stdout, stderr) = nanoglia(&["check", model, "--states", name]);
+        assert_eq!((status, stdout.as_str()), (2, ""), "{name}");
+        assert!(
+            stderr.ends_with(&format!(
+                ": no graph {role} named `{name}` to hold as a state\n"
+            )),
+            "{stderr}"
+        );
+    }
+    // A list is refused as a whole.
+    let (status, _, stderr) = nanoglia(&["check", model, "--states", "kv_cache_k_0,nope"]);
+    assert_eq!(status, 2);
+    assert!(stderr.contains("`nope`"), "{stderr}");
+    for list in ["", "kv_cache_k_0,"] {
+        let (status, _, stderr) = nanoglia(&["check", model, "--states", list]);
+        assert_eq!(status, 2, "{list:?}");
+        assert!(stderr.contains("invalid list of states"), "{stderr}");
+    }
+}
+
+#[test]
+fn auto_without_a_pair_declares_no_state() {
+    let model = repo(KWS);
+    let model = model.to_str().unwrap();
+    let (status, stdout, _) = nanoglia(&["check", model, "--states", "auto"]);
+    assert_eq!(status, 0, "{stdout}");
+    assert_eq!(
+        states_line(&stdout),
+        "  states in context          0  none: no graph input has the name of a graph output"
+    );
+    let (_, json) = check_json(KWS, &["--states", "auto"]);
+    assert_eq!(json["states"], serde_json::json!([]));
+}
+
+#[test]
+fn a_pair_that_cannot_hold_a_state_is_an_error_with_its_names() {
+    use signature_models::{ADD, graph_with, model};
+    // Two inputs and one output have the name `cache`: `auto` pairs the output with both
+    // inputs, and a tensor cannot be in two states.
+    let path = write_model(
+        "states-twice.tflite",
+        &model(
+            vec![graph_with(
+                &[("cache", &[4], 0), ("cache", &[4], 0), ("cache", &[4], 0)],
+                &[0, 1],
+                &[2],
+                &[(ADD, &[0, 1], &[2])],
+                &[],
+            )],
+            vec![],
+        ),
+    );
+    let model = path.to_str().unwrap();
+    let (status, stdout, stderr) = nanoglia(&["check", model, "--states", "auto"]);
+    assert_eq!((status, stderr.as_str()), (1, ""));
+    assert!(
+        stdout.contains("DOES NOT RUN: input `cache` and output `cache` cannot hold one state: "),
+        "{stdout}"
+    );
+    let (status, json) = check_json(model, &["--states", "auto"]);
+    assert_eq!(status, 1);
+    assert_eq!(json["runs"], false);
+    assert_eq!(json["error"]["code"], "invalid-argument");
+    assert!(
+        json["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("input `cache` and output `cache` cannot hold one state")
+    );
+    assert_eq!(json["states"].as_array().unwrap().len(), 2);
+    // A list takes the first input and the first output of the name: one state, which holds.
+    let (status, json) = check_json(model, &["--states", "cache"]);
+    assert_eq!(status, 0);
+    assert_eq!(json["states"].as_array().unwrap().len(), 1);
+    assert_eq!(json["memory"]["state_bytes"], 16);
+    // Without the option, the model runs.
+    let (status, _) = check_json(model, &[]);
+    assert_eq!(status, 0);
+}
