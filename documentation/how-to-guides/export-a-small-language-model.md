@@ -11,7 +11,7 @@ The recipe was checked with stories260K, a model of 260 thousand
 parameters trained on the TinyStories data set: nanoglia gives the
 logits of LiteRT's reference kernels bit for bit over 32 greedy steps
 (steps 2 to 5 of this guide, on an x86_64 Linux computer on 2026-12-13,
-at commit `COMMIT`). The model of the golden case
+at commit `4363391`). The model of the golden case
 `testdata/language-model` comes from the same recipe with random
 weights. The golden case also passes on the emulated Cortex-M4F, M33,
 M0+ and riscv32imc cores of `mise run test-emulated`, but no board has
@@ -175,7 +175,9 @@ starts a text.
 For step 4, pin the cache inputs (`LoadOptions::with_pinned_inputs`):
 their contents then stay in the execution context from one step to the
 next, and the application copies only the row that the step wrote. This
-is the loop of `crates/nanoglia/tests/language_model.rs`, shortened:
+is the loop of `crates/nanoglia/tests/language_model.rs`, shortened. It
+loads with `Global`, which needs the `alloc` feature of nanoglia
+(`nanoglia = { version = "...", features = ["alloc"] }`):
 
 ```rust
 use nanoglia::core::allocator_api2::alloc::Global;
