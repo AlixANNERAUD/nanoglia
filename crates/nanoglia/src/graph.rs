@@ -398,11 +398,15 @@ impl<'m, A: Allocator> Graph<'m, A> {
                 return Ok(());
             };
             // A graph of one instance has no table of instances.
-            if let Some(slot) = sections.instances.uninit(memory).get_mut(instance) {
-                slot.write(Instance {
-                    subgraph: subgraph as u32,
-                    base,
-                });
+            let instances = sections.instances.uninit(memory);
+            if !instances.is_empty() {
+                instances
+                    .get_mut(instance)
+                    .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?
+                    .write(Instance {
+                        subgraph: subgraph as u32,
+                        base,
+                    });
             }
             instance += 1;
             let subgraph = model.subgraph(subgraph)?;
@@ -418,7 +422,9 @@ impl<'m, A: Allocator> Graph<'m, A> {
                     }
                 } else {
                     let (intervals, _) = sections.working_memory(memory);
-                    let iv = intervals[id as usize];
+                    let iv = *intervals
+                        .get(id as usize)
+                        .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?;
                     if iv.first == u32::MAX {
                         Location::Unused
                     } else {
@@ -428,7 +434,12 @@ impl<'m, A: Allocator> Graph<'m, A> {
                         }
                     }
                 };
-                sections.locations.uninit(memory)[id as usize].write(location);
+                sections
+                    .locations
+                    .uninit(memory)
+                    .get_mut(id as usize)
+                    .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?
+                    .write(location);
             }
             Ok(())
         })?;
@@ -484,12 +495,16 @@ impl<'m, A: Allocator> Graph<'m, A> {
                 outputs: outputs as u16,
             });
             // A graph of one instance has no table of segments.
-            if starts && let Some(slot) = sections.segments.uninit(memory).get_mut(segment) {
-                slot.write(Segment {
-                    start: index as u32,
-                    op: op as u32,
-                    subgraph: scope.subgraph_index() as u32,
-                });
+            let segments = sections.segments.uninit(memory);
+            if starts && !segments.is_empty() {
+                segments
+                    .get_mut(segment)
+                    .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?
+                    .write(Segment {
+                        start: index as u32,
+                        op: op as u32,
+                        subgraph: scope.subgraph_index() as u32,
+                    });
                 segment += 1;
             }
             persist_offset = align_up(persist_len)
