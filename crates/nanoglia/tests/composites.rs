@@ -355,41 +355,43 @@ fn inlining_adds_at_most_65535_units() {
     assert_refused(&model, unsupported(), 65);
 }
 
-/// Runs `composite` and `flat`, models of no constant, as [`assert_same_as_flat`].
+/// Builds the models of the subgraphs `composite` and of the subgraph `flat`, with the
+/// constants `constants`, and checks them as [`assert_same_as_flat`].
 fn assert_models_agree(composite: Vec<Fields>, flat: Fields, constants: &[[f32; 4]]) {
     let composite = Aligned::copy(&model_with(composite, constants));
     let flat = Aligned::copy(&model_with(vec![flat], constants));
     assert_same_as_flat(composite.bytes(), flat.bytes());
 }
 
-/// A decomposition of inputs `[a, b]` and outputs `[NEG(b), ABS(a)]`, whose parameters are not
-/// in the order of its tensors: `a` is tensor 3, `b` tensor 1, the outputs tensors 0 and 2.
+/// A decomposition of inputs `[a, b]` and outputs `[ABS(a), NEG(b)]`, whose parameters are not
+/// in the order of its tensors: `a` is tensor 3, `b` tensor 1, the outputs tensors 2 and 0. It
+/// computes `NEG(b)` first.
 fn swap() -> Fields {
     let operators = [(NEG, &[1][..], &[0][..]), (ABS, &[3], &[2])];
     let names = ["nb", "b", "aa", "a"];
-    graph_with(&tensors(&names), &[3, 1], &[0, 2], &operators, &[])
+    graph_with(&tensors(&names), &[3, 1], &[2, 0], &operators, &[])
 }
 
 #[test]
 fn parameters_map_by_position() {
-    // h = NEG(x); (p, q) = COMPOSITE(x, h) = (NEG(h), ABS(x)).
+    // h = NEG(x); (p, q) = COMPOSITE(x, h) = (ABS(x), NEG(h)), NEG first.
     let names = ["x", "h", "p", "q"];
     let operators = [(NEG, &[0][..], &[1][..]), (COMPOSITE, &[0, 1], &[2, 3])];
     let entry = graph_with(&tensors(&names), &[0], &[2, 3], &operators, &[(1, 1)]);
     let operators = [
         (NEG, &[0][..], &[1][..]),
-        (NEG, &[1], &[2]),
-        (ABS, &[0], &[3]),
+        (NEG, &[1], &[3]),
+        (ABS, &[0], &[2]),
     ];
     let flat = graph_with(&tensors(&names), &[0], &[2, 3], &operators, &[]);
     assert_models_agree(vec![entry.clone(), swap()], flat, &[]);
     let composite = Aligned::copy(&model_with(vec![entry, swap()], &[]));
     let (output, _, _) = run(composite.bytes());
-    let expected = [bits(&[-1.0, 2.0, -3.0, 4.0]), bits(&[1.0, 2.0, 3.0, 4.0])];
+    let expected = [bits(&[1.0, 2.0, 3.0, 4.0]), bits(&[-1.0, 2.0, -3.0, 4.0])];
     assert_eq!(output, expected);
 
     // Subgraph 1 calls subgraph 2 with its inputs and outputs swapped: (d, c) = COMPOSITE(b, a)
-    // = (NEG(a), ABS(b)), so (p, q) = (c, d) = (ABS(h), NEG(x)).
+    // = (ABS(b), NEG(a)), so (p, q) = (c, d) = (NEG(x), ABS(h)), NEG first.
     let operators = [(COMPOSITE, &[1, 0][..], &[3, 2][..])];
     let middle = graph_with(
         &tensors(&["a", "b", "c", "d"]),
@@ -402,14 +404,14 @@ fn parameters_map_by_position() {
     let entry = graph_with(&tensors(&names), &[0], &[2, 3], &operators, &[(1, 1)]);
     let operators = [
         (NEG, &[0][..], &[1][..]),
-        (NEG, &[0], &[3]),
-        (ABS, &[1], &[2]),
+        (NEG, &[0], &[2]),
+        (ABS, &[1], &[3]),
     ];
     let flat = graph_with(&tensors(&names), &[0], &[2, 3], &operators, &[]);
     assert_models_agree(vec![entry.clone(), middle.clone(), swap()], flat, &[]);
     let composite = Aligned::copy(&model_with(vec![entry, middle, swap()], &[]));
     let (output, _, _) = run(composite.bytes());
-    let expected = [bits(&[1.0, 2.0, 3.0, 4.0]), bits(&[1.0, -2.0, 3.0, -4.0])];
+    let expected = [bits(&[1.0, -2.0, 3.0, -4.0]), bits(&[1.0, 2.0, 3.0, 4.0])];
     assert_eq!(output, expected);
 }
 
