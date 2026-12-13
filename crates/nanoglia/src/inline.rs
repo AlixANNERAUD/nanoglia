@@ -342,7 +342,8 @@ fn enter<'m>(
             let t = tensor_index(parameter, callee.tensor_count())?.ok_or_else(malformed)?;
             let uses = position_count(callee.inputs(), t) + position_count(callee.outputs(), t);
             let argument = scope.tensor(argument)?.ok_or_else(unsupported)?;
-            let parameter = callee.tensor(t)?;
+            // `base + t` fits in an `i32`: checked above.
+            let parameter = tensor_with_id(&callee, t, base + t as u32)?;
             if uses != 1
                 || parameter.is_constant()
                 || callee.tensor_is_variable(t)?
