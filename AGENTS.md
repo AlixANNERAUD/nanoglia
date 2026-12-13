@@ -173,6 +173,8 @@ number.
 ## Conventions
 
 - Rust 2024, MSRV 1.85, `cargo fmt`; English code and documentation; document public items.
+  Do not use features or APIs newer than Rust 1.85 in the libraries and the command line tool
+  (for example `let` chains, `is_multiple_of`, `as_chunks`): `mise run msrv` checks it.
 - Commit messages and PR titles follow Conventional Commits (`feat:`, `fix:`, `perf:`,
   `refactor:`, `docs:`, `test:`, `build:`, `ci:`, `chore:`), with a body explaining the why.
 - No AI attribution: no `Co-Authored-By` trailers for assistants, no "generated with" lines.
