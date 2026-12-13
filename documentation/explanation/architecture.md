@@ -67,7 +67,7 @@ these steps (`crates/nanoglia/src/graph.rs`):
    builds an `OpDesc` on the stack (its code, options and the
    descriptions of its tensors, borrowed from the model) and asks the
    backends of the registry in order; the first `select` that returns a
-   kernel wins. Loading runs this selection three times (here, in step 4
+   kernel wins. Loading runs this selection several times (here, in step 4
    and in step 6), so a backend must answer the same way each time. The
    kernel's `plan` reports how many bytes of persistent parameters and of
    scratch memory it needs, and can declare an in-place pair: an output

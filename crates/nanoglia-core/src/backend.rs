@@ -75,9 +75,9 @@ pub struct KernelPlan {
     /// A pair of an input and an output that the memory planner may merge. The kernel must write
     /// the same output bytes with and without the merge.
     ///
-    /// The planner merges the pair only if the input is not read after the operator, is at no
-    /// other input position of the operator, and has the same number of bytes as the output; it
-    /// ignores the declaration otherwise.
+    /// The planner merges the pair only if the input is not a constant of the model, is not read
+    /// after the operator, is at no other input position of the operator, and has the same number
+    /// of bytes as the output. It ignores the declaration otherwise.
     pub in_place: Option<InPlace>,
 }
 

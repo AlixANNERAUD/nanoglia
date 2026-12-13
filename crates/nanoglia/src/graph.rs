@@ -48,6 +48,9 @@ pub(crate) const NO_SLOT: u8 = u8::MAX;
 // `NO_SLOT` free.
 const _: () = assert!(MAX_OP_INPUTS < NO_SLOT as usize);
 const _: () = assert!(MAX_OP_OUTPUTS < NO_SLOT as usize);
+// The in-place slots take the place of the wider counts: an entry does not grow.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::size_of::<OpEntry<'static>>() == 32);
 
 impl OpEntry<'_> {
     /// The input and output of the operator that share memory, if the graph granted the pair.

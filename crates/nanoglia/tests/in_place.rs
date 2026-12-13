@@ -2,6 +2,7 @@
 //! results as without the merge, and the context is smaller.
 
 use core::ops::ControlFlow;
+use core::sync::atomic::{AtomicUsize, Ordering};
 use nanoglia::core::OpDesc;
 use nanoglia::core::allocator_api2::alloc::Global;
 use nanoglia::core::backend::{Backend, EvalCtx, FnKernel, Kernel, KernelPlan};
@@ -9,7 +10,7 @@ use nanoglia::{
     Arena, Encoding, Graph, LoadOptions, MemoryRequirements, ModelReport, Observer, OpInfo,
     Registry, Result, Target,
 };
-use signature_models::{ABS, NEG, graph_with, model_with};
+use signature_models::{ABS, ADD, NEG, graph_with, model_with};
 
 mod signature_models;
 
@@ -33,6 +34,41 @@ fn add_one(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
     Ok(())
 }
 
+/// The number of times [`CROSS`] ran with its pair merged.
+static CROSS_IN_PLACE: AtomicUsize = AtomicUsize::new(0);
+
+/// Two inputs, two outputs: output 0 is input 1 plus one, output 1 is input 0 plus ten. It
+/// declares input 1 and output 0 as an in-place pair, so that a swap of the two slot numbers
+/// gives wrong values or an input that is not empty.
+static CROSS: FnKernel = FnKernel {
+    name: "test/cross",
+    plan: |_| Ok(KernelPlan::new(0, 0).with_in_place(1, 0)),
+    prepare: |_, _| Ok(()),
+    eval: cross,
+};
+
+fn cross(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
+    let first: &[u8] = ctx.inputs[0];
+    assert!(!first.is_empty());
+    let second: &[u8] = ctx.inputs[1];
+    if ctx.shares_input(0) {
+        assert!(second.is_empty());
+        assert!(!ctx.shares_input(1));
+        CROSS_IN_PLACE.fetch_add(1, Ordering::Relaxed);
+    } else {
+        assert!(ctx.in_place.is_none());
+        ctx.output(0).copy_from_slice(second);
+    }
+    ctx.output(1).copy_from_slice(first);
+    for value in ctx.output_as::<f32>(0)? {
+        *value += 1.0;
+    }
+    for value in ctx.output_as::<f32>(1)? {
+        *value += 10.0;
+    }
+    Ok(())
+}
+
 struct InPlace;
 
 impl Backend for InPlace {
@@ -40,8 +76,12 @@ impl Backend for InPlace {
         "in-place"
     }
 
-    fn select<'s>(&'s self, _op: &OpDesc<'_, '_>) -> Option<&'s dyn Kernel> {
-        Some(&ADD_ONE)
+    fn select<'s>(&'s self, op: &OpDesc<'_, '_>) -> Option<&'s dyn Kernel> {
+        if op.inputs.len() == 2 {
+            Some(&CROSS)
+        } else {
+            Some(&ADD_ONE)
+        }
     }
 }
 
@@ -174,5 +214,75 @@ fn the_observer_sees_the_output_in_an_input_that_ran_in_place() {
             // In place, the kernel wrote over its input.
             assert_eq!(input == output, !options.forbid_in_place);
         }
+    }
+}
+
+/// `ADD_ONE(a) -> b`, `CROSS(x, b) -> (c, d)`, `CROSS(d, d) -> (e, f)`: the first two pairs
+/// merge, the third does not, because `d` is at both input slots.
+fn crossed() -> Vec<u8> {
+    let tensors: [(&str, &[i32], u32); 7] = [
+        ("a", &[64], 0),
+        ("x", &[64], 0),
+        ("b", &[64], 0),
+        ("c", &[64], 0),
+        ("d", &[64], 0),
+        ("e", &[64], 0),
+        ("f", &[64], 0),
+    ];
+    let operators = [
+        (ABS, &[0][..], &[2][..]),
+        (ADD, &[1, 2], &[3, 4]),
+        (ADD, &[4, 4], &[5, 6]),
+    ];
+    model_with(
+        vec![graph_with(&tensors, &[0, 1], &[3, 5, 6], &operators, &[])],
+        &[],
+    )
+}
+
+fn floats(bytes: &[u8]) -> Vec<f32> {
+    bytes
+        .chunks_exact(4)
+        .map(|value| f32::from_le_bytes(value.try_into().unwrap()))
+        .collect()
+}
+
+#[test]
+fn a_pair_of_other_slots_merges_and_a_tensor_at_two_slots_does_not() {
+    let bytes = crossed();
+    let registry = Registry::new(&BACKENDS);
+    let a = input(0);
+    let x = input(1);
+    let mut results = Vec::new();
+    for options in [LoadOptions::new(), LoadOptions::new().without_in_place()] {
+        let graph = Graph::load_with_options(
+            &registry,
+            &[&bytes],
+            Encoding::TensorFlowLite,
+            Target::Auto,
+            options,
+            Global,
+        )
+        .unwrap();
+        let mut ctx = graph.init_execution_context_in(Global).unwrap();
+        ctx.set_input(0, &a).unwrap();
+        ctx.set_input(1, &x).unwrap();
+        let before = CROSS_IN_PLACE.load(Ordering::Relaxed);
+        ctx.compute().unwrap();
+        // Only the first CROSS runs in place.
+        let merged = CROSS_IN_PLACE.load(Ordering::Relaxed) - before;
+        assert_eq!(merged, usize::from(!options.forbid_in_place));
+        let outputs: Vec<Vec<f32>> = (0..3)
+            .map(|i| floats(ctx.output(i).unwrap().bytes()))
+            .collect();
+        results.push(outputs);
+    }
+    assert_eq!(results[0], results[1]);
+    // b = a + 1, c = b + 1, d = x + 10, e = d + 1, f = d + 10.
+    let (a, x) = (floats(&a), floats(&x));
+    for i in 0..64 {
+        assert_eq!(results[0][0][i], a[i] + 2.0);
+        assert_eq!(results[0][1][i], x[i] + 11.0);
+        assert_eq!(results[0][2][i], x[i] + 20.0);
     }
 }

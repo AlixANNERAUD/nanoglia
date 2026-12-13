@@ -269,7 +269,8 @@ have this option: they always merge.
 No bundled kernel declares a pair, so the merges change none of the
 sizes below: `cargo test -p nanoglia --test memory -- --nocapture`
 printed the same MLPerf Tiny sizes with the in-place planner (2026-12-13,
-aarch64 Linux, 64-bit build, default features).
+aarch64 Linux, 64-bit build, default features, this change on top of
+commit `f68ada3`).
 
 A hybrid `FULLY_CONNECTED` (f32 activations, int8 weights) with
 per-channel weights keeps one f32 scale per output channel in item 7 of

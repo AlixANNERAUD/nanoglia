@@ -90,8 +90,10 @@ own that selects or plans differently in a later pass (a kernel asking
 for more scratch memory or more parameter bytes than in the first pass,
 or declaring another in-place pair than when the memory was planned, so
 that an output would share memory with an input or an output that is not
-its pair) makes `load*` fail with `Unknown` / `None`; `select` and `plan`
-must be deterministic.
+its pair) makes `load*` fail with `Unknown` / `None`. Only `load*` finds
+the second case: `MemoryRequirements` and `ModelReport::check` do not
+prepare the kernels, so they can report success for such a backend.
+`select` and `plan` must be deterministic.
 
 ### Checking: `ModelReport::check`, `check_in`, `check_with`, `check_with_options`
 

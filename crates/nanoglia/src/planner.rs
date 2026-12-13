@@ -8,6 +8,10 @@
 use nanoglia_core::align_up;
 
 /// A tensor to place: its size and the range of operators during which it is alive (inclusive).
+///
+/// [`plan`] skips an interval of size 0. The in-place merge of `graph.rs` depends on this: it
+/// marks a tensor that takes the memory of another one with size 0, and then `first` and `last`
+/// hold a marker and the index of that other tensor, not operator indices.
 #[derive(Clone, Copy, Debug, Default)]
 #[repr(C)]
 pub(crate) struct Interval {
