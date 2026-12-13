@@ -133,6 +133,16 @@ impl<'a> OperatorReport<'a> {
     /// [`Detail::UnsupportedType`] (one of its tensors has a type nanoglia cannot represent) and
     /// [`Detail::UnsupportedStructure`] (a variable tensor, too many inputs or outputs); a kernel
     /// may also refuse the operator while planning or preparing it.
+    ///
+    /// A `STABLEHLO_COMPOSITE` operator has a report only when loading cannot inline it, and its
+    /// decomposition then has none. The reasons are [`Detail::UnsupportedStructure`] (nested
+    /// deeper than 4 composites, beyond the inlining budget, an omitted input or output, or an
+    /// input or output of the decomposition that is listed twice, constant, variable, or
+    /// described otherwise than the tensor of the operator) and [`Detail::MalformedModel`] (no
+    /// composite options, a decomposition that calls itself directly or through other
+    /// decompositions, another number of inputs or outputs than the operator, or `-1` in the
+    /// input or output lists of the decomposition). The conditions are listed in
+    /// `documentation/reference/supported-operators.md`.
     pub fn kernel(&self) -> Result<SelectedKernel> {
         self.kernel
     }

@@ -91,23 +91,30 @@ indices (`OperatorReport::index`, `OpInfo::index`,
 `Graph::kernel_name`, `Detail::UnsupportedOp`) count the operators of
 the inlined graph in execution order.
 
-Conditions, checked when the model loads:
+Conditions, checked when the model loads in this order (the last two
+for each input, then for each output, in turn):
 
+- the operator has `StableHLOCompositeOptions`; `MalformedModel`
+  otherwise;
+- a decomposition does not call itself, directly or through other
+  decompositions, nor the entry subgraph; `MalformedModel` otherwise,
+  also for a cycle longer than the depth limit below;
 - at most 4 nested composite operators (a composite operator of the
   entry subgraph is at depth 1); `UnsupportedStructure` otherwise;
-- a decomposition does not call itself, directly or through other
-  decompositions, nor the entry subgraph; `MalformedModel` otherwise;
-- the decomposition has as many inputs and outputs as the operator,
-  which has at most 16 inputs and 8 outputs; `MalformedModel` for
-  different counts, `UnsupportedStructure` above the limits;
-- each input and output of the decomposition appears once in its lists,
-  is not a constant nor a variable, and has the type, shape and
-  quantization of the tensor of the operator at the same position; no
-  input of the operator is omitted; `UnsupportedStructure` otherwise;
-- inlining adds at most 65535 units to the graph: each instance counts
+- the operator has at most 16 inputs and 8 outputs;
+  `UnsupportedStructure` otherwise;
+- the decomposition has as many inputs and outputs as the operator;
+  `MalformedModel` otherwise;
+- inlining adds at most 65,535 units to the graph: each instance counts
   1, plus the operators and the tensors of its subgraph;
-  `UnsupportedStructure` otherwise. This bounds the work and the memory
-  of loading a model whose decompositions call each other many times.
+  `UnsupportedStructure` otherwise;
+- each entry of the input and output lists of the decomposition is a
+  tensor of the decomposition, not `-1`; `MalformedModel` otherwise;
+- no input and no output of the operator is omitted (`-1`); each input
+  and output of the decomposition appears once in its lists, is not a
+  constant nor a variable, and has the type, shape and quantization of
+  the tensor of the operator at the same position;
+  `UnsupportedStructure` otherwise.
 
 `ModelReport` reports a composite operator that does not meet these
 conditions as an operator without a kernel, with the reason, and skips
