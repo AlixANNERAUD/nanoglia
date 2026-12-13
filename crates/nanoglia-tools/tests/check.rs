@@ -715,3 +715,21 @@ fn a_composite_with_another_shape_is_not_inlined() {
     assert_eq!(status, 1, "{stdout}");
     assert!(stdout.contains("NONE: composite not inlined: "), "{stdout}");
 }
+
+#[test]
+#[cfg(target_os = "linux")]
+fn an_output_that_cannot_be_written_is_a_usage_error() {
+    // `/dev/full` refuses every write with "no space left on device", which is not a closed pipe.
+    let model = repo(KWS);
+    let output = Command::new(env!("CARGO_BIN_EXE_nanoglia"))
+        .args(["check", model.to_str().unwrap()])
+        .stdout(std::fs::File::create("/dev/full").unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .starts_with("nanoglia: ")
+    );
+}
