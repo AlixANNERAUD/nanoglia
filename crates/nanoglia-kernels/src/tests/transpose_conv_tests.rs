@@ -146,6 +146,14 @@ fn transpose_conv_refusals() {
             Some(konst(t(4, DataType::I8, &[3]), &[0i8; 3])),
             output(&[1, 4, 4, 3]),
         ),
+        // An int32 bias with a zero point.
+        tconv(
+            same2,
+            input(),
+            weights(),
+            Some(q(konst(t(4, DataType::I32, &[3]), &[0i32; 3]), 0.5, 1)),
+            output(&[1, 4, 4, 3]),
+        ),
         tconv(
             same2,
             input(),
