@@ -733,7 +733,7 @@ impl<'m, A: Allocator> Graph<'m, A> {
     pub(crate) fn tensors(&self) -> GraphTensors<'_> {
         let block = self.block.as_slice();
         GraphTensors {
-            source: self.source,
+            source: &self.source,
             entry: self.entry as u32,
             instances: self.instances.get(block),
             segments: self.segments.get(block),
@@ -803,7 +803,7 @@ enum Io {
 /// [`OpInfo`](crate::OpInfo) reads.
 #[derive(Clone, Copy)]
 pub(crate) struct GraphTensors<'a> {
-    source: Model<'a>,
+    source: &'a Model<'a>,
     /// Index of the entry subgraph: the only instance and segment of a graph whose tables are
     /// empty.
     entry: u32,
