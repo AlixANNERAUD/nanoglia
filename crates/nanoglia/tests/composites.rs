@@ -757,3 +757,14 @@ fn each_output_of_a_decomposition_is_an_operator_result() {
     let entry = graph_with(&tensors(&names), &[0], &[3], &operators, &[(0, 1)]);
     assert_inlined_but_fails(&model_with(vec![entry, one], &[]), malformed());
 }
+
+#[test]
+fn the_golden_case_inlines_two_calls_of_six_operators() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testdata/ops/composite_rms_norm_f32/model.tflite"
+    );
+    let model = Aligned::read(std::path::Path::new(path));
+    let operators = load(model.bytes()).map(|graph| graph.operator_count());
+    assert_eq!(operators, Ok(12));
+}
