@@ -85,14 +85,17 @@ def _options_type(options, union=schema.BuiltinOptions) -> int:
     return getattr(union, name[:-1])
 
 
-def composite_options(name: str, decomposition: int) -> schema.StableHLOCompositeOptionsT:
+def composite_options(
+    name: str, decomposition: int, attributes: dict
+) -> schema.StableHLOCompositeOptionsT:
     """The options of a `STABLEHLO_COMPOSITE` operator named `name` that runs subgraph
-    `decomposition`, with no attributes. LiteRT refuses a composite operator without
-    `composite_attributes`, so they are an empty FlexBuffers map."""
+    `decomposition`, with `attributes` as a FlexBuffers map, as litert-torch writes them
+    (`{"epsilon": ...}` for `odml.rms_norm`). LiteRT refuses a composite operator without
+    `composite_attributes`; its reference kernel does not read them."""
     options = schema.StableHLOCompositeOptionsT()
     options.name = name
     options.decompositionSubgraphIndex = decomposition
-    options.compositeAttributes = list(flexbuffers.Dumps({}))
+    options.compositeAttributes = list(flexbuffers.Dumps(attributes))
     options.compositeAttributesFormat = schema.CustomOptionsFormat.FLEXBUFFERS
     options.version = 1
     return options
