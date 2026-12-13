@@ -370,7 +370,11 @@ impl ModelReport {
         })?;
 
         let memory = sizing
-            .and_then(|sizing| graph::measure(&sizing, &opened, options, &working, planning))
+            .and_then(|sizing| {
+                graph::measure(
+                    registry, target, &sizing, &opened, options, &working, planning,
+                )
+            })
             .and_then(|memory| first_error.map_or(Ok(memory), Err));
         Ok(Self {
             operators: counts.operators,

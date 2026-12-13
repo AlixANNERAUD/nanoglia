@@ -4,7 +4,7 @@ use crate::{Encoding, ExecutionContext, Registry, Target, TensorRef};
 use core::alloc::Layout;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
-use nanoglia_core::backend::{BackendKind, Kernel, KernelPlan};
+use nanoglia_core::backend::{BackendKind, InPlace, Kernel, KernelPlan};
 use nanoglia_core::le::LeSlice;
 use nanoglia_core::{
     ALIGN, Allocator, Block, DataType, Detail, Dims, Error, ErrorCode, MAX_OP_INPUTS,
@@ -32,8 +32,31 @@ pub(crate) struct OpEntry<'k> {
     pub persist_len: u32,
     /// Index of the first input in the I/O table; outputs follow the inputs.
     pub io_start: u32,
-    pub inputs: u16,
-    pub outputs: u16,
+    pub inputs: u8,
+    pub outputs: u8,
+    /// Position of the input of the granted in-place pair, [`NO_SLOT`] if the operator has none.
+    pub in_place_input: u8,
+    /// Position of the output of the granted in-place pair, [`NO_SLOT`] if the operator has none.
+    pub in_place_output: u8,
+}
+
+/// Value of [`OpEntry::in_place_input`] and [`OpEntry::in_place_output`] for an operator without
+/// a granted in-place pair.
+pub(crate) const NO_SLOT: u8 = u8::MAX;
+
+// The input and output counts, and the positions of the in-place pair, fit in a `u8` with
+// `NO_SLOT` free.
+const _: () = assert!(MAX_OP_INPUTS < NO_SLOT as usize);
+const _: () = assert!(MAX_OP_OUTPUTS < NO_SLOT as usize);
+
+impl OpEntry<'_> {
+    /// The input and output of the operator that share memory, if the graph granted the pair.
+    pub(crate) fn in_place(&self) -> Option<InPlace> {
+        (self.in_place_input != NO_SLOT).then_some(InPlace {
+            input: self.in_place_input as usize,
+            output: self.in_place_output as usize,
+        })
+    }
 }
 
 /// An instance of a subgraph in the inlined graph: the entry subgraph (instance 0), or the
@@ -390,7 +413,7 @@ impl<'m, A: Allocator> Graph<'m, A> {
 
         // Memory plan, in the working sections of the block.
         let (intervals, order) = sections.working_memory(memory);
-        let activations = plan_activations(&opened, options, intervals, order)?;
+        let activations = plan_activations(&opened, registry, target, options, intervals, order)?;
 
         // The instances and the location of every tensor.
         let mut instance = 0usize;
@@ -426,7 +449,17 @@ impl<'m, A: Allocator> Graph<'m, A> {
                     let iv = *intervals
                         .get(id as usize)
                         .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?;
-                    if iv.first == u32::MAX && iv.last != READ_EMPTY {
+                    if iv.first == ALIASED {
+                        // Merged with an input: the memory of its root, which has its size.
+                        let root = intervals
+                            .get(iv.last as usize)
+                            .filter(|root| root.first != ALIASED)
+                            .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?;
+                        Location::Arena {
+                            offset: root.offset,
+                            len: root.size,
+                        }
+                    } else if iv.first == u32::MAX && iv.last != READ_EMPTY {
                         Location::Unused
                     } else if iv.first == u32::MAX {
                         // A tensor without elements that operators read and nothing produces.
@@ -481,6 +514,9 @@ impl<'m, A: Allocator> Graph<'m, A> {
             kernel.prepare(&desc, region)?;
 
             let (inputs, outputs) = (desc.inputs.len(), desc.outputs.len());
+            let ids = (&descs.input_ids[..inputs], &descs.output_ids[..outputs]);
+            // Every location was written by the walk above.
+            let in_place = grant_in_place(plan, ids, sections.locations.get(memory))?;
             let io_slots = sections.io.uninit(memory);
             let io_start = io_next;
             let ids = descs.input_ids[..inputs]
@@ -498,8 +534,10 @@ impl<'m, A: Allocator> Graph<'m, A> {
                 persist_offset: persist_offset as u32,
                 persist_len: persist_len as u32,
                 io_start: io_start as u32,
-                inputs: inputs as u16,
-                outputs: outputs as u16,
+                inputs: inputs as u8,
+                outputs: outputs as u8,
+                in_place_input: in_place.map_or(NO_SLOT, |pair| pair.input as u8),
+                in_place_output: in_place.map_or(NO_SLOT, |pair| pair.output as u8),
             });
             // A graph without composite operator has no table of segments.
             let segments = sections.segments.uninit(memory);
@@ -898,15 +936,33 @@ pub struct LoadOptions<'o> {
     pub pinned_inputs: &'o [usize],
     /// The key of the signature to load: see [`Self::with_signature`]. `None` by default.
     pub signature: Option<&'o str>,
+    /// `true` if the memory planner merges no in-place pair: see [`Self::without_in_place`].
+    /// `false` by default.
+    pub forbid_in_place: bool,
 }
 
 impl<'o> LoadOptions<'o> {
-    /// The default options: no pinned input, no signature named.
+    /// The default options: no pinned input, no signature named, in-place pairs merged.
     pub const fn new() -> Self {
         Self {
             pinned_inputs: &[],
             signature: None,
+            forbid_in_place: false,
         }
+    }
+
+    /// Keeps the memory planner from merging the in-place pairs that kernels declare
+    /// ([`KernelPlan::in_place`](nanoglia_core::backend::KernelPlan::in_place)).
+    ///
+    /// By default, when the kernel of an operator declares that an output may take the memory of
+    /// an input, and that input is not read after the operator, the planner gives the output the
+    /// memory of the input, and the kernel writes its result over it. A context is then smaller.
+    /// With this option every output gets its own memory, as when no kernel declares a pair. The
+    /// results are the same: a kernel must write the same bytes in both cases. Use it to compare
+    /// the two, or to find a kernel whose in-place code is wrong.
+    pub const fn without_in_place(mut self) -> Self {
+        self.forbid_in_place = true;
+        self
     }
 
     /// Loads the signature whose key is `key`, such as `decode` in a language model.
@@ -1082,7 +1138,15 @@ impl MemoryRequirements {
         let mut layout = Layout::from_size_align(0, ALIGN).map_err(|_| Error::out_of_memory(0))?;
         let working = WorkingSections::new(&mut layout, sizing.counts.tensors)?;
         let mut block = Block::new_zeroed(layout.size(), alloc)?;
-        let breakdown = measure(&sizing, &opened, options, &working, block.as_mut_slice())?;
+        let breakdown = measure(
+            registry,
+            target,
+            &sizing,
+            &opened,
+            options,
+            &working,
+            block.as_mut_slice(),
+        )?;
         Ok(breakdown.requirements())
     }
 
@@ -1135,6 +1199,8 @@ impl MemoryBreakdown {
 /// without preparing the kernels. `memory` is a zeroed block laid out with `working`, for the
 /// tensors of `sizing`.
 pub(crate) fn measure(
+    registry: &Registry<'_>,
+    target: Target,
     sizing: &Sizing<'_>,
     opened: &Opened<'_>,
     options: LoadOptions<'_>,
@@ -1143,7 +1209,7 @@ pub(crate) fn measure(
 ) -> Result<MemoryBreakdown> {
     // In the order of loading, so that a model refused for several reasons gets the same error.
     let (intervals, order) = working.working_memory(memory);
-    let activations = plan_activations(opened, options, intervals, order)?;
+    let activations = plan_activations(opened, registry, target, options, intervals, order)?;
     // Reject the models loading would reject for their constants, too.
     inline::walk(opened.model, opened.entry, |visit| {
         let Visit::Instance { subgraph, base } = visit else {
@@ -1416,8 +1482,13 @@ const READ_EMPTY: u32 = u32::MAX;
 ///
 /// A pinned input, like a graph output, is alive until after the last operator: no tensor
 /// produced during the inference can share its memory.
+///
+/// Then, unless `options` forbid it, merges the in-place pairs that the kernels declare
+/// ([`merge_in_place`]). The kernels are chosen from `registry` as loading chooses them.
 fn plan_activations(
     opened: &Opened<'_>,
+    registry: &Registry<'_>,
+    target: Target,
     options: LoadOptions<'_>,
     intervals: &mut [Interval],
     order: &mut [u32],
@@ -1536,7 +1607,159 @@ fn plan_activations(
     if let Some((_, error)) = size_error {
         return Err(error);
     }
+    // `ALIASED` must not be an operator index.
+    if !options.forbid_in_place && op_count < ALIASED {
+        merge_in_place(opened, registry, target, intervals)?;
+    }
     planner::plan(intervals, order).ok_or_else(|| Error::out_of_memory(usize::MAX))
+}
+
+/// Value of `Interval::first` for a tensor merged with an input: its `last` is the id of the
+/// tensor whose memory it takes (its root), and its `size` is 0, so the planner places only the
+/// root.
+const ALIASED: u32 = u32::MAX - 1;
+
+/// Merges the in-place pairs that the kernels declare in [`KernelPlan::in_place`], in operator
+/// order, so that a chain of pairs (`a` to `b` at one operator, `b` to `c` at a later one) uses
+/// the memory of `a` only.
+///
+/// `intervals` holds the lifetimes of the tensors. A pair (input `t`, output `u`) of operator `k`
+/// is merged only if all of these hold:
+///
+/// - the positions are inputs and outputs of the operator;
+/// - `t` is not omitted, not constant and has a lifetime (it is not a tensor without elements
+///   that nothing produces);
+/// - `k` is the last operator that reads `t`: so `t` is not a graph output nor a pinned input,
+///   whose lifetimes end after the last operator;
+/// - `t` (or a tensor merged with it) is at no other input position of `k`;
+/// - `t` and `u` have the same number of bytes, more than zero.
+///
+/// Another pair is ignored, and its kernel runs without the merge.
+///
+/// A merged output becomes an alias of the root of `t`: `t` itself, or the root `t` is an alias
+/// of. The lifetime of the root is extended to the end of the lifetime of `u`. A root never becomes
+/// an alias (only a tensor that `k` produces does, and no operator before `k` uses it), so an alias
+/// always names its root directly.
+fn merge_in_place(
+    opened: &Opened<'_>,
+    registry: &Registry<'_>,
+    target: Target,
+    intervals: &mut [Interval],
+) -> Result<()> {
+    let root = |intervals: &[Interval], raw: i32| -> Result<Option<usize>> {
+        let Some(t) = tensor_index(raw, intervals.len())? else {
+            return Ok(None);
+        };
+        let iv = intervals.get(t).ok_or_else(malformed)?;
+        Ok(Some(if iv.first == ALIASED {
+            iv.last as usize
+        } else {
+            t
+        }))
+    };
+    inline::walk(opened.model, opened.entry, |visit| {
+        let (index, scope, op) = match visit {
+            Visit::Instance { .. } => return Ok(()),
+            Visit::Refused { error, .. } => return Err(error),
+            Visit::Operator {
+                index, scope, op, ..
+            } => (index, scope, op),
+        };
+        let mut descs = OpDescs::new();
+        let desc = describe(scope, op, index, &mut descs)?;
+        let (inputs, outputs) = (desc.inputs.len(), desc.outputs.len());
+        let plan = select(registry, target, &desc)?.kernel.plan(&desc)?;
+        let Some(pair) = plan.in_place else {
+            return Ok(());
+        };
+        let inputs = &descs.input_ids[..inputs];
+        let outputs = &descs.output_ids[..outputs];
+        let (Some(&t), Some(&u), Some(Some(input))) = (
+            inputs.get(pair.input),
+            outputs.get(pair.output),
+            descs.inputs.get(pair.input),
+        ) else {
+            return Ok(());
+        };
+        let (Some(r), Some(u)) = (root(intervals, t)?, tensor_index(u, intervals.len())?) else {
+            return Ok(());
+        };
+        if input.is_constant() {
+            return Ok(());
+        }
+        let (root_iv, u_iv) = match (intervals.get(r), intervals.get(u)) {
+            (Some(root_iv), Some(u_iv)) => (*root_iv, *u_iv),
+            _ => return Err(malformed()),
+        };
+        // The root of `t` ends at `k` only if `t` does: the lifetime of a root ends with that of
+        // its last alias, and an alias that an operator reads is the last one.
+        let last_reader = root_iv.first != u32::MAX && root_iv.last == index as u32;
+        let same_size = root_iv.size == u_iv.size && u_iv.size > 0;
+        let mut alone = true;
+        for (i, &raw) in inputs.iter().enumerate() {
+            alone &= i == pair.input || root(intervals, raw)? != Some(r);
+        }
+        if !(last_reader && same_size && alone && u_iv.first == index as u32) {
+            return Ok(());
+        }
+        intervals[r].last = root_iv.last.max(u_iv.last);
+        intervals[u] = Interval {
+            size: 0,
+            first: ALIASED,
+            last: r as u32,
+            offset: 0,
+        };
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// The in-place pair that an operator runs with, from its `plan` and the tensor ids of its inputs
+/// and outputs (`-1` for an omitted input): the pair it declares, if the planner merged it, that
+/// is, if its input and output have the same range of the arena.
+///
+/// Fails if another output shares memory with an output or an input of the operator. Two tensors
+/// alive at the same operator share memory only if the planner merged them, so this happens only
+/// if the backend planned differently while planning the memory.
+fn grant_in_place(
+    plan: KernelPlan,
+    (inputs, outputs): (&[i32], &[i32]),
+    locations: &[Location],
+) -> Result<Option<InPlace>> {
+    let range = |raw: i32| match tensor_index(raw, locations.len()) {
+        Ok(Some(t)) => match locations.get(t) {
+            Some(&Location::Arena { offset, len }) if len > 0 => Some((
+                offset as usize,
+                (offset as usize).saturating_add(len as usize),
+            )),
+            _ => None,
+        },
+        _ => None,
+    };
+    let granted = plan.in_place.filter(|pair| {
+        let input = inputs.get(pair.input).and_then(|&raw| range(raw));
+        input.is_some() && input == outputs.get(pair.output).and_then(|&raw| range(raw))
+    });
+    for (o, &output) in outputs.iter().enumerate() {
+        let Some((start, end)) = range(output) else {
+            continue;
+        };
+        let inputs = inputs.iter().enumerate();
+        let other_inputs = inputs.filter(|&(i, _)| {
+            granted
+                != Some(InPlace {
+                    input: i,
+                    output: o,
+                })
+        });
+        let other_outputs = outputs.iter().enumerate().filter(|&(j, _)| j != o);
+        for (_, &raw) in other_inputs.chain(other_outputs) {
+            if range(raw).is_some_and(|(s, e)| s < end && start < e) {
+                return Err(Error::new(ErrorCode::Unknown, Detail::None));
+            }
+        }
+    }
+    Ok(granted)
 }
 
 /// The operator descriptions of one operator, built on the stack, and the tensor ids of its
