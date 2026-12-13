@@ -184,10 +184,8 @@ fn a_key_value_cache_written_one_row_per_token() {
         let directory = std::path::PathBuf::from(directory);
         let read = |name: &str| std::fs::read(directory.join(name)).unwrap();
         let tokens: Vec<i32> = read("tokens.bin")
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|&c| i32::from_le_bytes(c))
+            .chunks_exact(4)
+            .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]))
             .collect();
         let logits = floats(&read("reference.bin"));
         (tokens, logits)
@@ -305,10 +303,8 @@ fn dims(graph: &Graph<'_, Global>, input: usize) -> Vec<usize> {
 
 fn floats(bytes: &[u8]) -> Vec<f32> {
     bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|&c| f32::from_le_bytes(c))
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
         .collect()
 }
 
