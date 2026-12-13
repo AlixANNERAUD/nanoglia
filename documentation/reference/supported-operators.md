@@ -141,6 +141,15 @@ with the reason, and skips its decomposition. A refusal of the reader
 fails the whole model: `ModelReport` returns the `MalformedModel` error
 and reports no operator.
 
+An input of the decomposition is the tensor of the operator, not a copy
+of it. LiteRT copies the tensors of the operator into the inputs of the
+subgraph, so an operator of the decomposition that writes to one of its
+inputs leaves the tensor of the caller unchanged. In nanoglia, this
+write produces the tensor of the caller a second time. Loading refuses
+the model with `MalformedModel` (offset 0), as for any tensor that is
+produced twice. `ModelReport` reports the operators with their kernels
+and gives this error in `ModelReport::memory`.
+
 ## Matrix
 
 "int8" means int8 activations and, for operators with weights, int8
