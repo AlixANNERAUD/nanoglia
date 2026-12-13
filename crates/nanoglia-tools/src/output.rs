@@ -135,11 +135,11 @@ fn operator_text(op: &Operator) -> String {
 /// Where the operators, types and restrictions of each backend are listed.
 const SUPPORTED_OPERATORS: &str = "https://github.com/AlixANNERAUD/nanoglia/blob/main/documentation/reference/supported-operators.md";
 
-/// Why an operator has no kernel, short enough for a table cell.
-fn reason(error: Error) -> String {
+/// Why operator `op` has no kernel, short enough for a table cell.
+fn reason(op: &Operator, error: Error) -> String {
     match error.detail {
         Detail::UnsupportedOp { .. } => "no kernel for these types, shapes and options".to_owned(),
-        _ => explain(error),
+        _ => op.explain(error),
     }
 }
 
@@ -222,7 +222,7 @@ pub fn text(outcome: &Outcome<'_>) -> String {
                 slots_text(&op.outputs),
                 match &op.kernel {
                     Ok(kernel) => kernel.name.to_owned(),
-                    Err(error) => format!("NONE: {}", reason(*error)),
+                    Err(error) => format!("NONE: {}", reason(op, *error)),
                 },
             ]
         })
@@ -327,6 +327,14 @@ pub fn text(outcome: &Outcome<'_>) -> String {
                 out,
                 "What each backend runs, with which types and restrictions:\n{SUPPORTED_OPERATORS}"
             );
+            let composite = |op: &Operator| op.is_composite() && op.kernel.is_err();
+            if report.operators.iter().any(composite) {
+                let _ = writeln!(
+                    out,
+                    "The conditions to inline a composite operator:\n\
+                     {SUPPORTED_OPERATORS}#composite-operators"
+                );
+            }
         }
         Err(error) => {
             let _ = writeln!(out, "DOES NOT RUN: {}", outcome.explain_model(error));
@@ -395,13 +403,15 @@ fn operator_json(op: &Operator) -> String {
     let kernel = op.kernel.as_ref().ok();
     format!(
         "{{\"index\": {}, \"opcode\": {}, \"name\": {}, \"custom\": {}, \"version\": {}, \
-         \"composite\": {}, \"inputs\": {}, \"outputs\": {}, \"kernel\": {}, \
-         \"backend\": {}, \"persistent_bytes\": {}, \"scratch_bytes\": {}, \"error\": {}}}",
+         \"subgraph\": {}, \"composite\": {}, \"inputs\": {}, \"outputs\": {}, \
+         \"kernel\": {}, \"backend\": {}, \"persistent_bytes\": {}, \"scratch_bytes\": {}, \
+         \"error\": {}}}",
         op.index,
         op.opcode,
         string(&op.name),
         op.custom,
         op.version,
+        op.subgraph,
         option(op.composite.as_deref().map(string)),
         array(op.inputs.iter().map(slot_json)),
         array(op.outputs.iter().map(slot_json)),
@@ -409,7 +419,11 @@ fn operator_json(op: &Operator) -> String {
         option(kernel.map(|kernel| string(kernel.backend))),
         option(kernel.map(|kernel| kernel.plan.persistent.to_string())),
         option(kernel.map(|kernel| kernel.plan.scratch.to_string())),
-        option(op.kernel.err().map(error_json)),
+        option(
+            op.kernel
+                .err()
+                .map(|error| error_json_with(error, op.explain(error)))
+        ),
     )
 }
 

@@ -90,6 +90,7 @@ fn a_supported_model_passes() {
             "name": "CONV_2D",
             "custom": false,
             "version": 3,
+            "subgraph": 0,
             "composite": null,
             "inputs": [
                 {"tensor": operators[0]["inputs"][0]["tensor"], "type": "int8", "shape": [1, 49, 10, 1], "constant": false},
@@ -334,6 +335,12 @@ fn wrong_arguments_and_unreadable_files_exit_with_2() {
 /// `STABLEHLO_COMPOSITE` whose decomposition is subgraph 1, `prefill` runs `NEG`. The signature of
 /// `prefill` gives its input an empty name: the input keeps the name of its tensor.
 fn two_signatures() -> PathBuf {
+    signatures_calling(1, "two-signatures.tflite")
+}
+
+/// The model of [`two_signatures`], whose composite operator calls subgraph `decomposition`,
+/// written to `file`.
+fn signatures_calling(decomposition: i32, file: &str) -> PathBuf {
     use flatbuffer::{Field, Value, finish, id, ints, s, table, tables};
     let tensor = |name: &str| {
         vec![
@@ -388,7 +395,7 @@ fn two_signatures() -> PathBuf {
             (id::opcode::BUILTIN_CODE, Field::I32(code)),
         ]
     };
-    let composite = vec![(0, s("odml.rms_norm")), (1, Field::I32(1))];
+    let composite = vec![(0, s("odml.rms_norm")), (1, Field::I32(decomposition))];
     let bytes = finish(&Value::Table(vec![
         (id::model::VERSION, Field::U32(3)),
         // STABLEHLO_COMPOSITE, NEG.
@@ -412,7 +419,7 @@ fn two_signatures() -> PathBuf {
             ]),
         ),
     ]));
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("two-signatures.tflite");
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(file);
     std::fs::write(&path, bytes).unwrap();
     path
 }
@@ -447,6 +454,7 @@ fn signatures_are_listed_and_checked() {
     let (status, json) = check_json(model, &["--signature", "decode"]);
     assert_eq!(status, 0);
     assert_eq!(json["operators"][0]["composite"], "odml.rms_norm");
+    assert_eq!(json["operators"][0]["subgraph"], 1);
 
     let (status, stdout, _) = nanoglia(&["check", model, "--signature=prefill"]);
     assert_eq!(status, 0, "{stdout}");
@@ -667,4 +675,33 @@ fn signature_errors_of_other_files() {
         stdout.contains("signature empty: subgraph 1, inputs z:0; outputs (none)\n"),
         "{stdout}"
     );
+}
+
+#[test]
+fn a_refused_composite_says_why() {
+    // The composite operator of `decode` calls subgraph 0, its own subgraph.
+    let model = signatures_calling(0, "composite-cycle.tflite");
+    let model = model.to_str().unwrap();
+    let (status, stdout, _) = nanoglia(&["check", model, "--signature", "decode"]);
+    assert_eq!(status, 1, "{stdout}");
+    assert!(
+        stdout.contains(" STABLEHLO_COMPOSITE v1 ") && !stdout.contains("(byte 0)"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("NONE: malformed composite: no composite options, a decomposition"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("supported-operators.md#composite-operators"),
+        "{stdout}"
+    );
+    let (status, json) = check_json(model, &["--signature", "decode"]);
+    assert_eq!(status, 1);
+    let operator = &json["operators"][0];
+    assert_eq!(operator["subgraph"], 0);
+    assert_eq!(operator["composite"], Value::Null);
+    assert_eq!(operator["error"]["code"], "invalid-encoding");
+    let message = operator["error"]["message"].as_str().unwrap();
+    assert!(message.starts_with("malformed composite: "), "{message}");
 }

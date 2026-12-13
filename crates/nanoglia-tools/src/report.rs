@@ -40,6 +40,9 @@ pub struct Operator {
     pub name: String,
     pub custom: bool,
     pub version: i32,
+    /// Index of the subgraph of the model that holds the operator: the entry subgraph, or the
+    /// decomposition subgraph it was inlined from.
+    pub subgraph: usize,
     /// Name of the innermost `STABLEHLO_COMPOSITE` operator whose decomposition holds the
     /// operator, `None` for an operator of the entry subgraph.
     pub composite: Option<String>,
@@ -190,6 +193,7 @@ fn operator(op: &OperatorReport<'_>) -> Operator {
         name,
         custom,
         version: op.version(),
+        subgraph: op.subgraph(),
         composite: op.composite().map(|options| options.name.to_owned()),
         inputs: (0..op.input_count())
             .map(|i| match op.input(i) {
@@ -286,6 +290,33 @@ pub fn code_name(code: ErrorCode) -> &'static str {
         ErrorCode::NotFound => "not-found",
         ErrorCode::Security => "security",
         ErrorCode::Unknown => "unknown",
+    }
+}
+
+impl Operator {
+    /// Whether the operator is a `STABLEHLO_COMPOSITE` operator, which runs only when loading
+    /// inlines its decomposition.
+    pub fn is_composite(&self) -> bool {
+        !self.custom && self.opcode == nanoglia::BuiltinOp::STABLEHLO_COMPOSITE.0
+    }
+
+    /// Why the operator has no kernel, in words a model author can act on.
+    pub fn explain(&self, error: Error) -> String {
+        match error.detail {
+            Detail::MalformedModel { .. } if self.is_composite() => {
+                "malformed composite: no composite options, a decomposition that calls itself \
+                 (directly or through other decompositions), or inputs, outputs or parameters \
+                 that do not match those of the decomposition"
+                    .to_owned()
+            }
+            Detail::UnsupportedStructure if self.is_composite() => {
+                "composite not inlined: nested deeper than 4 composites, over the inlining \
+                 budget, or a parameter of the decomposition that is not a distinct activation \
+                 with the type, shape and quantization of the tensor of the operator"
+                    .to_owned()
+            }
+            _ => explain(error),
+        }
     }
 }
 
