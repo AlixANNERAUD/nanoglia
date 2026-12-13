@@ -29,6 +29,7 @@ are in [`AGENTS.md`](../AGENTS.md).
 | --- | --- |
 | [Check whether a model runs](how-to-guides/check-whether-a-model-runs.md) | List, on your computer, the kernel of every operator of a `.tflite` file, every operator that blocks and why, and the memory needed, with the `nanoglia check` command or `ModelReport` |
 | [Size the memory](how-to-guides/size-memory.md) | Compute the exact size of a static `Arena` with `MemoryRequirements`, guard it with a test, confirm it on the device |
+| [Export a small language model](how-to-guides/export-a-small-language-model.md) | Export a decoder-only language model (a llama2.c checkpoint or random weights) to a `.tflite` file with one `decode` signature, then run it one token at a time with its key and value caches |
 | [Convert a PyTorch model](how-to-guides/convert-a-pytorch-model.md) | Produce a full-integer `.tflite` file with litert-torch (or onnx2tf from ONNX, or TensorFlow's converter from Keras) and check it against LiteRT |
 | [Run on a microcontroller](how-to-guides/run-on-a-microcontroller.md) | Run the Nano 33 BLE example, then use nanoglia without a heap in your own Cortex-M or ESP32-S3 firmware |
 | [Run the golden cases on a board](how-to-guides/run-the-golden-cases-on-a-board.md) | Flash an Arduino Nano 33 BLE over USB, without a debug probe, run every golden case on it, compare with LiteRT and record the time of each operator of the models kept in flash; the first session on a new board, step by step |

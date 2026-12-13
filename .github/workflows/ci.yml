@@ -292,6 +292,11 @@ jobs:
       # dependency group, writes golden outputs with LiteRT's reference kernels, then runs them
       # with nanoglia. The models are not committed: they may change with torch and litert-torch.
       - run: mise run pytorch-export
+      # Exports the random language model of testdata/language-model again with tools/llm-export and
+      # writes its golden data with LiteRT's reference kernels: the committed files must not change.
+      - run: mise run oracle-language-model
+      # `git diff` ignores new files: `git status` also fails on a file that the task adds.
+      - run: git diff --exit-code -- testdata/language-model && test -z "$(git status --porcelain -- testdata/language-model)"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

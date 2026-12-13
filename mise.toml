@@ -80,6 +80,16 @@ run = [
   "NANOGLIA_GOLDEN_DIR={{config_root}}/target/pytorch-export cargo test -p nanoglia --test golden -- --nocapture",
 ]
 
+[tasks.oracle-language-model]
+description = "Export the random language model of testdata/language-model with tools/llm-export and write its golden data with LiteRT's reference kernels (x86_64 Linux or macOS arm64 only: litert-torch has no other wheels)"
+# Its own uv project (tools/llm-export, dependencies locked by uv.lock). The export and the golden
+# data are deterministic: CI runs this task and fails if a file of testdata/language-model changes.
+dir = "{{config_root}}/tools/llm-export"
+run = [
+  "uv run --locked python -I export.py --random --seed 0 --cache-length 32 --output {{config_root}}/testdata/language-model/model.tflite",
+  "uv run --locked python -I golden.py {{config_root}}/testdata/language-model/model.tflite {{config_root}}/testdata/language-model",
+]
+
 [tasks.package]
 description = "Package every crate as crates.io would, and build each one from its package"
 env.CARGO_TARGET_DIR = "target/package"

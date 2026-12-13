@@ -1,0 +1,5 @@
+# The files that the steps of the how-to guide write here.
+/*.pt
+/*.tflite
+/*.json
+/*-golden/

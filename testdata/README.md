@@ -11,11 +11,15 @@ testdata/
 │   ├── model.tflite
 │   ├── input_<i>.bin, output_<i>.bin
 │   └── case.json
-└── mlperf-tiny/
-    ├── *.tflite                        MLPerf Tiny reference models (see its README)
-    └── golden/<model>/sample_<k>/      3 random inputs per model
-        ├── input_<i>.bin, output_<i>.bin
-        └── case.json
+├── mlperf-tiny/
+│   ├── *.tflite                        MLPerf Tiny reference models (see its README)
+│   └── golden/<model>/sample_<k>/      3 random inputs per model
+│       ├── input_<i>.bin, output_<i>.bin
+│       └── case.json
+└── language-model/                     a small language model with random weights
+    ├── model.tflite, model.json        written by tools/llm-export/export.py
+    ├── greedy.json, greedy_logits.bin  16 greedy steps computed by LiteRT
+    └── step_5/                         one step: input_<i>.bin, output_<i>.bin, case.json
 ```
 
 ## Cases
@@ -53,7 +57,8 @@ Every case directory holds:
     `dequantize_int8_f32`, whose result is a single correctly rounded product,
     for the data-movement operators below, which copy floats unchanged, and for
     the `BATCH_MATMUL`, `GELU`, `L2_NORMALIZATION`, `SIN`, `COS` and
-    `STABLEHLO_COMPOSITE` cases, which must match bit for bit).
+    `STABLEHLO_COMPOSITE` cases and the language model, which must match bit
+    for bit).
 
 ## Per-op cases
 
@@ -235,6 +240,36 @@ fails the run, so the list never goes stale.
 
 `mlperf-tiny/golden/<model>/sample_<k>/` runs `mlperf-tiny/<model>.tflite` on
 inputs drawn uniformly over the whole int8 range.
+
+## Language model
+
+`language-model/` holds a decoder-only language model with random weights,
+exported by the recipe of `tools/llm-export` (see
+[Export a small language model](../documentation/how-to-guides/export-a-small-language-model.md)):
+dimension 32, 2 layers, 4 query heads, 2 key and value heads, a vocabulary of
+128 tokens, a feed-forward size of 96, a cache of 32 positions, seed 0. Its
+weights are int8 and its activations float32; it has one signature, `decode`,
+which computes one token, and the key and value caches are its inputs and
+outputs. `model.json` describes its inputs and outputs.
+
+`golden.py` runs 16 greedy steps with LiteRT's reference kernels, from token 1
+at position 0 with empty caches, each step feeding the token with the largest
+logit and the caches of the step before:
+
+- `step_5/` is the golden case of step 5 (position 5, caches filled by the 5
+  steps before), with tolerance 0. Its inputs and outputs follow the order of
+  the subgraph: `tokens`, `input_pos`, the caches, `mask`; then `logits` and
+  the caches;
+- `greedy.json` (the tokens) and `greedy_logits.bin` (the logits of every
+  step, little-endian float32) are read by `crates/nanoglia/tests/language_model.rs`,
+  which runs the 16 steps with nanoglia, the caches as pinned inputs, and
+  compares every logit bit for bit.
+
+Regenerate it with `mise run oracle-language-model` (x86_64 Linux or macOS
+arm64, where litert-torch's converter has wheels). The export and the golden
+data are deterministic: CI runs the task on ubuntu x86_64 and fails if a file
+changes. The committed files come from x86_64 Linux: LiteRT's float kernels may
+round differently on another architecture, so regenerate there.
 
 ## Regenerating
 

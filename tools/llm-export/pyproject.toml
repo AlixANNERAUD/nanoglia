@@ -1,0 +1,31 @@
+[project]
+name = "nanoglia-llm-export"
+version = "0.0.0"
+description = "Exports a small decoder-only language model to a LiteRT model that nanoglia runs, and writes its golden case."
+requires-python = ">=3.12,<3.14"
+# litert-converter, a dependency of litert-torch, only ships x86_64 Linux and macOS arm64 wheels.
+dependencies = [
+    "ai-edge-litert==2.3.0",
+    "litert-torch==0.10.0",
+    "numpy",
+    # Workaround: litert-torch 0.10.0 imports TensorFlow (litert_torch/generative/layers/lora.py)
+    # but does not declare it (issue #92).
+    "tensorflow-cpu==2.22.0; sys_platform == 'linux'",
+    "tensorflow==2.22.0; sys_platform == 'darwin'",
+    "torch==2.14.1",
+]
+
+[tool.uv]
+package = false
+environments = [
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

@@ -29,7 +29,7 @@ let scores = ctx.output(0)?.as_slice::<i8>()?;
 | At a glance | |
 | --- | --- |
 | Models | TensorFlow Lite / LiteRT `.tflite`, **loaded at run time**: update a model over the air without reflashing the firmware |
-| Accuracy | **Bit-exact with TensorFlow Lite**: 483 of 486 golden cases pass (quantized outputs identical byte for byte, float32 ones within a relative 1e-5), including the [MLPerf Tiny](https://github.com/mlcommons/tiny) keyword-spotting, streaming-wakeword, visual-wake-words and image-classification models ([why the other 3 differ](documentation/explanation/bit-exactness.md)) |
+| Accuracy | **Bit-exact with TensorFlow Lite**: 484 of 487 golden cases pass (quantized outputs identical byte for byte, float32 ones within a relative 1e-5), including the [MLPerf Tiny](https://github.com/mlcommons/tiny) keyword-spotting, streaming-wakeword, visual-wake-words and image-classification models ([why the other 3 differ](documentation/explanation/bit-exactness.md)) |
 | Memory | **One allocation per model, one per inference context, none per inference**, all from the allocator you pass: the global allocator, your own, or a static buffer. Keyword spotting needs **23.3 KiB** for the model ([measured](documentation/reference/memory.md)), 28.3 KiB with the stack in a Cortex-M4 firmware ([measured](documentation/reference/performance.md#keyword-spotting-firmware)) |
 | Speed | CMSIS-NN (Cortex-M DSP and Helium), ESP-NN (ESP32-S3 SIMD); in WebAssembly, SIMD128 makes the models **2 to 3.3 times faster** ([measured](documentation/reference/performance.md)). On a laptop CPU (Linux virtual machine), the fastest of the five Rust engines compared on the four MLPerf Tiny models ([compared](documentation/reference/performance.md#compared-with-other-rust-engines)) |
 | Types | int8 (the TinyML standard), int16 (16x8) and float32, 72 operators ([list](documentation/reference/supported-operators.md)) |
@@ -60,7 +60,7 @@ the table. `nanoglia` keeps the model a file and the firmware a plain Rust binar
   ahead of time with `MemoryRequirements`: no fragmentation, no surprises at run time.
 - **The same numbers as on your PC.** Every kernel reproduces TensorFlow Lite's fixed-point
   arithmetic bit for bit, so a model validated in Python gives the same outputs on the device.
-  486 golden cases generated with LiteRT's reference kernels run on every commit, on the host and in
+  487 golden cases generated with LiteRT's reference kernels run on every commit, on the host and in
   WebAssembly.
 - **Safe on untrusted input.** A corrupted or malicious `.tflite` file returns an error with a
   wasi-nn error code and a precise reason. It never panics, never reads out of bounds.
@@ -221,7 +221,7 @@ The [documentation](documentation/README.md) follows the [Diátaxis](https://dia
 | | |
 | --- | --- |
 | **Tutorials** | [Run your first inference](documentation/tutorials/first-inference.md), [from training to the device](documentation/tutorials/train-and-deploy.md) |
-| **How-to guides** | [Check whether a model runs](documentation/how-to-guides/check-whether-a-model-runs.md), [size the memory](documentation/how-to-guides/size-memory.md), [convert a PyTorch model](documentation/how-to-guides/convert-a-pytorch-model.md), [run on a microcontroller](documentation/how-to-guides/run-on-a-microcontroller.md), [run the golden cases on a board](documentation/how-to-guides/run-the-golden-cases-on-a-board.md), [reduce the code size](documentation/how-to-guides/reduce-code-size.md), [run in the browser](documentation/how-to-guides/run-in-the-browser.md), [run long inferences without blocking](documentation/how-to-guides/run-long-inferences.md), [write a backend](documentation/how-to-guides/write-a-backend.md), [use nanoglia from C](documentation/how-to-guides/use-from-c.md) |
+| **How-to guides** | [Check whether a model runs](documentation/how-to-guides/check-whether-a-model-runs.md), [size the memory](documentation/how-to-guides/size-memory.md), [convert a PyTorch model](documentation/how-to-guides/convert-a-pytorch-model.md), [export a small language model](documentation/how-to-guides/export-a-small-language-model.md), [run on a microcontroller](documentation/how-to-guides/run-on-a-microcontroller.md), [run the golden cases on a board](documentation/how-to-guides/run-the-golden-cases-on-a-board.md), [reduce the code size](documentation/how-to-guides/reduce-code-size.md), [run in the browser](documentation/how-to-guides/run-in-the-browser.md), [run long inferences without blocking](documentation/how-to-guides/run-long-inferences.md), [write a backend](documentation/how-to-guides/write-a-backend.md), [use nanoglia from C](documentation/how-to-guides/use-from-c.md) |
 | **Explanation** | [Architecture](documentation/explanation/architecture.md), [bit-exactness with TensorFlow Lite](documentation/explanation/bit-exactness.md) |
 | **Reference** | [Supported operators](documentation/reference/supported-operators.md), [Cargo features](documentation/reference/features.md), [errors](documentation/reference/errors.md), [memory](documentation/reference/memory.md), [performance](documentation/reference/performance.md), [development tasks](documentation/reference/development-tasks.md) |
 
