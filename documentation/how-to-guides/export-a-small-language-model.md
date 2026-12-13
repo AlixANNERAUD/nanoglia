@@ -156,7 +156,13 @@ and `EXPAND_DIMS` running in place (the planner merges their input and
 output, see [In-place pairs](../reference/memory.md#in-place-pairs)). Before
 that change the execution context took 23024 bytes and one arena 53039
 bytes. The row of stories260K comes from a build before that change and
-has not been measured again with the merges. The planner does not merge a
+has not been measured again with the merges. With the four caches
+declared as states (`nanoglia check testdata/language-model/model.tflite
+--states auto`, on the same computer on 2026-12-13, on top of commit
+`49a287d` with the change that added `--states`), the execution context
+stays at 21008 bytes and the check reports 8192 bytes of states with
+nothing copied after an inference. The graph block grows to 30048 bytes
+(it holds the table of the states) and one arena to 51071. The planner does not merge a
 pinned input, so pinned caches would still be copied by
 `DYNAMIC_UPDATE_SLICE`; the caches of step 4 are states, which the planner
 does merge.
@@ -279,8 +285,9 @@ it into the state only when the step succeeds. The context is larger:
 29280 bytes for `testdata/language-model`, and the end of each step
 copies 8192 bytes ([Memory](../reference/memory.md#states)). From C, set
 `states`, `state_count` and `forbid_in_place` in `nanoglia_load_options`
-([Use nanoglia from C](use-from-c.md)). `nanoglia check` does not have
-states yet.
+([Use nanoglia from C](use-from-c.md)).
+`nanoglia check --states auto --without-in-place` shows these sizes
+([Check whether a model runs](check-whether-a-model-runs.md#4-declare-states)).
 
 ### Pinned inputs instead
 
@@ -388,8 +395,8 @@ converter writes weights from -127 to 127.
 - **The caches are inputs and outputs of the model.** Declared as
   states in place, they live in one buffer each and cost no copy. A failed step
   can leave a cache partly written: load with `without_in_place()` if
-  the application retries a step (see step 4). The C API has states
-  too; `nanoglia check` does not have them yet.
+  the application retries a step (see step 4). `nanoglia check
+  --states auto` sizes the states. The C API has states too.
 - **A fixed cache length.** The model computes at most the number of
   positions given to `--cache-length`.
 - **Tensor names take room.** The converter gives each tensor a long

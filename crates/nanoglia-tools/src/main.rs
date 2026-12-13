@@ -74,11 +74,35 @@ fn check(args: &Check) -> ExitCode {
             return ExitCode::from(USAGE);
         }
     }
+    let signatures = signatures.unwrap_or_default();
+    // A name that is not an input and an output is a wrong argument too. When the check walks no
+    // subgraph, there are no names to look for: the output gives the reason.
+    let mut states = Vec::new();
+    if let Some(request) = &args.states {
+        let selected = signatures.selected(args.signature.as_deref());
+        if let Some(names) = report::graph_names(model.bytes(), &signatures, selected) {
+            match report::resolve_states(&names, request) {
+                Ok(resolved) => states = resolved,
+                Err(message) => {
+                    eprintln!("nanoglia: {}: {message}", args.model.display());
+                    return ExitCode::from(USAGE);
+                }
+            }
+        }
+    }
+    let report = report::check(
+        model.bytes(),
+        args.backends,
+        args.signature.as_deref(),
+        &states,
+        args.without_in_place,
+    );
     let outcome = Outcome {
         args,
         model_bytes: model.len,
-        signatures: signatures.unwrap_or_default(),
-        report: report::check(model.bytes(), args.backends, args.signature.as_deref()),
+        signatures,
+        states,
+        report,
     };
     let text = if args.json {
         output::json(&outcome)

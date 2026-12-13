@@ -79,7 +79,7 @@ with a `_` arm.
 | `UnsupportedOperation` / `None` | `Target::Npu` and no operator runs on an NPU backend. | Use `Target::Auto` or `Target::Cpu`. |
 | `InvalidArgument` / `IndexOutOfRange` | An index of `LoadOptions::pinned_inputs` is not below the number of inputs (`index` is that index, saturated at `u32::MAX`). | Pin only inputs of the model (`Graph::input_count`). |
 | `InvalidArgument` / `IndexOutOfRange` | The input of a pair of `LoadOptions::states` is not below the number of inputs, or its output not below the number of outputs (`index` is that index, saturated at `u32::MAX`). The pairs are checked in order, after the pinned inputs. | Pair inputs and outputs of the model (`Graph::input_count`, `Graph::output_count`). |
-| `InvalidArgument` / `InvalidState { pair }` | The pair at position `pair` of `LoadOptions::states` cannot hold a state (see the table above). | Pair an input and an output of the same type, shape and quantization, each tensor in one pair ([Memory](memory.md#states)). |
+| `InvalidArgument` / `InvalidState { pair }` | The pair at position `pair` of `LoadOptions::states` cannot hold a state (see the table above). | Pair an input and an output of the same type, shape and quantization, each tensor in one pair ([Memory](memory.md#states)). `nanoglia check --states` reports the refused pair with the names of its input and output. |
 | `InvalidArgument` / `Misaligned` | A constant buffer of the model is not aligned for its type. | Place the model bytes on a 16-byte boundary ([Memory](memory.md#model-bytes)). |
 | `TooLarge` / `OutOfMemory` | The allocator refused the graph block (`load*`) or the planner's working memory (`compute*`). | Give a larger arena ([Size the memory](../how-to-guides/size-memory.md)). |
 

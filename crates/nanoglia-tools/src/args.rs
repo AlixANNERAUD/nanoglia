@@ -22,6 +22,16 @@ Options:
       --signature <KEY>  Check the entry subgraph of the signature with this
                          key, as a firmware that loads this signature runs
                          it. The output lists the signatures of the model
+      --states <LIST>    Hold graph inputs and outputs in state buffers, as a
+                         firmware that loads the model with
+                         LoadOptions::with_states does: auto pairs every input
+                         with the one output of the same name (names that
+                         several inputs or outputs share are skipped), or give
+                         the names, separated by commas, of tensors that are an
+                         input and an output. Without it, no state is declared
+      --without-in-place
+                         Merge no in-place pair of kernels, as a firmware that
+                         loads the model with LoadOptions::without_in_place
       --json             Print one JSON document instead of the table
   -h, --help             Print this help
   -V, --version          Print the version
@@ -89,6 +99,30 @@ impl Backends {
     }
 }
 
+/// The graph inputs and outputs that `--states` holds in state buffers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum States {
+    /// Every graph input that has the name of a graph output.
+    Auto,
+    /// The tensors with these names, each an input and an output.
+    Names(Vec<String>),
+}
+
+impl States {
+    fn parse(list: &str) -> Result<Self, String> {
+        if list.trim() == "auto" {
+            return Ok(Self::Auto);
+        }
+        let names: Vec<String> = list.split(',').map(|name| name.trim().to_owned()).collect();
+        if names.iter().any(String::is_empty) {
+            return Err(format!(
+                "invalid list of states `{list}` (expected `auto`, or names separated by commas)"
+            ));
+        }
+        Ok(Self::Names(names))
+    }
+}
+
 /// The arguments of `nanoglia check`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Check {
@@ -99,6 +133,10 @@ pub struct Check {
     pub ram: Option<usize>,
     /// The key of the signature to check.
     pub signature: Option<String>,
+    /// The states to declare, `None` for no state.
+    pub states: Option<States>,
+    /// Whether the memory planner merges no in-place pair.
+    pub without_in_place: bool,
 }
 
 /// What the command line asks for.
@@ -134,6 +172,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
     let mut backends = Backends::default();
     let mut ram = None;
     let mut signature = None;
+    let mut states = None;
+    let mut without_in_place = false;
     while let Some(arg) = args.next() {
         let Some(text) = arg.to_str() else {
             // Only a path may hold bytes that are not UTF-8.
@@ -151,12 +191,16 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
             }
         };
         match name {
-            "-h" | "--help" | "-V" | "--version" | "--json" if inline.is_some() => {
+            "-h" | "--help" | "-V" | "--version" | "--json" | "--without-in-place"
+                if inline.is_some() =>
+            {
                 return Err(format!("`{name}` takes no value"));
             }
             "-h" | "--help" => return Ok(Command::Help),
             "-V" | "--version" => return Ok(Command::Version),
             "--json" => json = true,
+            "--without-in-place" => without_in_place = true,
+            "--states" => states = Some(States::parse(&value(name)?)?),
             "--backends" => backends = Backends::parse(&value(name)?)?,
             "--ram" => ram = Some(parse_size(&value(name)?)?),
             "--signature" => signature = Some(value(name)?),
@@ -173,6 +217,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
             backends,
             ram,
             signature,
+            states,
+            without_in_place,
         })),
         (Some("check"), None) => Err("`check` needs the path of a model".to_owned()),
         (Some(other), _) => Err(format!("unknown command `{other}` (expected `check`)")),
@@ -229,6 +275,8 @@ mod tests {
                 backends: Backends::default(),
                 ram: None,
                 signature: None,
+                states: None,
+                without_in_place: false,
             }))
         );
         let Ok(Command::Check(check)) = parse_str(&[
@@ -239,6 +287,9 @@ mod tests {
             "64k",
             "--json",
             "--signature=decode",
+            "--without-in-place",
+            "--states",
+            "auto",
         ]) else {
             panic!("not a check");
         };
@@ -246,6 +297,28 @@ mod tests {
         assert_eq!(check.backends.names(), ["esp-nn", "kernels"]);
         assert_eq!(check.ram, Some(65536));
         assert!(check.json);
+        assert!(check.without_in_place);
+        assert_eq!(check.states, Some(States::Auto));
+    }
+
+    #[test]
+    fn states_are_auto_or_names() {
+        let states = |list: &str| match parse_str(&["check", "m.tflite", "--states", list]) {
+            Ok(Command::Check(check)) => Ok(check.states),
+            Ok(_) => panic!("not a check"),
+            Err(error) => Err(error),
+        };
+        assert_eq!(states("auto"), Ok(Some(States::Auto)));
+        assert_eq!(
+            states("k_0, v_0"),
+            Ok(Some(States::Names(vec![
+                "k_0".to_owned(),
+                "v_0".to_owned()
+            ])))
+        );
+        for bad in ["", "a,", ",a", "a,,b"] {
+            assert!(states(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
@@ -263,6 +336,8 @@ mod tests {
             &["check", "a.tflite", "--backends", ""],
             &["check", "a.tflite", "--fast"],
             &["check", "a.tflite", "--signature"],
+            &["check", "a.tflite", "--states"],
+            &["check", "a.tflite", "--without-in-place=yes"],
         ] {
             assert!(parse_str(bad).is_err(), "{bad:?}");
         }

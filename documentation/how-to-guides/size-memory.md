@@ -124,11 +124,15 @@ rejects its parameters is only reported by `Graph::load_in`, and by
 ([Check whether a model runs](check-whether-a-model-runs.md)).
 
 `ModelReport` and `nanoglia check` give the sizes without pinned inputs
-and without states. If you load with `LoadOptions::with_pinned_inputs` or
-`LoadOptions::with_states`, compute the sizes with
-`MemoryRequirements::compute_with_options` and the same options
+and without states, unless you give the options. If you load with
+`LoadOptions::with_pinned_inputs` or `LoadOptions::with_states`, compute
+the sizes with `MemoryRequirements::compute_with_options` or
+`ModelReport::check_with_options` and the same options
 ([Memory](../reference/memory.md#pinned-inputs),
-[States](../reference/memory.md#states)).
+[States](../reference/memory.md#states)). `nanoglia check` declares
+states with `--states` ([Check whether a model
+runs](check-whether-a-model-runs.md#4-declare-states)). It has no option
+for pinned inputs.
 
 ## See also
 
