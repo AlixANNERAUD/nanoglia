@@ -5,7 +5,7 @@
 //! cases generated outside the repository, such as the PyTorch export of
 //! `tools/oracle/pytorch_export.py`.
 
-use nanoglia::{Encoding, Graph, Target};
+use nanoglia::{Encoding, Graph, LoadOptions, Registry, Target};
 mod common;
 
 use common::{Aligned, repo_root};
@@ -141,10 +141,51 @@ fn expected_kernel(name: &str) -> Option<&'static str> {
         .map(|(_, kernel, _)| *kernel)
 }
 
-fn run(name: &str, case: &Case) -> Result<(), String> {
-    let model = Aligned::read(&repo_root().join(case.json["model"].as_str().unwrap()));
-    let graph = Graph::load_in(&[model.bytes()], Encoding::Autodetect, Target::Auto, Global)
-        .map_err(|e| format!("load: {e}"))?;
+/// The kernels that run in place when the memory planner merges their input and output: the
+/// kernels of `RESHAPE`, `SQUEEZE`, `EXPAND_DIMS` and `DYNAMIC_UPDATE_SLICE`.
+const IN_PLACE_KERNELS: &[&str] = &["rust/reshape", "rust/dynamic_update_slice"];
+
+/// Loads the model of `case` with `options`.
+fn load<'m>(model: &'m Aligned, options: LoadOptions<'_>) -> Result<Graph<'m, Global>, String> {
+    Graph::load_with_options(
+        &Registry::default(),
+        &[model.bytes()],
+        Encoding::Autodetect,
+        Target::Auto,
+        options,
+        Global,
+    )
+    .map_err(|e| format!("load: {e}"))
+}
+
+/// Runs `graph` on the inputs of `case` and returns the bytes of its outputs.
+fn compute(graph: &Graph<'_, Global>, case: &Case) -> Result<Vec<Vec<u8>>, String> {
+    let mut ctx = graph
+        .init_execution_context_in(Global)
+        .map_err(|e| format!("context: {e}"))?;
+    for (i, _) in case.json["inputs"].as_array().unwrap().iter().enumerate() {
+        let data = std::fs::read(case.dir.join(format!("input_{i}.bin"))).unwrap();
+        ctx.set_input(i, &data)
+            .map_err(|e| format!("input {i}: {e}"))?;
+    }
+    ctx.compute().map_err(|e| format!("compute: {e}"))?;
+    (0..case.json["outputs"].as_array().unwrap().len())
+        .map(|i| {
+            let output = ctx.output(i).map_err(|e| format!("output {i}: {e}"))?;
+            Ok(output.bytes().to_vec())
+        })
+        .collect()
+}
+
+fn model_of(case: &Case) -> Aligned {
+    Aligned::read(&repo_root().join(case.json["model"].as_str().unwrap()))
+}
+
+/// Runs `case` and returns the bytes of its outputs, after the comparison with the expected ones,
+/// and whether one of its kernels runs in place (`IN_PLACE_KERNELS`).
+fn run(name: &str, case: &Case) -> Result<(Vec<Vec<u8>>, bool), String> {
+    let model = model_of(case);
+    let graph = load(&model, LoadOptions::new())?;
     if let Some(expected) = expected_kernel(name) {
         for i in 0..graph.operator_count() {
             let kernel = graph.kernel_name(i);
@@ -161,32 +202,56 @@ fn run(name: &str, case: &Case) -> Result<(), String> {
         })
         .count();
     ESP_NN_OPERATORS.fetch_add(esp_nn, Ordering::Relaxed);
-    let mut ctx = graph
-        .init_execution_context_in(Global)
-        .map_err(|e| format!("context: {e}"))?;
+    let in_place = (0..graph.operator_count()).any(|i| {
+        graph
+            .kernel_name(i)
+            .is_some_and(|n| IN_PLACE_KERNELS.contains(&n))
+    });
     let tolerance = case.json["tolerance"].as_f64().unwrap_or(0.0);
 
-    for (i, _) in case.json["inputs"].as_array().unwrap().iter().enumerate() {
-        let data = std::fs::read(case.dir.join(format!("input_{i}.bin"))).unwrap();
-        ctx.set_input(i, &data)
-            .map_err(|e| format!("input {i}: {e}"))?;
-    }
-    ctx.compute().map_err(|e| format!("compute: {e}"))?;
+    let outputs = compute(&graph, case)?;
     for (i, spec) in case.json["outputs"].as_array().unwrap().iter().enumerate() {
         let expected = std::fs::read(case.dir.join(format!("output_{i}.bin"))).unwrap();
-        let actual = ctx.output(i).map_err(|e| format!("output {i}: {e}"))?;
-        if actual.bytes().len() != expected.len() {
+        let actual = &outputs[i];
+        if actual.len() != expected.len() {
             return Err(format!(
                 "output {i}: {} bytes, expected {}",
-                actual.bytes().len(),
+                actual.len(),
                 expected.len()
             ));
         }
-        let diff = max_diff(spec["dtype"].as_str().unwrap(), actual.bytes(), &expected);
+        let diff = max_diff(spec["dtype"].as_str().unwrap(), actual, &expected);
         if diff > tolerance {
             return Err(format!(
                 "output {i}: max diff {diff} > tolerance {tolerance}"
             ));
+        }
+    }
+    Ok((outputs, in_place))
+}
+
+/// Runs `case` again with the memory planner merging no pair of input and output, and checks that
+/// the outputs have the same bytes as `outputs`, those of the run that merges them.
+///
+/// The golden comparison itself stays on the default run: this one checks that the in-place
+/// kernels (`IN_PLACE_KERNELS`) compute what they compute with separate buffers. A second run of
+/// every case made the suite almost twice as long, so only the models with one of these kernels
+/// run again.
+fn check_without_in_place(case: &Case, outputs: &[Vec<u8>]) -> Result<(), String> {
+    let model = model_of(case);
+    let merged = load(&model, LoadOptions::new())?;
+    if !(0..merged.operator_count()).any(|i| {
+        merged
+            .kernel_name(i)
+            .is_some_and(|n| IN_PLACE_KERNELS.contains(&n))
+    }) {
+        return Ok(());
+    }
+    let graph = load(&model, LoadOptions::new().without_in_place())?;
+    let separate = compute(&graph, case).map_err(|e| format!("without in place: {e}"))?;
+    for (i, (merged, separate)) in outputs.iter().zip(&separate).enumerate() {
+        if merged != separate {
+            return Err(format!("output {i}: differs without in place"));
         }
     }
     Ok(())
@@ -239,13 +304,23 @@ fn golden_cases() {
             .iter()
             .find(|(n, _)| *n == name)
             .map(|(_, r)| r.as_str());
-        match (run(&name, case), reason) {
-            (Ok(()), None) => println!("ok       {name}"),
+        let result = run(&name, case);
+        // A case that fails the comparison with LiteRT has no merged outputs to compare: it stays
+        // pending, and the default run decides.
+        if let Ok((outputs, true)) = &result {
+            if let Err(e) = check_without_in_place(case, outputs) {
+                println!("FAIL     {name}: {e}");
+                failures.push(name);
+                continue;
+            }
+        }
+        match (result, reason) {
+            (Ok(_), None) => println!("ok       {name}"),
             (Err(e), Some(reason)) => {
                 pending += 1;
                 println!("pending  {name}: {e} ({reason})");
             }
-            (Ok(()), Some(_)) => {
+            (Ok(_), Some(_)) => {
                 println!("FIXED    {name}: remove it from testdata/pending.json");
                 failures.push(name);
             }
