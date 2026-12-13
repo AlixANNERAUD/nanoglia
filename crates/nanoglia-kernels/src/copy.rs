@@ -42,12 +42,14 @@ fn copy_params(op: &OpDesc<'_, '_>) -> Result<CopyParams> {
 fn copy_eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
     let p: CopyParams = *pod::read(ctx.persist)?;
     let len = p.bytes as usize;
+    // The memory planner may merge the input with the output: the output holds the bytes already
+    // and the input slot is empty.
+    if ctx.shares_input(0) {
+        return Ok(());
+    }
     let input = in_slice::<u8>(ctx.inputs, 0, len)?;
     let output = out_slice::<u8>(ctx.outputs, 0, len)?;
-    // The interpreter may give the output the input's memory: nothing to do then.
-    if input.as_ptr() != output.as_ptr() {
-        output.copy_from_slice(input);
-    }
+    output.copy_from_slice(input);
     Ok(())
 }
 
@@ -56,5 +58,6 @@ fixed_kernel!(
     RESHAPE,
     "rust/reshape",
     copy_params,
-    copy_eval
+    copy_eval,
+    in_place(0, 0)
 );

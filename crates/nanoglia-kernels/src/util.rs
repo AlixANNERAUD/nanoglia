@@ -35,8 +35,21 @@ macro_rules! pod_struct {
 pub(crate) use pod_struct;
 
 /// Declares a kernel whose persistent parameters are a single [`Pod`] struct computed from the
-/// operator by `$params` (which also validates the operator).
+/// operator by `$params` (which also validates the operator). With `in_place($input, $output)`
+/// after the evaluation function, the kernel also declares that output `$output` may take the
+/// memory of input `$input` (see `KernelPlan::with_in_place`): its `eval` must then not read that
+/// input when `EvalCtx::shares_input` says so.
 macro_rules! fixed_kernel {
+    ($(#[$meta:meta])* $kernel:ident, $name:literal, $params:path, $eval:path,
+        in_place($input:expr, $output:expr)) => {
+        $(#[$meta])*
+        pub(crate) static $kernel: nanoglia_core::backend::FnKernel = nanoglia_core::backend::FnKernel {
+            name: $name,
+            plan: |op| Ok(crate::util::plan_fixed(op, $params)?.with_in_place($input, $output)),
+            prepare: |op, persist| crate::util::prepare_fixed(op, persist, $params),
+            eval: $eval,
+        };
+    };
     ($(#[$meta:meta])* $kernel:ident, $name:literal, $params:path, $eval:path) => {
         $(#[$meta])*
         pub(crate) static $kernel: nanoglia_core::backend::FnKernel = nanoglia_core::backend::FnKernel {
