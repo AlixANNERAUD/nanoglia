@@ -5,8 +5,8 @@
 
 use nanoglia::core::allocator_api2::alloc::Global;
 use nanoglia::{
-    BuiltinOp, Detail, Encoding, Error, Graph, MemoryRequirements, ModelReport, Observer, OpCode,
-    OpInfo, Target,
+    BuiltinOp, Detail, Encoding, Error, ErrorCode, Graph, MemoryRequirements, ModelReport,
+    Observer, OpCode, OpInfo, Target,
 };
 
 #[allow(dead_code)]
@@ -703,17 +703,40 @@ fn each_output_of_a_decomposition_is_an_operator_result() {
     assert_refused(&called(constant), unsupported(), 0);
     // An omitted output of the operator, or `-1` in the outputs of the decomposition: the
     // reader refuses both before loading inlines anything.
-    let operators = [(COMPOSITE, &[0][..], &[-1][..])];
-    let entry = graph_with(&tensors(&["x", "y"]), &[0], &[0], &operators, &[(0, 1)]);
+    // y = NEG(x) is the output of the graph, so that only the `-1` is wrong.
+    let operators = [(COMPOSITE, &[0][..], &[-1][..]), (NEG, &[0], &[1])];
+    let entry = graph_with(&tensors(&["x", "y"]), &[0], &[1], &operators, &[(0, 1)]);
     let omitted = graph_with(&tensors(&["a", "c"]), &[0], &[-1], &[], &[]);
     for model in [model_with(vec![entry, negate_add()], &[K]), called(omitted)] {
         let model = Aligned::copy(&model);
         let error = load(model.bytes()).unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidEncoding);
         assert!(matches!(error.detail, Detail::MalformedModel { offset } if offset > 0));
     }
-    // An output that no operator produces: the composite is inlined, and the planner finds that
+    // A result that no operator produces: the composite is inlined, and the planner finds that
     // the output of the graph is never written.
     let unproduced = graph_with(&tensors(&["a", "c"]), &[0], &[1], &[], &[]);
-    let model = Aligned::copy(&called(unproduced));
-    assert_eq!(load(model.bytes()).unwrap_err(), malformed());
+    assert_inlined_but_fails(&called(unproduced.clone()), malformed());
+    // y = COMPOSITE(x); z = NEG(y): an operator reads the result that is never written.
+    let operators = [(COMPOSITE, &[0][..], &[1][..]), (NEG, &[1], &[2])];
+    let entry = graph_with(
+        &tensors(&["x", "y", "z"]),
+        &[0],
+        &[2],
+        &operators,
+        &[(0, 1)],
+    );
+    assert_inlined_but_fails(&model_with(vec![entry, unproduced], &[]), malformed());
+    // (y, z) = COMPOSITE(x) = (NEG(a), c), c never written; w = ADD(y, z).
+    let one = graph_with(
+        &tensors(&["a", "b", "c"]),
+        &[0],
+        &[1, 2],
+        &[(NEG, &[0], &[1])],
+        &[],
+    );
+    let operators = [(COMPOSITE, &[0][..], &[1, 2][..]), (ADD, &[1, 2], &[3])];
+    let names = ["x", "y", "z", "w"];
+    let entry = graph_with(&tensors(&names), &[0], &[3], &operators, &[(0, 1)]);
+    assert_inlined_but_fails(&model_with(vec![entry, one], &[]), malformed());
 }
