@@ -191,8 +191,9 @@ signature of a model with several subgraphs. A model with several
 subgraphs and several signatures does not run until you name one. A key
 that the model does not have exits with status 2. The check walks the
 entry subgraph and the decompositions of its `STABLEHLO_COMPOSITE`
-operators. The other operators that call a subgraph, `WHILE` and `IF`,
-have no kernel.
+operators. It also walks the decompositions of the composite operators
+in a decomposition, up to 4 nested composite operators. The other
+operators that call a subgraph, `WHILE` and `IF`, have no kernel.
 
 ## 4. Give a RAM budget
 
