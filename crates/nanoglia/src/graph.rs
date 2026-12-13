@@ -180,6 +180,7 @@ pub struct Graph<'m, A: Allocator> {
     io: Section<i32>,
     instances: Section<Instance>,
     segments: Section<Segment>,
+    states: Section<StateEntry>,
     arena_size: usize,
     scratch_offset: usize,
     scratch_size: usize,
@@ -408,6 +409,7 @@ impl<'m, A: Allocator> Graph<'m, A> {
             entry,
             subgraph,
             signature,
+            ..
         } = opened;
         let sizing = Sizing::compute(registry, target, &opened)?;
         let sections = &sizing.sections;
@@ -416,7 +418,22 @@ impl<'m, A: Allocator> Graph<'m, A> {
 
         // Memory plan, in the working sections of the block.
         let (intervals, order) = sections.working_memory(memory);
-        let activations = plan_activations(&opened, registry, target, options, intervals, order)?;
+        let activations =
+            plan_activations(&opened, registry, target, options, intervals, order)?.activations;
+
+        // The states, in the order of the options, with the mode the plan gave each.
+        for (p, pair) in options.states.iter().enumerate() {
+            let (intervals, _) = sections.working_memory(memory);
+            let in_place = state_in_place(&opened.subgraph, pair, intervals)?;
+            let (input, output) = (pair.input as u32, pair.output as u32);
+            let slot = sections.states.uninit(memory).get_mut(p);
+            let slot = slot.ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?;
+            slot.write(StateEntry {
+                input,
+                output,
+                in_place,
+            });
+        }
 
         // The instances and the location of every tensor.
         let mut instance = 0usize;
@@ -580,6 +597,7 @@ impl<'m, A: Allocator> Graph<'m, A> {
             io: sizing.sections.io,
             instances: sizing.sections.instances,
             segments: sizing.sections.segments,
+            states: sizing.sections.states,
             arena_size,
             scratch_offset,
             scratch_size,
@@ -706,6 +724,43 @@ impl<'m, A: Allocator> Graph<'m, A> {
         self.ops().get(index).map(|op| op.kernel.name())
     }
 
+    /// The states of the graph, in the order of the options: the input and output of each pair,
+    /// the bytes of its buffer, and its mode (see [`LoadOptions::with_states`]).
+    pub fn states(&self) -> impl Iterator<Item = StateInfo> + '_ {
+        self.state_entries().iter().map(|state| StateInfo {
+            input: state.input as usize,
+            output: state.output as usize,
+            bytes: arena_range(self.state_location(state)).map_or(0, |(_, len)| len),
+            in_place: state.in_place,
+        })
+    }
+
+    fn state_entries(&self) -> &[StateEntry] {
+        self.states.get(self.block.as_slice())
+    }
+
+    /// The location of the state buffer: that of the input of the pair.
+    fn state_location(&self, state: &StateEntry) -> Location {
+        match self.subgraph.inputs().get(state.input as usize) {
+            Some(raw) => self.location(raw),
+            None => Location::Unused,
+        }
+    }
+
+    /// The copies that end a successful inference: for each state in copy mode, the offset of
+    /// its output, the offset of its buffer and their length in bytes.
+    pub(crate) fn state_copies(&self) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
+        self.state_entries()
+            .iter()
+            .filter(|state| !state.in_place)
+            .filter_map(|state| {
+                let output = self.subgraph.outputs().get(state.output as usize)?;
+                let (output, len) = arena_range(self.location(output))?;
+                let (buffer, buffer_len) = arena_range(self.state_location(state))?;
+                (len == buffer_len).then_some((output, buffer, len))
+            })
+    }
+
     fn io_list(&self, io: Io) -> LeSlice<'m, i32> {
         match io {
             Io::Input => self.subgraph.inputs(),
@@ -818,13 +873,23 @@ impl<'m, A: Allocator> Graph<'m, A> {
         Ok((self.io_desc(Io::Input, index)?, self.location(raw)))
     }
 
+    /// The description of output `index`, and its location: for the output of a state, the
+    /// state buffer.
     pub(crate) fn output_tensor(&self, index: usize) -> Result<(TensorDesc<'m>, Location)> {
         let raw = self.subgraph.outputs().get(index).ok_or_else(|| {
             Error::invalid_argument(Detail::IndexOutOfRange {
                 index: index as u32,
             })
         })?;
-        Ok((self.io_desc(Io::Output, index)?, self.location(raw)))
+        let state = self
+            .state_entries()
+            .iter()
+            .find(|s| s.output as usize == index);
+        let location = match state {
+            Some(state) => self.state_location(state),
+            None => self.location(raw),
+        };
+        Ok((self.io_desc(Io::Output, index)?, location))
     }
 }
 
@@ -852,6 +917,14 @@ impl<'m> Graph<'m, nanoglia_core::allocator_api2::alloc::Global> {
         >,
     > {
         self.init_execution_context_in(nanoglia_core::allocator_api2::alloc::Global)
+    }
+}
+
+/// The offset and length of an activation.
+fn arena_range(location: Location) -> Option<(usize, usize)> {
+    match location {
+        Location::Arena { offset, len } => Some((offset as usize, len as usize)),
+        _ => None,
     }
 }
 
@@ -941,6 +1014,45 @@ pub struct LoadOptions<'o> {
     /// `true` if the memory planner merges no in-place pair: see [`Self::without_in_place`].
     /// `false` by default.
     pub forbid_in_place: bool,
+    /// The pairs of a graph input and a graph output that hold one state: see
+    /// [`Self::with_states`]. Empty by default.
+    pub states: &'o [StatePair],
+}
+
+/// A graph input and a graph output that hold one state ([`LoadOptions::with_states`]): the
+/// output of an inference is the input of the next one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct StatePair {
+    /// Index of the input, in the order of [`Graph::input`].
+    pub input: usize,
+    /// Index of the output, in the order of [`Graph::output`].
+    pub output: usize,
+}
+
+/// A state of a loaded graph, as [`Graph::states`] reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct StateInfo {
+    /// Index of the input of the pair.
+    pub input: usize,
+    /// Index of the output of the pair.
+    pub output: usize,
+    /// Bytes of the state buffer.
+    pub bytes: usize,
+    /// `true` if the operators update the state buffer in place, `false` if a successful
+    /// inference copies the output into it.
+    pub in_place: bool,
+}
+
+/// A state, in the graph block.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StateEntry {
+    /// Index of the graph input.
+    input: u32,
+    /// Index of the graph output.
+    output: u32,
+    /// `true` if the chain of operators from the input to the output runs in place.
+    in_place: bool,
 }
 
 impl<'o> LoadOptions<'o> {
@@ -950,7 +1062,50 @@ impl<'o> LoadOptions<'o> {
             pinned_inputs: &[],
             signature: None,
             forbid_in_place: false,
+            states: &[],
         }
+    }
+
+    /// Holds each pair of `states` (a graph input and a graph output) in one buffer of the
+    /// execution context that persists between inferences: the state.
+    ///
+    /// Use it for the key and value caches of a language model: each cache is a graph input
+    /// and a graph output of the same type and shape, and an operator such as
+    /// `DYNAMIC_UPDATE_SLICE` writes the row of the new token into it. With the pair as a state,
+    /// the cache is held once, and the application does not copy it between two steps.
+    ///
+    /// In the execution context, the input of a pair
+    /// ([`ExecutionContext::set_input`](crate::ExecutionContext::set_input),
+    /// [`ExecutionContext::input_mut`](crate::ExecutionContext::input_mut)) and its output
+    /// ([`ExecutionContext::output`](crate::ExecutionContext::output)) are both views of the
+    /// state buffer. A new context starts with zeros in it. The application can write the state
+    /// before an inference, for example to reset it.
+    ///
+    /// The memory planner gives each state one of two modes ([`Graph::states`]):
+    ///
+    /// - **In place**: every operator from the input to the output runs in place, as
+    ///   `DYNAMIC_UPDATE_SLICE` and `RESHAPE` do when the input is not read after them. The
+    ///   operators write the state buffer directly, and the output takes no other memory. An
+    ///   inference that fails, or that is cancelled or interrupted, can leave the state partly
+    ///   updated.
+    /// - **Copy**: otherwise. The output has its own memory, and the planner keeps every other
+    ///   tensor out of the state buffer. When the last operator succeeds, the context copies the
+    ///   output into the state buffer. The state changes only at the end of a successful
+    ///   inference.
+    ///
+    /// With [`Self::without_in_place`], every state is in copy mode (unless the output is the
+    /// input tensor itself). A state is counted in each context once
+    /// ([`MemoryBreakdown::state_bytes`]); copy mode adds the memory of the output and the copy
+    /// ([`MemoryBreakdown::copied_state_bytes`]).
+    ///
+    /// Loading fails with [`Detail::IndexOutOfRange`] for an index that is not an input or an
+    /// output, and with [`Detail::InvalidState`] (the position of the pair in `states`) if the
+    /// input or the output is constant, if they differ in type or shape, if a tensor is in two
+    /// pairs, or if the output is a graph input other than the input of its pair. An input that
+    /// is also pinned ([`Self::with_pinned_inputs`]) follows the rules of its state.
+    pub const fn with_states(mut self, states: &'o [StatePair]) -> Self {
+        self.states = states;
+        self
     }
 
     /// Keeps the memory planner from merging the in-place pairs that kernels declare
@@ -1184,6 +1339,12 @@ pub struct MemoryBreakdown {
     /// Part of each context: the scratch area shared by all operators, the largest scratch any
     /// kernel asks for.
     pub scratch_bytes: usize,
+    /// Part of [`Self::activation_bytes`]: the buffers of the states
+    /// ([`LoadOptions::with_states`]), each counted once.
+    pub state_bytes: usize,
+    /// The bytes that each successful inference copies into the buffers of the states in copy
+    /// mode: 0 when every state is in place.
+    pub copied_state_bytes: usize,
 }
 
 impl MemoryBreakdown {
@@ -1211,7 +1372,7 @@ pub(crate) fn measure(
 ) -> Result<MemoryBreakdown> {
     // In the order of loading, so that a model refused for several reasons gets the same error.
     let (intervals, order) = working.working_memory(memory);
-    let activations = plan_activations(opened, registry, target, options, intervals, order)?;
+    let planned = plan_activations(opened, registry, target, options, intervals, order)?;
     // Reject the models loading would reject for their constants, too.
     inline::walk(opened.model, opened.entry, |visit| {
         let Visit::Instance { subgraph, base } = visit else {
@@ -1224,7 +1385,7 @@ pub(crate) fn measure(
         Ok(())
     })?;
     let overflow = || Error::out_of_memory(usize::MAX);
-    let activation_bytes = align_up(activations).ok_or_else(overflow)?;
+    let activation_bytes = align_up(planned.activations).ok_or_else(overflow)?;
     let scratch_bytes = align_up(sizing.scratch_size).ok_or_else(overflow)?;
     Ok(MemoryBreakdown {
         graph_bytes: sizing.block_size,
@@ -1234,6 +1395,8 @@ pub(crate) fn measure(
         persistent_bytes: sizing.block_size - sizing.persist_start,
         activation_bytes,
         scratch_bytes,
+        state_bytes: planned.state_bytes,
+        copied_state_bytes: planned.copied_state_bytes,
     })
 }
 
@@ -1286,6 +1449,8 @@ pub(crate) struct Opened<'m> {
     pub subgraph: SubGraph<'m>,
     /// The signature whose entry subgraph is `subgraph`, if loading selected one.
     pub signature: Option<Signature<'m>>,
+    /// The number of states of the options ([`LoadOptions::with_states`]).
+    pub states: usize,
 }
 
 /// Checks the encoding, verifies the model and selects the subgraph to load
@@ -1333,6 +1498,7 @@ pub(crate) fn open<'m>(
         entry,
         subgraph,
         signature,
+        states: options.states.len(),
     })
 }
 
@@ -1343,6 +1509,7 @@ pub(crate) struct BlockSections<'k> {
     io: Section<i32>,
     instances: Section<Instance>,
     segments: Section<Segment>,
+    states: Section<StateEntry>,
     working: WorkingSections,
 }
 
@@ -1447,6 +1614,7 @@ impl Sizing<'_> {
         let tables = counts.instances > 1;
         let instances = Section::new(&mut layout, if tables { counts.instances } else { 0 })?;
         let segments = Section::new(&mut layout, if tables { counts.segments } else { 0 })?;
+        let states = Section::new(&mut layout, opened.states)?;
         let working = WorkingSections::new(&mut layout, counts.tensors)?;
         let persist_start =
             align_up(layout.size()).ok_or_else(|| Error::out_of_memory(usize::MAX))?;
@@ -1460,6 +1628,7 @@ impl Sizing<'_> {
                 io,
                 instances,
                 segments,
+                states,
                 working,
             },
             persist_start,
@@ -1474,19 +1643,46 @@ impl Sizing<'_> {
 /// and no operator has produced yet.
 const READ_EMPTY: u32 = u32::MAX;
 
-/// Computes when each activation tensor is alive and places it in the context arena.
+/// The result of [`plan_activations`].
+pub(crate) struct Planned {
+    /// Size of the activation area.
+    activations: usize,
+    /// Bytes of the state buffers.
+    state_bytes: usize,
+    /// Bytes of the state buffers in copy mode.
+    copied_state_bytes: usize,
+}
+
+/// Value of `order[t]`, while merging, for a tensor `t` whose memory no other tensor may take:
+/// the input of a state in copy mode.
+const REFUSED: u32 = 1;
+
+/// Computes when each activation tensor is alive, merges the in-place pairs and places the
+/// tensors in the context arena ([`planner::plan`]).
 ///
-/// Fills `intervals` (one per tensor: size, first and last operator, offset; `first ==
-/// u32::MAX` for tensors no operator uses) and returns the size of the activation area.
-/// Checks the dataflow: every activation is produced once, before it is consumed. A tensor
-/// without elements that operators read and no operator produces is accepted: the kernels see
-/// a tensor that is not constant and has no elements.
+/// Fills `intervals` (see [`lifetimes`]; a merged tensor is an alias of its root, see
+/// [`ALIASED`]) and returns the size of the activation area. Unless `options` forbid it, merges
+/// the in-place pairs that the kernels declare ([`merge_in_place`]). The kernels are chosen from
+/// `registry` as loading chooses them.
 ///
-/// A pinned input, like a graph output, is alive until after the last operator: no tensor
-/// produced during the inference can share its memory.
+/// The states of `options` ([`LoadOptions::with_states`]) are planned in this order:
 ///
-/// Then, unless `options` forbid it, merges the in-place pairs that the kernels declare
-/// ([`merge_in_place`]). The kernels are chosen from `registry` as loading chooses them.
+/// 1. Merge the pairs, with the input of each state alive only until its last reader, as any
+///    input. The first operator of the chain from the input to the output of a state must be
+///    the last reader of the input, or it does not merge (see [`merge_in_place`]): the lifetime
+///    of the input is extended after the merge, not before.
+/// 2. A state is in place if its output is an alias of its input (or is its input): every
+///    operator of the chain merged. A merged chain only grows from its last tensor, because
+///    each merge needs the operator to be the last reader of the root: the tensors in the
+///    buffer of a state in place are thus the steps of its chain, and no other one.
+/// 3. A state whose output is not an alias of its input is in copy mode: its input must keep
+///    the state until the end of the inference, and no other tensor may take its memory. If a
+///    chain took it, the lifetimes are computed again and the pairs merged again, with the
+///    input of each state in copy mode refused as a root. Refusing a root changes only the
+///    chain of that root, so the mode of the other states stays the same.
+/// 4. The input of every state is alive from the first operator to after the last one. In copy
+///    mode, the output, a graph output, is alive until after the last operator too: the two
+///    buffers are distinct, and the context copies one into the other at the end.
 fn plan_activations(
     opened: &Opened<'_>,
     registry: &Registry<'_>,
@@ -1494,7 +1690,124 @@ fn plan_activations(
     options: LoadOptions<'_>,
     intervals: &mut [Interval],
     order: &mut [u32],
-) -> Result<usize> {
+) -> Result<Planned> {
+    let op_count = lifetimes(opened, options, intervals)?;
+    // `ALIASED` must not be an operator index.
+    if !options.forbid_in_place && op_count < ALIASED {
+        order.fill(0);
+        merge_in_place(opened, registry, target, intervals, order)?;
+        let mut again = false;
+        for pair in options.states {
+            let (input, _) = state_tensors(&opened.subgraph, pair, intervals.len())?;
+            if !state_in_place(&opened.subgraph, pair, intervals)? {
+                *order.get_mut(input).ok_or_else(malformed)? = REFUSED;
+                let taken = |iv: &Interval| iv.first == ALIASED && iv.last as usize == input;
+                again |= intervals.iter().any(taken);
+            }
+        }
+        if again {
+            lifetimes(opened, options, intervals)?;
+            merge_in_place(opened, registry, target, intervals, order)?;
+        }
+    }
+    let overflow = || Error::out_of_memory(usize::MAX);
+    let (mut state_bytes, mut copied_state_bytes) = (0usize, 0usize);
+    for pair in options.states {
+        let (input, _) = state_tensors(&opened.subgraph, pair, intervals.len())?;
+        let in_place = state_in_place(&opened.subgraph, pair, intervals)?;
+        let iv = intervals.get_mut(input).ok_or_else(malformed)?;
+        iv.last = op_count;
+        let bytes = iv.size as usize;
+        state_bytes = state_bytes.checked_add(bytes).ok_or_else(overflow)?;
+        if !in_place {
+            copied_state_bytes = copied_state_bytes.checked_add(bytes).ok_or_else(overflow)?;
+        }
+    }
+    let activations = planner::plan(intervals, order).ok_or_else(overflow)?;
+    Ok(Planned {
+        activations,
+        state_bytes,
+        copied_state_bytes,
+    })
+}
+
+/// The tensor ids of the input and the output of a state, or [`Detail::IndexOutOfRange`] for an
+/// index that is not an input or an output.
+fn state_tensors(
+    subgraph: &SubGraph<'_>,
+    pair: &StatePair,
+    tensor_count: usize,
+) -> Result<(usize, usize)> {
+    let out_of_range = |index: usize| {
+        Error::invalid_argument(Detail::IndexOutOfRange {
+            index: u32::try_from(index).unwrap_or(u32::MAX),
+        })
+    };
+    let input = subgraph.inputs().get(pair.input);
+    let input = input.ok_or_else(|| out_of_range(pair.input))?;
+    let output = subgraph.outputs().get(pair.output);
+    let output = output.ok_or_else(|| out_of_range(pair.output))?;
+    Ok((
+        tensor_index(input, tensor_count)?.ok_or_else(malformed)?,
+        tensor_index(output, tensor_count)?.ok_or_else(malformed)?,
+    ))
+}
+
+/// Whether the output of a state shares the memory of its input in the merged `intervals`.
+fn state_in_place(
+    subgraph: &SubGraph<'_>,
+    pair: &StatePair,
+    intervals: &[Interval],
+) -> Result<bool> {
+    let (input, output) = state_tensors(subgraph, pair, intervals.len())?;
+    Ok(root_of(intervals, output)? == input)
+}
+
+/// Checks the states of the options, in order: see [`LoadOptions::with_states`].
+fn check_states(subgraph: &SubGraph<'_>, states: &[StatePair], tensor_count: usize) -> Result<()> {
+    for (p, pair) in states.iter().enumerate() {
+        let (input, output) = state_tensors(subgraph, pair, tensor_count)?;
+        let invalid = Error::invalid_argument(Detail::InvalidState {
+            pair: u32::try_from(p).unwrap_or(u32::MAX),
+        });
+        let (input_desc, output_desc) = (subgraph.tensor(input)?, subgraph.tensor(output)?);
+        if input_desc.is_constant() || output_desc.is_constant() {
+            return Err(invalid);
+        }
+        if input_desc.dtype != output_desc.dtype || input_desc.dims != output_desc.dims {
+            return Err(invalid);
+        }
+        for earlier in &states[..p] {
+            let (earlier_input, earlier_output) = state_tensors(subgraph, earlier, tensor_count)?;
+            if earlier_input == input || earlier_output == output {
+                return Err(invalid);
+            }
+        }
+        for raw in subgraph.inputs().iter() {
+            if tensor_index(raw, tensor_count)? == Some(output) && output != input {
+                return Err(invalid);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Computes when each activation tensor is alive.
+///
+/// Fills `intervals` (one per tensor: size, first and last operator; `first == u32::MAX` for
+/// tensors no operator uses) and returns the number of operators. Checks the dataflow: every
+/// activation is produced once, before it is consumed. A tensor without elements that operators
+/// read and no operator produces is accepted: the kernels see a tensor that is not constant and
+/// has no elements. Checks the pinned inputs and the states of `options`.
+///
+/// A pinned input, like a graph output, is alive until after the last operator: no tensor
+/// produced during the inference can share its memory. A pinned input that is the input of a
+/// state is not: [`plan_activations`] extends it after the merge.
+fn lifetimes(
+    opened: &Opened<'_>,
+    options: LoadOptions<'_>,
+    intervals: &mut [Interval],
+) -> Result<u32> {
     let subgraph = &opened.subgraph;
     let tensor_count = intervals.len();
     intervals.fill(Interval {
@@ -1604,16 +1917,19 @@ fn plan_activations(
             })
         })?;
         let t = tensor_index(raw, tensor_count)?.ok_or_else(malformed)?;
-        intervals[t].last = op_count;
+        let state = |pair: &StatePair| {
+            let input = subgraph.inputs().get(pair.input);
+            input.is_some_and(|raw| tensor_index(raw, tensor_count) == Ok(Some(t)))
+        };
+        if !options.states.iter().any(state) {
+            intervals[t].last = op_count;
+        }
     }
+    check_states(subgraph, options.states, tensor_count)?;
     if let Some((_, error)) = size_error {
         return Err(error);
     }
-    // `ALIASED` must not be an operator index.
-    if !options.forbid_in_place && op_count < ALIASED {
-        merge_in_place(opened, registry, target, intervals)?;
-    }
-    planner::plan(intervals, order).ok_or_else(|| Error::out_of_memory(usize::MAX))
+    Ok(op_count)
 }
 
 /// Value of `Interval::first` for a tensor merged with an input: its `last` is the id of the
@@ -1636,7 +1952,8 @@ const ALIASED: u32 = u32::MAX - 1;
 /// - `t` (or a tensor merged with it) is at no other input position of `k`;
 /// - `t` and `u` have the same number of bytes, more than zero.
 ///
-/// Another pair is ignored, and its kernel runs without the merge.
+/// Another pair is ignored, and its kernel runs without the merge. A pair whose root is marked
+/// [`REFUSED`] in `refused` (indexed by tensor id) is ignored too.
 ///
 /// A merged output becomes an alias of the root of `t`: `t` itself, or the root `t` is an alias
 /// of. The lifetime of the root is extended to the end of the lifetime of `u`. A root never becomes
@@ -1647,17 +1964,13 @@ fn merge_in_place(
     registry: &Registry<'_>,
     target: Target,
     intervals: &mut [Interval],
+    refused: &[u32],
 ) -> Result<()> {
     let root = |intervals: &[Interval], raw: i32| -> Result<Option<usize>> {
-        let Some(t) = tensor_index(raw, intervals.len())? else {
-            return Ok(None);
-        };
-        let iv = intervals.get(t).ok_or_else(malformed)?;
-        Ok(Some(if iv.first == ALIASED {
-            iv.last as usize
-        } else {
-            t
-        }))
+        match tensor_index(raw, intervals.len())? {
+            Some(t) => Ok(Some(root_of(intervals, t)?)),
+            None => Ok(None),
+        }
     };
     inline::walk(opened.model, opened.entry, |visit| {
         let (index, scope, op) = match visit {
@@ -1699,7 +2012,8 @@ fn merge_in_place(
         for (i, &raw) in inputs.iter().enumerate() {
             alone &= i == pair.input || root(intervals, raw)? != Some(r);
         }
-        if !(last_reader && same_size && alone && u_iv.first == index as u32) {
+        let allowed = refused.get(r) != Some(&REFUSED);
+        if !(last_reader && same_size && alone && allowed && u_iv.first == index as u32) {
             return Ok(());
         }
         intervals[r].last = root_iv.last.max(u_iv.last);
@@ -1712,6 +2026,16 @@ fn merge_in_place(
         Ok(())
     })?;
     Ok(())
+}
+
+/// The tensor whose memory tensor `t` takes: `t` itself, or the root `t` is an alias of.
+fn root_of(intervals: &[Interval], t: usize) -> Result<usize> {
+    let iv = intervals.get(t).ok_or_else(malformed)?;
+    Ok(if iv.first == ALIASED {
+        iv.last as usize
+    } else {
+        t
+    })
 }
 
 /// The in-place pair that an operator runs with, from its `plan` and the tensor ids of its inputs
