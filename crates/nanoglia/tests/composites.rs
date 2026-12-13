@@ -250,9 +250,9 @@ fn chain(depth: usize) -> Vec<u8> {
     model_with(subgraphs, &[K])
 }
 
-/// Checks that loading, sizing and checking `model` fail with `error`, the check at operator
-/// `index`.
-fn assert_refused(model: &[u8], error: Error, index: usize) {
+/// Checks that loading, sizing and checking `model` fail with `error`, and returns what the check
+/// reports.
+fn assert_fails(model: &[u8], error: Error) -> (ModelReport, Vec<Reported>) {
     let model = Aligned::copy(model);
     let model = model.bytes();
     assert_eq!(load(model).unwrap_err(), error);
@@ -261,6 +261,21 @@ fn assert_refused(model: &[u8], error: Error, index: usize) {
     assert_eq!(needs, Err(error));
     let (report, ops) = report(model);
     assert_eq!(report.memory, Err(error));
+    (report, ops)
+}
+
+/// Checks that `model` fails with `error` although the check inlines every composite operator
+/// and finds a kernel for every operator: the fault is in the dataflow of the inlined graph.
+fn assert_inlined_but_fails(model: &[u8], error: Error) {
+    let (report, ops) = assert_fails(model, error);
+    assert_eq!(report.unsupported, 0);
+    assert!(ops.iter().all(|op| op.3 != BuiltinOp::STABLEHLO_COMPOSITE));
+}
+
+/// Checks that loading, sizing and checking `model` fail with `error`, the check at operator
+/// `index`.
+fn assert_refused(model: &[u8], error: Error, index: usize) {
+    let (_, ops) = assert_fails(model, error);
     let refused: Vec<_> = ops
         .iter()
         .filter(|op| op.3 == BuiltinOp::STABLEHLO_COMPOSITE)
@@ -515,6 +530,42 @@ fn a_decomposition_without_operators_adds_none() {
     let operators = [(NEG, &[0][..], &[1][..]), (NEG, &[1], &[2])];
     let flat = graph_with(&tensors(&names), &[0], &[2], &operators, &[]);
     assert_models_agree(vec![entry, empty], flat, &[]);
+}
+
+#[test]
+fn a_result_can_be_read_inside_its_decomposition() {
+    // (p, q) = COMPOSITE(x) = (c, d), with c = NEG(a) and d = ABS(c).
+    let operators = [(NEG, &[0][..], &[1][..]), (ABS, &[1], &[2])];
+    let decomposition = graph_with(&tensors(&["a", "c", "d"]), &[0], &[1, 2], &operators, &[]);
+    let operators = [(COMPOSITE, &[0][..], &[1, 2][..])];
+    let names = ["x", "p", "q"];
+    let entry = graph_with(&tensors(&names), &[0], &[1, 2], &operators, &[(0, 1)]);
+    let operators = [(NEG, &[0][..], &[1][..]), (ABS, &[1], &[2])];
+    let flat = graph_with(&tensors(&names), &[0], &[1, 2], &operators, &[]);
+    assert_models_agree(vec![entry, decomposition], flat, &[]);
+}
+
+#[test]
+fn a_decomposition_that_writes_to_its_input_is_malformed() {
+    // a = ADD(a, K); c = NEG(a). LiteRT copies the argument into `a` and writes to the copy;
+    // inlined, the ADD would write to the tensor of the caller, which is already produced.
+    let operators = [(ADD, &[0, 1][..], &[0][..]), (NEG, &[0], &[2])];
+    let writer = graph_with(&tensors(&["a", "k", "c"]), &[0], &[2], &operators, &[]);
+    // h = COMPOSITE(x); y = ADD(h, x): the argument is a graph input.
+    let operators = [(COMPOSITE, &[0][..], &[1][..]), (ADD, &[1, 0], &[2])];
+    let names = ["x", "h", "y"];
+    let entry = graph_with(&tensors(&names), &[0], &[2], &operators, &[(0, 1)]);
+    let model = model_with(vec![entry, writer.clone()], &[K]);
+    assert_inlined_but_fails(&model, malformed());
+    // g = NEG(x); h = COMPOSITE(g); y = ADD(h, g): an argument that an operator produces.
+    let operators = [
+        (NEG, &[0][..], &[1][..]),
+        (COMPOSITE, &[1], &[2]),
+        (ADD, &[2, 1], &[3]),
+    ];
+    let names = ["x", "g", "h", "y"];
+    let entry = graph_with(&tensors(&names), &[0], &[3], &operators, &[(1, 1)]);
+    assert_inlined_but_fails(&model_with(vec![entry, writer], &[K]), malformed());
 }
 
 /// `y = COMPOSITE(x)` calling subgraph 1, then `decomposition` as subgraph 1, with the constant
