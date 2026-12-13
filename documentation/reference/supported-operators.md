@@ -91,11 +91,14 @@ indices (`OperatorReport::index`, `OpInfo::index`,
 `Graph::kernel_name`, `Detail::UnsupportedOp`) count the operators of
 the inlined graph in execution order.
 
-Conditions, checked when the model loads in this order (the last two
-for each input, then for each output, in turn):
+The reader refuses the whole model, with `MalformedModel` at the byte
+offset of the fault, if a `STABLEHLO_COMPOSITE` operator has no
+`StableHLOCompositeOptions` or names a subgraph that the model does not
+have, if an operator has an omitted output (`-1`), or if a subgraph has
+`-1` in its list of inputs or outputs. Loading then checks each
+composite operator, in this order (the last condition for each input,
+then for each output, in turn):
 
-- the operator has `StableHLOCompositeOptions`; `MalformedModel`
-  otherwise;
 - a decomposition does not call itself, directly or through other
   decompositions, nor the entry subgraph; `MalformedModel` otherwise,
   also for a cycle longer than the depth limit below;
@@ -107,13 +110,12 @@ for each input, then for each output, in turn):
   `MalformedModel` otherwise;
 - inlining adds at most 65,535 units to the graph (see below);
   `UnsupportedStructure` otherwise;
-- each entry of the input and output lists of the decomposition is a
-  tensor of the decomposition, not `-1`; `MalformedModel` otherwise;
-- no input and no output of the operator is omitted (`-1`); each input
-  and output of the decomposition appears once in its lists, is not a
-  constant nor a variable, and has the type, shape and quantization of
-  the tensor of the operator at the same position;
-  `UnsupportedStructure` otherwise.
+- no input of the operator is omitted (`-1`); each input and output of
+  the decomposition appears once in its lists, is not a constant nor a
+  variable, and has the type, shape and quantization of the tensor of
+  the operator at the same position; `UnsupportedStructure` otherwise.
+
+These two `MalformedModel` errors have the offset 0.
 
 The budget bounds the cost of loading a model whose decompositions call
 each other many times. Each instance counts 1 unit, plus 1 unit for each
