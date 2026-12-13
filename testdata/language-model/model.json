@@ -1,0 +1,149 @@
+{
+  "signature": "decode",
+  "configuration": {
+    "dim": 32,
+    "layers": 2,
+    "heads": 4,
+    "kv_heads": 2,
+    "vocabulary": 128,
+    "hidden": 96,
+    "max_sequence_length": 32,
+    "norm_epsilon": 1e-05,
+    "head_size": 8
+  },
+  "kv_cache_length": 32,
+  "mask": {
+    "visible": 0.0,
+    "masked": "-inf"
+  },
+  "inputs": [
+    {
+      "index": 0,
+      "name": "tokens",
+      "dtype": "int32",
+      "shape": [
+        1,
+        1
+      ]
+    },
+    {
+      "index": 1,
+      "name": "input_pos",
+      "dtype": "int32",
+      "shape": [
+        1
+      ]
+    },
+    {
+      "index": 2,
+      "name": "kv_cache_k_0",
+      "dtype": "float32",
+      "shape": [
+        1,
+        32,
+        2,
+        8
+      ]
+    },
+    {
+      "index": 3,
+      "name": "kv_cache_v_0",
+      "dtype": "float32",
+      "shape": [
+        1,
+        32,
+        2,
+        8
+      ]
+    },
+    {
+      "index": 4,
+      "name": "kv_cache_k_1",
+      "dtype": "float32",
+      "shape": [
+        1,
+        32,
+        2,
+        8
+      ]
+    },
+    {
+      "index": 5,
+      "name": "kv_cache_v_1",
+      "dtype": "float32",
+      "shape": [
+        1,
+        32,
+        2,
+        8
+      ]
+    },
+    {
+      "index": 6,
+      "name": "mask",
+      "dtype": "float32",
+      "shape": [
+        1,
+        1,
+        1,
+        32
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "index": 0,
+      "name": "logits",
+      "dtype": "float32",
+      "shape": [
+        1,
+        1,
+        128
+      ]
+    },
+    {
+      "index": 1,
+      "name": "kv_cache_k_0",
+      "dtype": "float32",
+      "shape": [
+        1,
+        32,
+        2,
+        8
+      ]
+    },
+    {
+      "index": 2,
+      "name": "kv_cache_v_0",
+      "dtype": "float32",
+      "shape": [
+        1,
+        32,
+        2,
+        8
+      ]
+    },
+    {
+      "index": 3,
+      "name": "kv_cache_k_1",
+      "dtype": "float32",
+      "shape": [
+        1,
+        32,
+        2,
+        8
+      ]
+    },
+    {
+      "index": 4,
+      "name": "kv_cache_v_1",
+      "dtype": "float32",
+      "shape": [
+        1,
+        32,
+        2,
+        8
+      ]
+    }
+  ]
+}

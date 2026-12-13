@@ -30,7 +30,9 @@ Unicorn host for `mise run test-emulated`, own workspace and uv project), `hardw
 board over its USB serial port, own workspace and uv project: `runner`, the protocol and the code that runs a case, shared
 by `nano33ble`, the firmware of the Arduino Nano 33 BLE, and `emulated`, the same runner under Unicorn; `tools/`, the host
 tool that flashes, runs, compares and writes the results), `tools/oracle/` (uv project generating
-`testdata/` with LiteRT's reference kernels), `tools/check-no-malloc.sh`, `testdata/` (golden
+`testdata/` with LiteRT's reference kernels), `tools/llm-export/` (uv project exporting a small
+decoder-only language model with litert-torch and writing the golden data of `testdata/language-model`;
+`mise run oracle-language-model`), `tools/check-no-malloc.sh`, `testdata/` (golden
 cases, see `testdata/README.md`).
 
 ## Invariants

@@ -60,15 +60,19 @@ The reference kernels are the plain C++ implementations TFLite
 specifies its operators with, and they compute the same results as
 TensorFlow Lite Micro.
 
-There are 486 cases:
+There are 487 cases:
 
 - 471 single-operator models written by the generator, mostly in
   int8, 16x8 and float32 versions (plus integer and boolean ones), with weights and output ranges calibrated as a
   converter would;
-- 3 random inputs for each of the 5 MLPerf Tiny models.
+- 3 random inputs for each of the 5 MLPerf Tiny models;
+- 1 decode step of a small language model with random weights, int8
+  weights and float32 activations, at position 5 with the key and value
+  caches that the steps before filled (`testdata/language-model`, from
+  `tools/llm-export`).
 
 `crates/nanoglia/tests/golden.rs` runs every case end to end and
-requires quantized outputs to match exactly. 483 cases pass; the 3
+requires quantized outputs to match exactly. 484 cases pass; the 3
 `ad01_int8` samples are listed in `testdata/pending.json` (see below).
 The test fails if a pending case starts to pass, so the list stays
 current. The same tests run compiled to WebAssembly under wasmtime

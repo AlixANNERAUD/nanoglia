@@ -1,0 +1,146 @@
+{
+  "model": "testdata/language-model/model.tflite",
+  "inputs": [
+    {
+      "name": "tokens",
+      "dtype": "int32",
+      "shape": [
+        1,
+        1
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    },
+    {
+      "name": "input_pos",
+      "dtype": "int32",
+      "shape": [
+        1
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    },
+    {
+      "name": "kv_cache_k_0",
+      "dtype": "float32",
+      "shape": [
+        1,
+        32,
+        2,
+        8
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    },
+    {
+      "name": "kv_cache_v_0",
+      "dtype": "float32",
+      "shape": [
+        1,
+        32,
+        2,
+        8
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    },
+    {
+      "name": "kv_cache_k_1",
+      "dtype": "float32",
+      "shape": [
+        1,
+        32,
+        2,
+        8
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    },
+    {
+      "name": "kv_cache_v_1",
+      "dtype": "float32",
+      "shape": [
+        1,
+        32,
+        2,
+        8
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    },
+    {
+      "name": "mask",
+      "dtype": "float32",
+      "shape": [
+        1,
+        1,
+        1,
+        32
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    }
+  ],
+  "outputs": [
+    {
+      "name": "logits",
+      "dtype": "float32",
+      "shape": [
+        1,
+        1,
+        128
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    },
+    {
+      "name": "kv_cache_k_0",
+      "dtype": "float32",
+      "shape": [
+        1,
+        32,
+        2,
+        8
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    },
+    {
+      "name": "kv_cache_v_0",
+      "dtype": "float32",
+      "shape": [
+        1,
+        32,
+        2,
+        8
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    },
+    {
+      "name": "kv_cache_k_1",
+      "dtype": "float32",
+      "shape": [
+        1,
+        32,
+        2,
+        8
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    },
+    {
+      "name": "kv_cache_v_1",
+      "dtype": "float32",
+      "shape": [
+        1,
+        32,
+        2,
+        8
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    }
+  ],
+  "tolerance": 0
+}
