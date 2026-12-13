@@ -473,12 +473,32 @@ fn an_argument_lives_after_the_composite() {
 }
 
 #[test]
-fn an_unused_result_of_a_decomposition_is_computed() {
+fn a_dead_tensor_in_a_decomposition_is_computed() {
     // c = NEG(a), and ABS(a) goes nowhere.
     let operators = [(ABS, &[0][..], &[1][..]), (NEG, &[0], &[2])];
     let decomposition = graph_with(&tensors(&["a", "u", "c"]), &[0], &[2], &operators, &[]);
     let flat = graph_with(&tensors(&["x", "u", "y"]), &[0], &[2], &operators, &[]);
     assert_models_agree(vec![call(1), decomposition], flat, &[]);
+}
+
+#[test]
+fn an_unused_result_of_a_composite_is_computed() {
+    // h = NEG(x); (p, u) = COMPOSITE(x, h) = (ABS(x), NEG(h)); y = NEG(p): nothing reads u.
+    let names = ["x", "h", "p", "u", "y"];
+    let operators = [
+        (NEG, &[0][..], &[1][..]),
+        (COMPOSITE, &[0, 1], &[2, 3]),
+        (NEG, &[2], &[4]),
+    ];
+    let entry = graph_with(&tensors(&names), &[0], &[4], &operators, &[(1, 1)]);
+    let operators = [
+        (NEG, &[0][..], &[1][..]),
+        (NEG, &[1], &[3]),
+        (ABS, &[0], &[2]),
+        (NEG, &[2], &[4]),
+    ];
+    let flat = graph_with(&tensors(&names), &[0], &[4], &operators, &[]);
+    assert_models_agree(vec![entry, swap()], flat, &[]);
 }
 
 #[test]
