@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0](https://github.com/AlixANNERAUD/nanoglia/compare/nanoglia-esp-nn-v0.2.1...nanoglia-esp-nn-v0.3.0) - 2026-12-13
+
+### Added
+
+- *(core)* [**breaking**] declare in-place pairs in the kernel interface ([#94](https://github.com/AlixANNERAUD/nanoglia/pull/94))
+
+### Miscellaneous
+
+- lower the minimum Rust version to 1.85 ([#75](https://github.com/AlixANNERAUD/nanoglia/pull/75))
+
 ## [0.2.1](https://github.com/AlixANNERAUD/nanoglia/compare/nanoglia-esp-nn-v0.2.0...nanoglia-esp-nn-v0.2.1) - 2026-11-14
 
 ### Miscellaneous

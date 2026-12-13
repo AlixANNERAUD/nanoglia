@@ -5,6 +5,48 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0](https://github.com/AlixANNERAUD/nanoglia/compare/v0.3.1...v0.4.0) - 2026-12-13
+
+### Added
+
+- read the signatures and composite options of a model ([#81](https://github.com/AlixANNERAUD/nanoglia/pull/81))
+- pin graph inputs so that a state stays in the execution context ([#70](https://github.com/AlixANNERAUD/nanoglia/pull/70))
+- add the hybrid FULLY_CONNECTED kernel ([#72](https://github.com/AlixANNERAUD/nanoglia/pull/72))
+- add the EMBEDDING_LOOKUP operator ([#79](https://github.com/AlixANNERAUD/nanoglia/pull/79))
+- add the BROADCAST_TO operator ([#80](https://github.com/AlixANNERAUD/nanoglia/pull/80))
+- load the entry subgraph of a signature ([#82](https://github.com/AlixANNERAUD/nanoglia/pull/82))
+- inline STABLEHLO_COMPOSITE operators at load ([#86](https://github.com/AlixANNERAUD/nanoglia/pull/86))
+- explain why a composite operator is not inlined ([#87](https://github.com/AlixANNERAUD/nanoglia/pull/87))
+- add the SIN and COS operators for float32 ([#89](https://github.com/AlixANNERAUD/nanoglia/pull/89))
+- add the DYNAMIC_UPDATE_SLICE operator ([#90](https://github.com/AlixANNERAUD/nanoglia/pull/90))
+- add a recipe that exports a small language model ([#93](https://github.com/AlixANNERAUD/nanoglia/pull/93))
+- *(core)* [**breaking**] declare in-place pairs in the kernel interface ([#94](https://github.com/AlixANNERAUD/nanoglia/pull/94))
+- merge declared in-place pairs in the memory planner ([#95](https://github.com/AlixANNERAUD/nanoglia/pull/95))
+- hold a graph input and output in one state buffer ([#97](https://github.com/AlixANNERAUD/nanoglia/pull/97))
+- *(c)* [**breaking**] hold states and forbid in-place pairs in the load options ([#99](https://github.com/AlixANNERAUD/nanoglia/pull/99))
+
+### Changed
+
+- number the tensors of a graph across subgraphs ([#85](https://github.com/AlixANNERAUD/nanoglia/pull/85))
+
+### Documentation
+
+- *(kernels)* explain the two dot product calls in the hybrid kernel ([#77](https://github.com/AlixANNERAUD/nanoglia/pull/77))
+- run the language model with its caches as states ([#98](https://github.com/AlixANNERAUD/nanoglia/pull/98))
+
+### Fixed
+
+- accept tensors without elements that no operator produces ([#91](https://github.com/AlixANNERAUD/nanoglia/pull/91))
+
+### Miscellaneous
+
+- cover composite inlining and check it against LiteRT ([#88](https://github.com/AlixANNERAUD/nanoglia/pull/88))
+- lower the minimum Rust version to 1.85 ([#75](https://github.com/AlixANNERAUD/nanoglia/pull/75))
+
+### Performance
+
+- *(kernels)* run RESHAPE, SQUEEZE, EXPAND_DIMS and DYNAMIC_UPDATE_SLICE in place ([#96](https://github.com/AlixANNERAUD/nanoglia/pull/96))
+
 ## [0.3.1](https://github.com/AlixANNERAUD/nanoglia/compare/v0.3.0...v0.3.1) - 2026-11-14
 
 ### Added

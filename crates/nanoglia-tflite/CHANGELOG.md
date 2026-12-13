@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.5](https://github.com/AlixANNERAUD/nanoglia/compare/nanoglia-tflite-v0.1.4...nanoglia-tflite-v0.1.5) - 2026-12-13
+
+### Added
+
+- read the signatures and composite options of a model ([#81](https://github.com/AlixANNERAUD/nanoglia/pull/81))
+
+### Miscellaneous
+
+- lower the minimum Rust version to 1.85 ([#75](https://github.com/AlixANNERAUD/nanoglia/pull/75))
+
 ## [0.1.4](https://github.com/AlixANNERAUD/nanoglia/compare/nanoglia-tflite-v0.1.3...nanoglia-tflite-v0.1.4) - 2026-11-14
 
 ### Added
