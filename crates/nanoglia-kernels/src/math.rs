@@ -10,8 +10,9 @@
 //! for every element.
 //!
 //! `sinf` and `cosf` reproduce the fused multiply-adds that GCC generates for glibc 2.41 on
-//! AArch64, where they were checked: [`libm::fma`] rounds once, so the results do not depend on
-//! the target. A port without them differs from that glibc for 34 of the 2^33 results, all for
+//! AArch64, where they were checked on every input. [`libm::fma`] rounds once on every target: on
+//! AArch64 hosts it is the hardware instruction, elsewhere (Cortex-M, RISC-V, wasm) a software
+//! version, which only the golden cases check. A port without them differs from that glibc for 34 of the 2^33 results, all for
 //! arguments between 17 and 120 near a multiple of pi / 2.
 //!
 //! The dot products of the reference convolutions (`total += input * filter`) are compiled into
@@ -238,8 +239,8 @@ const INVERSE_QUARTER_PI: [u32; 24] = [
     0x3c43_9041,
 ];
 
-/// The top 12 bits of the representation of `x` without its sign bit: the exponent, so that the
-/// comparisons of `sinf` and `cosf` do not depend on the sign or the mantissa.
+/// Bits 20 to 30 of the representation of `x`: the exponent and the 3 top bits of the
+/// mantissa, without the sign bit. The thresholds of `sinf` and `cosf` compare these bits.
 fn abstop12(x: f32) -> u32 {
     (x.to_bits() >> 20) & 0x7ff
 }
@@ -249,10 +250,12 @@ fn abstop12(x: f32) -> u32 {
 /// 6 * pi / 4, so the result is accurate for |x| <= 120. Returns the reduced value and the
 /// quadrant.
 fn reduce_fast(x: f64) -> (f64, i32) {
-    // glibc has a second version of this function for the AArch64 round-to-integer instructions
-    // (`TOINT_INTRINSICS`). Both give the same quadrant and the same reduced value: no `f32` is
-    // half way between two quadrants. The multiply-subtract is fused, which matters near the
-    // multiples of pi / 2.
+    // This is the generic version of glibc. Its AArch64 build uses a second version
+    // (`TOINT_INTRINSICS`), which rounds half away from zero instead of truncating. For five
+    // negative `f32` just past an odd multiple of pi / 4 (`-pi / 4` is one), the two versions
+    // pick adjacent quadrants, but the final `sinf` and `cosf` are equal: the exhaustive test
+    // compares every input with the AArch64 build. The multiply-subtract is fused, which
+    // matters near the multiples of pi / 2.
     let r = x * HALF_PI_INVERSE;
     let n = ((r as i32) + 0x80_0000) >> 24;
     (fma(-f64::from(n), HALF_PI, x), n)

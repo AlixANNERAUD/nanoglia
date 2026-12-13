@@ -16,7 +16,7 @@ fn unary(
 fn unary_kernels() {
     let f = |code| unary(code, t(0, DataType::F32, &[4]), t(1, DataType::F32, &[4]));
     let x = [4.0f32, -0.0, f32::INFINITY, -1.0];
-    let cases: [(BuiltinOp, [f32; 4]); 6] = [
+    let cases: [(BuiltinOp, [f32; 4]); 8] = [
         (BuiltinOp::ABS, [4.0, 0.0, f32::INFINITY, 1.0]),
         (BuiltinOp::NEG, [-4.0, 0.0, f32::NEG_INFINITY, 1.0]),
         (BuiltinOp::SQRT, [2.0, -0.0, f32::INFINITY, f32::NAN]),
@@ -29,6 +29,11 @@ fn unary_kernels() {
             BuiltinOp::LOG,
             [1.386_294_4, f32::NEG_INFINITY, f32::INFINITY, f32::NAN],
         ),
+        (
+            BuiltinOp::SIN,
+            [-0.756_802_5, -0.0, f32::NAN, -0.841_470_96],
+        ),
+        (BuiltinOp::COS, [-0.653_643_6, 1.0, f32::NAN, 0.540_302_3]),
     ];
     for (code, expected) in cases {
         let op = f(code);
@@ -71,12 +76,14 @@ fn quantized_rsqrt_fails_on_negative_values() {
 #[test]
 fn unary_refusals() {
     let refused = |op: OpDesc<'static, 'static>| assert!(select(&op).is_none());
-    // No quantized NEG, SQRT, EXP or LOG; no uint8; no int16 RSQRT.
+    // No quantized NEG, SQRT, EXP, LOG, SIN or COS; no uint8; no int16 RSQRT.
     for code in [
         BuiltinOp::NEG,
         BuiltinOp::SQRT,
         BuiltinOp::EXP,
         BuiltinOp::LOG,
+        BuiltinOp::SIN,
+        BuiltinOp::COS,
     ] {
         refused(unary(
             code,

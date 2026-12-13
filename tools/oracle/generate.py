@@ -1591,8 +1591,9 @@ def unary_cases():
     float_unary("exp_f32", Op.EXP, [4, 6], -10.0, 10.0, [0.0, -100.0, 1.0])
     float_unary("log_f32", Op.LOG, [4, 6], 0.001, 100.0, [1.0, np.e, 0.0])
     # LiteRT calls the C library's `sinf` and `cosf`: nanoglia ports glibc's, so the outputs must
-    # match bit for bit. The special values hit the three argument reductions (|x| below 0.75,
-    # up to 120, and above) and the argument that is a multiple of pi / 2.
+    # match bit for bit. The special values are zeros, tiny and subnormal values, pi / 2, pi and
+    # values around 120, where the argument reduction changes. Only the random values fall below
+    # 0.75, where no reduction happens.
     trig = [0.0, -0.0, 1e-5, -1e-40, np.pi / 2, -np.pi, 100.0, 119.99999, 120.0, -120.00001]
     float_unary("sin_f32", Op.SIN, [4, 6], -10.0, 10.0, trig, tolerance=0)
     float_unary("cos_f32", Op.COS, [4, 6], -10.0, 10.0, trig, tolerance=0)
