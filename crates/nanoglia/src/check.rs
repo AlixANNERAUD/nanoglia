@@ -301,9 +301,10 @@ impl ModelReport {
             if let Visit::Operator {
                 index, scope, op, ..
             } = step
-                && let Ok(choice) = graph::choose(registry, target, scope, op, index, None)
             {
-                persistent = persistent.max(choice.plan.persistent);
+                if let Ok(choice) = graph::choose(registry, target, scope, op, index, None) {
+                    persistent = persistent.max(choice.plan.persistent);
+                }
             }
             Ok(())
         })?;
