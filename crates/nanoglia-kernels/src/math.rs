@@ -10,10 +10,10 @@
 //! for every element.
 //!
 //! `sinf` and `cosf` reproduce the fused multiply-adds that GCC generates for glibc 2.41 on
-//! AArch64, where they were checked on every input. [`libm::fma`] rounds once on every target: on
-//! AArch64 hosts it is the hardware instruction, elsewhere (Cortex-M, RISC-V, wasm) a software
-//! version, which only the golden cases check. A port without them differs from that glibc for 34 of the 2^33 results, all for
-//! arguments between 17 and 120 near a multiple of pi / 2.
+//! AArch64, where they were checked on every input. A port without them differs from that glibc
+//! for 34 of the 2^33 results, all for arguments between 17 and 120 near a multiple of pi / 2.
+//! [`libm::fma`] rounds once on every target. On AArch64 hosts it is the hardware instruction; on
+//! Cortex-M, RISC-V and wasm it is a software version, which only the golden cases check.
 //!
 //! The dot products of the reference convolutions (`total += input * filter`) are compiled into
 //! fused multiply-adds by Clang on AArch64 (the LiteRT wheels) and by GCC on Arm (TFLite Micro),
