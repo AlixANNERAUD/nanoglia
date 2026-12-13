@@ -598,6 +598,51 @@ fn an_operator_has_at_most_16_inputs_and_8_outputs() {
             0,
         );
     }
+
+    // Exactly 16 inputs and 8 outputs: h = NEG(x), then r_j = ADD(i_2j, i_2j+1) in a composite
+    // whose arguments are x, h and K in turn.
+    let arguments: Vec<i32> = (0..16).map(|i| i % 3).collect();
+    let results: Vec<i32> = (3..11).collect();
+    let entry_names: Vec<String> = ["x", "h", "k"]
+        .into_iter()
+        .map(str::to_owned)
+        .chain((0..8).map(|j| format!("o{j}")))
+        .collect();
+    let entry_names: Vec<&str> = entry_names.iter().map(String::as_str).collect();
+    let operators = [
+        (NEG, &[0][..], &[1][..]),
+        (COMPOSITE, &arguments[..], &results[..]),
+    ];
+    let entry = graph_with(
+        &tensors(&entry_names),
+        &[0],
+        &results,
+        &operators,
+        &[(1, 1)],
+    );
+    let names: Vec<String> = (0..16)
+        .map(|i| format!("i{i}"))
+        .chain((0..8).map(|j| format!("r{j}")))
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let adds: Vec<[i32; 3]> = (0..8).map(|j| [2 * j, 2 * j + 1, 16 + j]).collect();
+    let operators: Vec<_> = adds.iter().map(|t| (ADD, &t[..2], &t[2..])).collect();
+    let (inputs, outputs): (Vec<i32>, Vec<i32>) = ((0..16).collect(), (16..24).collect());
+    let decomposition = graph_with(&tensors(&names), &inputs, &outputs, &operators, &[]);
+    let adds: Vec<[i32; 3]> = adds
+        .iter()
+        .map(|t| {
+            [
+                arguments[t[0] as usize],
+                arguments[t[1] as usize],
+                t[2] - 13,
+            ]
+        })
+        .collect();
+    let mut operators = vec![(NEG, &[0][..], &[1][..])];
+    operators.extend(adds.iter().map(|t| (ADD, &t[..2], &t[2..])));
+    let flat = graph_with(&tensors(&entry_names), &[0], &results, &operators, &[]);
+    assert_models_agree(vec![entry, decomposition], flat, &[K]);
 }
 
 #[test]
