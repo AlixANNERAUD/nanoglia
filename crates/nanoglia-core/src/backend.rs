@@ -47,14 +47,68 @@ pub trait Backend: Sync {
     fn select<'s>(&'s self, op: &OpDesc<'_, '_>) -> Option<&'s dyn Kernel>;
 }
 
+/// A pair of an input and an output of an operator that may share memory.
+///
+/// A kernel declares it in [`KernelPlan::in_place`]. Both numbers are positions in operator
+/// order, as in [`EvalCtx::inputs`] and [`EvalCtx::outputs`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct InPlace {
+    /// Position of the input whose memory the output may take.
+    pub input: usize,
+    /// Position of the output that may take the memory of the input.
+    pub output: usize,
+}
+
 /// Memory needs of a prepared kernel.
+///
+/// Build it with [`KernelPlan::new`]. The struct is `#[non_exhaustive]`, so a later version can
+/// add a field without breaking a backend.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct KernelPlan {
     /// Bytes of persistent parameters, written once by `prepare`.
     pub persistent: usize,
     /// Bytes of scratch memory needed during `eval`; the scratch buffer is shared by all
     /// operators and its contents are undefined on entry.
     pub scratch: usize,
+    /// A pair of an input and an output that the memory planner may merge. The kernel must write
+    /// the same output bytes with and without the merge.
+    ///
+    /// The planner does not use this field yet: it reads the value and ignores it.
+    pub in_place: Option<InPlace>,
+}
+
+impl KernelPlan {
+    /// A plan with `persistent` bytes of parameters, `scratch` bytes of scratch memory and no
+    /// in-place pair.
+    pub const fn new(persistent: usize, scratch: usize) -> Self {
+        Self {
+            persistent,
+            scratch,
+            in_place: None,
+        }
+    }
+
+    /// Returns this plan with the declaration that output `output` may take the memory of input
+    /// `input`.
+    ///
+    /// The kernel must write the same output bytes with and without the merge. When the planner
+    /// merges the pair, [`EvalCtx::in_place`] holds it and `eval` finds the bytes of the input in
+    /// the output.
+    ///
+    /// ```
+    /// use nanoglia_core::backend::{InPlace, KernelPlan};
+    ///
+    /// let plan = KernelPlan::new(16, 0).with_in_place(0, 0);
+    /// assert_eq!(plan.persistent, 16);
+    /// assert_eq!(plan.scratch, 0);
+    /// assert_eq!(plan.in_place, Some(InPlace { input: 0, output: 0 }));
+    /// assert_eq!(KernelPlan::new(16, 0).in_place, None);
+    /// ```
+    pub const fn with_in_place(mut self, input: usize, output: usize) -> Self {
+        self.in_place = Some(InPlace { input, output });
+        self
+    }
 }
 
 /// A kernel: what prepares and runs one operator.
@@ -168,6 +222,13 @@ pub struct EvalCtx<'c, 'd> {
     pub persist: &'d [u8],
     /// Shared scratch memory of the planned size.
     pub scratch: &'d mut [u8],
+    /// The pair of an input and an output that the planner merged, if any.
+    ///
+    /// When it holds a value, `inputs[input]` is an empty slice and `outputs[output]` holds the
+    /// bytes of that input when `eval` starts. The executor sets it only when the planner merged
+    /// the pair declared in [`KernelPlan::in_place`]. The planner does not merge any pair yet, so
+    /// this field is always `None`.
+    pub in_place: Option<InPlace>,
 }
 
 impl EvalCtx<'_, '_> {
@@ -187,6 +248,29 @@ impl EvalCtx<'_, '_> {
             Some(out) => out,
             None => &mut [],
         }
+    }
+
+    /// Returns `true` if output `output` holds the bytes of an input when `eval` starts, that
+    /// is, if the planner merged that output with an input.
+    ///
+    /// ```
+    /// use nanoglia_core::backend::{EvalCtx, InPlace};
+    ///
+    /// let mut scratch = [];
+    /// let mut buffer = [1u8, 2, 3, 4];
+    /// let mut outputs: [&mut [u8]; 1] = [&mut buffer];
+    /// let ctx = EvalCtx {
+    ///     inputs: &[&[]],
+    ///     outputs: &mut outputs,
+    ///     persist: &[],
+    ///     scratch: &mut scratch,
+    ///     in_place: Some(InPlace { input: 0, output: 0 }),
+    /// };
+    /// assert!(ctx.shares_input(0));
+    /// assert!(!ctx.shares_input(1));
+    /// ```
+    pub fn shares_input(&self, output: usize) -> bool {
+        matches!(self.in_place, Some(pair) if pair.output == output)
     }
 
     /// Output `i` as a typed slice.

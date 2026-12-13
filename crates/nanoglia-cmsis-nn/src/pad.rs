@@ -127,10 +127,7 @@ pub(crate) fn supports(op: &OpDesc<'_, '_>) -> bool {
 
 fn plan(op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
     analyze(op).ok_or_else(|| common::unsupported(op))?;
-    Ok(KernelPlan {
-        persistent: core::mem::size_of::<Params>(),
-        scratch: 0,
-    })
+    Ok(KernelPlan::new(core::mem::size_of::<Params>(), 0))
 }
 
 fn prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {

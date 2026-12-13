@@ -189,10 +189,10 @@ fn reduce_params(op: &OpDesc<'_, '_>) -> Result<ReduceParams> {
 
 fn reduce_plan(op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
     let p = reduce_params(op)?;
-    Ok(KernelPlan {
-        persistent: core::mem::size_of::<ReduceParams>(),
-        scratch: p.scratch(),
-    })
+    Ok(KernelPlan::new(
+        core::mem::size_of::<ReduceParams>(),
+        p.scratch(),
+    ))
 }
 
 fn reduce_prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {

@@ -215,10 +215,10 @@ fn analyze<'o, 'a>(
 
 fn f32_plan(op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
     analyze(op, DataType::F32)?;
-    Ok(KernelPlan {
-        persistent: core::mem::size_of::<TransposeConvParams>(),
-        scratch: 0,
-    })
+    Ok(KernelPlan::new(
+        core::mem::size_of::<TransposeConvParams>(),
+        0,
+    ))
 }
 
 fn f32_prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {
@@ -307,10 +307,10 @@ fn s8_layout(channels: usize) -> (Region<TransposeConvParams>, Region<Multiplier
 
 fn s8_plan(op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
     let (p, _) = analyze(op, DataType::I8)?;
-    Ok(KernelPlan {
-        persistent: s8_layout(p.out_c as usize).2,
-        scratch: p.output_len() * 4,
-    })
+    Ok(KernelPlan::new(
+        s8_layout(p.out_c as usize).2,
+        p.output_len() * 4,
+    ))
 }
 
 fn s8_prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {

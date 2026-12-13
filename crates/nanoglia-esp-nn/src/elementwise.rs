@@ -120,10 +120,7 @@ impl<const MUL: bool> EspOp for Binary<MUL> {
 
     fn plan(op: &OpDesc<'_, '_>) -> Option<KernelPlan> {
         analyze(op, MUL)?;
-        Some(KernelPlan {
-            persistent: core::mem::size_of::<Params>(),
-            scratch: 0,
-        })
+        Some(KernelPlan::new(core::mem::size_of::<Params>(), 0))
     }
 
     fn prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {

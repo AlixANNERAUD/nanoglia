@@ -364,6 +364,7 @@ fn eval_rejects_a_scratch_buffer_that_is_too_short() {
         outputs: &mut outputs,
         persist,
         scratch,
+        in_place: None,
     };
     assert_eq!(
         kernel.eval(&mut ctx).unwrap_err().code,

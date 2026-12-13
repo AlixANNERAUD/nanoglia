@@ -212,6 +212,7 @@ fn eval_rejects_wrong_buffers() {
             outputs: &mut outputs,
             persist: persist.bytes(),
             scratch: scratch.bytes_mut(),
+            in_place: None,
         };
         let error = kernel.eval(&mut ctx).unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidArgument);
@@ -226,6 +227,7 @@ fn eval_rejects_wrong_buffers() {
             outputs: &mut outputs,
             persist: persist.bytes(),
             scratch: small.bytes_mut(),
+            in_place: None,
         };
         assert!(plan.scratch > 0);
         assert_eq!(

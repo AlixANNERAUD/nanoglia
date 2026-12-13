@@ -250,10 +250,7 @@ fn dequantize_plan(op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
     layout.push::<DequantizeHeader>(1);
     layout.push::<f32>(header.channels as usize);
     layout.push::<i32>(header.channels as usize);
-    Ok(KernelPlan {
-        persistent: layout.size(),
-        scratch: 0,
-    })
+    Ok(KernelPlan::new(layout.size(), 0))
 }
 
 fn dequantize_prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {

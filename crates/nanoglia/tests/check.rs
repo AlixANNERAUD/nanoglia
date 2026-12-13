@@ -372,12 +372,7 @@ struct FailsToPrepare;
 
 static REFUSING: FnKernel = FnKernel {
     name: "test/refusing",
-    plan: |_| {
-        Ok(KernelPlan {
-            persistent: 24,
-            scratch: 0,
-        })
-    },
+    plan: |_| Ok(KernelPlan::new(24, 0)),
     prepare: |op, persist| {
         // The contract of `prepare`: the planned size, zeroed and aligned.
         assert_eq!(persist.len(), 24);
