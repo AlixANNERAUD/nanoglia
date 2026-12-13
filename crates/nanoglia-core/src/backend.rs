@@ -74,7 +74,7 @@ pub struct KernelPlan {
     /// A pair of an input and an output that the memory planner may merge. The kernel must write
     /// the same output bytes with and without the merge.
     ///
-    /// The planner does not use this field yet: it reads the value and ignores it.
+    /// The planner does not read this field yet.
     pub in_place: Option<InPlace>,
 }
 
