@@ -170,9 +170,10 @@ enum nanoglia_detail
    */
   NANOGLIA_DETAIL_INVALID_STATE = 15,
   /**
-   * A detail this version of the C API does not know.
+   * A detail this version of the C API does not know. Its value stays -1 when new details are
+   * added.
    */
-  NANOGLIA_DETAIL_UNKNOWN = 16,
+  NANOGLIA_DETAIL_UNKNOWN = -1,
 };
 #ifndef __cplusplus
 #if __STDC_VERSION__ >= 202311L
@@ -409,7 +410,8 @@ typedef struct {
    * `NANOGLIA_STATUS_INVALID_ARGUMENT` with detail `NANOGLIA_DETAIL_INVALID_STATE`, and the
    * position of the pair in `states` as `index`: a constant tensor, tensors of different
    * types, shapes or quantization, a tensor in two pairs, an output that is another input, or
-   * an input that is also another output. The array is read during the call only.
+   * an input that is also another output (unless the output of the pair is the input
+   * itself). The array is read during the call only.
    */
   const nanoglia_state_pair *states;
   /**
@@ -530,7 +532,8 @@ nanoglia_status nanoglia_memory_requirements(const uint8_t *model,
  * `nanoglia_load_options` whose `pinned_inputs` points to `pinned_input_count` readable indices,
  * whose `states` points to `state_count` readable pairs and whose `signature` is null or points
  * to `signature_length` readable bytes. A null `pinned_inputs` or `states` with a nonzero count,
- * or a null `signature` with a nonzero length, returns `NANOGLIA_STATUS_INVALID_ARGUMENT`.
+ * or a null `signature` with a nonzero length, returns `NANOGLIA_STATUS_INVALID_ARGUMENT`. The
+ * options and their arrays must not overlap `memory`.
  */
 nanoglia_status nanoglia_memory_requirements_with_options(const uint8_t *model,
                                                           size_t model_length,
@@ -583,7 +586,8 @@ nanoglia_status nanoglia_load(const uint8_t *model,
  * `nanoglia_load_options` whose `pinned_inputs` points to `pinned_input_count` readable indices,
  * whose `states` points to `state_count` readable pairs and whose `signature` is null or points
  * to `signature_length` readable bytes. A null `pinned_inputs` or `states` with a nonzero count,
- * or a null `signature` with a nonzero length, returns `NANOGLIA_STATUS_INVALID_ARGUMENT`.
+ * or a null `signature` with a nonzero length, returns `NANOGLIA_STATUS_INVALID_ARGUMENT`. The
+ * options and their arrays must not overlap `memory`.
  */
 nanoglia_status nanoglia_load_with_options(const uint8_t *model,
                                            size_t model_length,
@@ -650,8 +654,7 @@ size_t nanoglia_state_count(const nanoglia *nn);
  *
  * `nn` must be null or a handle written by nanoglia_load() whose buffer is still valid, and
  * `state` must point to a writable `nanoglia_state` or be null. A null argument returns
- * `NANOGLIA_STATUS_INVALID_ARGUMENT`, as does an `index` out of range (the detail is
- * `NANOGLIA_DETAIL_INDEX_OUT_OF_RANGE`).
+ * `NANOGLIA_STATUS_INVALID_ARGUMENT`, as does an `index` out of range.
  */
 nanoglia_status nanoglia_state_info(const nanoglia *nn, size_t index, nanoglia_state *state);
 
@@ -660,8 +663,8 @@ nanoglia_status nanoglia_state_info(const nanoglia *nn, size_t index, nanoglia_s
  *
  * Write the inputs before each inference (nanoglia_compute(), or the first
  * nanoglia_step()): the memory plan reuses their memory once the operators have read them.
- * Inputs pinned or held as states with nanoglia_load_with_options() keep their contents between
- * inferences.
+ * Inputs pinned with nanoglia_load_with_options() keep their contents between inferences; the
+ * input of a state holds the last output of its pair.
  * The pointer stays the same until the handle is released.
  *
  * # Safety

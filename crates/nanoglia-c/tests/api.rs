@@ -535,10 +535,10 @@ fn state_options(states: &[StatePair], forbid_in_place: bool) -> LoadOptions {
     }
 }
 
-/// Loads `model` with `options` in a buffer of the exact size.
+/// Loads `model` with `options` (readable, or null) in a buffer of the exact size.
 fn load_with_options(
     model: &mut Buffer,
-    options: &LoadOptions,
+    options: *const LoadOptions,
 ) -> Result<(Buffer, *mut Nanoglia), ErrorInfo> {
     let mut scratch = vec![0u8; 64 * 1024];
     let mut needs = Memory {
@@ -720,6 +720,15 @@ fn invalid_states_are_refused() {
     let (_memory, nn) = load_with_options(&mut model, &options).unwrap();
     // SAFETY: a live handle.
     assert_eq!(unsafe { nanoglia_state_count(nn) }, 0);
+    release(nn);
+
+    // A C `bool` that holds 2 is true: every state is in copy mode.
+    let mut bytes = core::mem::MaybeUninit::new(state_options(&CACHES, false));
+    let flag = core::mem::offset_of!(LoadOptions, forbid_in_place);
+    // SAFETY: the byte of `forbid_in_place`, inside `bytes`; never read as a Rust `bool`.
+    unsafe { bytes.as_mut_ptr().cast::<u8>().add(flag).write(2) };
+    let (_memory, nn) = load_with_options(&mut model, bytes.as_ptr()).unwrap();
+    assert!(!state_info(nn, 0).unwrap().in_place);
     release(nn);
 
     // The getters check their arguments.

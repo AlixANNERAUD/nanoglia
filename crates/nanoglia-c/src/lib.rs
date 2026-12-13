@@ -130,8 +130,9 @@ pub enum DetailKind {
     Backend = 14,
     /// The pair `index` of `nanoglia_load_options::states` cannot hold one state.
     InvalidState = 15,
-    /// A detail this version of the C API does not know.
-    Unknown = 16,
+    /// A detail this version of the C API does not know. Its value stays -1 when new details are
+    /// added.
+    Unknown = -1,
 }
 
 /// An error and its detail.
@@ -350,7 +351,8 @@ pub struct LoadOptions {
     /// `NANOGLIA_STATUS_INVALID_ARGUMENT` with detail `NANOGLIA_DETAIL_INVALID_STATE`, and the
     /// position of the pair in `states` as `index`: a constant tensor, tensors of different
     /// types, shapes or quantization, a tensor in two pairs, an output that is another input, or
-    /// an input that is also another output. The array is read during the call only.
+    /// an input that is also another output (unless the output of the pair is the input
+    /// itself). The array is read during the call only.
     pub states: *const StatePair,
     /// Number of pairs in `states`.
     pub state_count: usize,
@@ -581,8 +583,20 @@ unsafe fn load_options<'a>(
     if options.is_null() {
         return Ok(nanoglia::LoadOptions::new());
     }
-    // SAFETY: readable (caller contract), at any alignment.
-    let options = unsafe { options.read_unaligned() };
+    // A C `bool` can hold a byte other than 0 or 1 (`memset`, a copy from bytes), which is not a
+    // valid Rust `bool`: copy the bytes, then make `forbid_in_place` 0 or 1 before the struct is
+    // read as a `LoadOptions`. Every other field accepts any bit pattern.
+    let mut copy = MaybeUninit::<LoadOptions>::uninit();
+    let bytes = copy.as_mut_ptr().cast::<u8>();
+    // SAFETY: `options` is readable for `size_of::<LoadOptions>()` bytes (caller contract), at
+    // any alignment; `copy` is writable for as many, and they do not overlap. The flag is an
+    // initialized byte of the copy, inside it.
+    let options = unsafe {
+        ptr::copy_nonoverlapping(options.cast::<u8>(), bytes, size_of::<LoadOptions>());
+        let flag = bytes.add(core::mem::offset_of!(LoadOptions, forbid_in_place));
+        flag.write(u8::from(flag.read() != 0));
+        copy.assume_init()
+    };
     let pinned: &'a [usize] = match options.pinned_input_count {
         0 => &[],
         count => {
@@ -734,7 +748,8 @@ pub unsafe extern "C" fn nanoglia_memory_requirements(
 /// `nanoglia_load_options` whose `pinned_inputs` points to `pinned_input_count` readable indices,
 /// whose `states` points to `state_count` readable pairs and whose `signature` is null or points
 /// to `signature_length` readable bytes. A null `pinned_inputs` or `states` with a nonzero count,
-/// or a null `signature` with a nonzero length, returns `NANOGLIA_STATUS_INVALID_ARGUMENT`.
+/// or a null `signature` with a nonzero length, returns `NANOGLIA_STATUS_INVALID_ARGUMENT`. The
+/// options and their arrays must not overlap `memory`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nanoglia_memory_requirements_with_options(
     model: *const u8,
@@ -836,7 +851,8 @@ pub unsafe extern "C" fn nanoglia_load(
 /// `nanoglia_load_options` whose `pinned_inputs` points to `pinned_input_count` readable indices,
 /// whose `states` points to `state_count` readable pairs and whose `signature` is null or points
 /// to `signature_length` readable bytes. A null `pinned_inputs` or `states` with a nonzero count,
-/// or a null `signature` with a nonzero length, returns `NANOGLIA_STATUS_INVALID_ARGUMENT`.
+/// or a null `signature` with a nonzero length, returns `NANOGLIA_STATUS_INVALID_ARGUMENT`. The
+/// options and their arrays must not overlap `memory`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nanoglia_load_with_options(
     model: *const u8,
@@ -981,8 +997,7 @@ pub unsafe extern "C" fn nanoglia_state_count(nn: *const Nanoglia) -> usize {
 ///
 /// `nn` must be null or a handle written by nanoglia_load() whose buffer is still valid, and
 /// `state` must point to a writable `nanoglia_state` or be null. A null argument returns
-/// `NANOGLIA_STATUS_INVALID_ARGUMENT`, as does an `index` out of range (the detail is
-/// `NANOGLIA_DETAIL_INDEX_OUT_OF_RANGE`).
+/// `NANOGLIA_STATUS_INVALID_ARGUMENT`, as does an `index` out of range.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nanoglia_state_info(
     nn: *const Nanoglia,
@@ -994,14 +1009,11 @@ pub unsafe extern "C" fn nanoglia_state_info(
             return Err(INVALID);
         }
         // SAFETY: caller contract.
-        let found =
-            unsafe { context(nn) }?
-                .graph()
-                .states()
-                .nth(index)
-                .ok_or(Error::invalid_argument(Detail::IndexOutOfRange {
-                    index: index as u32,
-                }))?;
+        let found = unsafe { context(nn) }?
+            .graph()
+            .states()
+            .nth(index)
+            .ok_or(INVALID)?;
         let described = State {
             input: found.input,
             output: found.output,
@@ -1018,8 +1030,8 @@ pub unsafe extern "C" fn nanoglia_state_info(
 ///
 /// Write the inputs before each inference (nanoglia_compute(), or the first
 /// nanoglia_step()): the memory plan reuses their memory once the operators have read them.
-/// Inputs pinned or held as states with nanoglia_load_with_options() keep their contents between
-/// inferences.
+/// Inputs pinned with nanoglia_load_with_options() keep their contents between inferences; the
+/// input of a state holds the last output of its pair.
 /// The pointer stays the same until the handle is released.
 ///
 /// # Safety
