@@ -28,7 +28,8 @@ Options:
                          with the output of the same name, or give the names,
                          separated by commas, of tensors that are an input and
                          an output. Without it, no state is declared
-      --without-in-place Merge no in-place pair of kernels, as a firmware that
+      --without-in-place
+                         Merge no in-place pair of kernels, as a firmware that
                          loads the model with LoadOptions::without_in_place
       --json             Print one JSON document instead of the table
   -h, --help             Print this help

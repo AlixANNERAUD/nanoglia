@@ -40,8 +40,8 @@ nanoglia check [OPTIONS] <MODEL.tflite>
 | `--backends <LIST>` | The backends of your firmware: a comma-separated list of `cmsis-nn`, `esp-nn` and `kernels`, the Cargo features of `nanoglia` with the same names. Default: `cmsis-nn,kernels`, the default features. They are tried in the order of `Registry::default()` (ESP-NN, CMSIS-NN, the Rust kernels), whatever the order of the list. |
 | `--ram <SIZE>` | RAM budget for the graph and one execution context, in bytes or with a binary suffix (`256k`, `1M`). The check fails when `MemoryRequirements::arena_bytes(1)` is larger. The model bytes are not counted: nanoglia borrows them where they are. |
 | `--signature <KEY>` | Check the entry subgraph of the signature with this key, as a firmware that loads this signature runs it. Without it, the check walks the only subgraph of the model, or the entry subgraph of the only signature of a model with several subgraphs. The output lists the signatures of the model in both cases. |
-| `--states <LIST>` | Hold graph inputs and outputs in state buffers, as a firmware that loads the model with `LoadOptions::with_states` does. `auto` pairs every graph input with the graph output of the same name. A comma-separated list of names pairs only those tensors, each of which must be both an input and an output (the names of the signature that the check walks, if any: exit status 2 otherwise). The memory table then has a line for the states: their bytes, which are part of the execution context, and the bytes copied after each inference. Without the option, no state is declared. |
-| `--without-in-place` | Merge no in-place pair of kernels, as a firmware that loads the model with `LoadOptions::without_in_place`. Every state is then in copy mode. |
+| `--states <LIST>` | Hold graph inputs and outputs in state buffers, as a firmware that loads the model with `LoadOptions::with_states` does. `auto` pairs every graph input with the graph output of the same name, for the names that exactly one input and one output have. A comma-separated list of names pairs only those tensors, each of which must be both an input and an output (the names of the signature that the check walks, if any: exit status 2 otherwise). The memory table then has a line for the states: their bytes, which are part of the execution context, and the bytes copied after each inference. Without the option, no state is declared. |
+| `--without-in-place` | Merge no in-place pair of kernels, as a firmware that loads the model with `LoadOptions::without_in_place`. Every state is then in copy mode, unless its output is its input tensor itself. |
 | `--json` | One JSON document instead of the table. |
 | `-h`, `--help`; `-V`, `--version` | Help; version. |
 
@@ -49,7 +49,7 @@ nanoglia check [OPTIONS] <MODEL.tflite>
 | ---: | --- |
 | 0 | The model runs, and fits the budget if one is given. |
 | 1 | It does not: an operator has no kernel, the model cannot be loaded (not a TFLite model, several subgraphs and not exactly one signature...), or it needs more than the budget. |
-| 2 | Wrong arguments, a `--signature` key that the model does not have, a `--states` name that is not both an input and an output, or the file cannot be read (message on the standard error). |
+| 2 | Wrong arguments, a `--signature` key that the model does not have, a `--states` name that is not both an input and an output, that several inputs or outputs share or that the list gives twice, or the file cannot be read (message on the standard error). |
 
 ## States
 
@@ -73,7 +73,7 @@ memory (bytes):
 [...]
 ```
 
-(The language model of `testdata/language-model`, on a Linux aarch64 computer, 2026-12-13, on top of commit `49a287d` with the change that added the option; the lines cut here and the closing notes are in the guide.) The caches are updated in place: 8192 bytes of states, nothing copied, and the context has the size it has without states. With `--without-in-place`, the context is 29280 bytes and each inference copies 8192 bytes. The library reports the bytes of the states, not a mode for each state, so the line says "all in place" or "all copied" only when the two sums decide it.
+(The language model of `testdata/language-model`, on a Linux aarch64 computer, 2026-12-13, on top of commit `49a287d` with the change that added the option; the lines cut here and the closing notes are in the guide.) The caches are updated in place: 8192 bytes of states, nothing copied, and the context has the size it has without states. With `--without-in-place`, the context is 29280 bytes and each inference copies 8192 bytes. `ModelReport` gives the bytes of the states, not a mode for each state, so the line says "all in place" or "all copied" only when the two sums decide it.
 
 ## What is checked, and with what
 

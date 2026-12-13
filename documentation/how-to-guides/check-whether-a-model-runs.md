@@ -237,17 +237,24 @@ states, and nothing is copied. The check reports the sizes of the states,
 not a mode for each state: it writes "all in place" or "all copied" when
 the two sums decide it, and only the byte counts otherwise.
 
+`auto` pairs only the names that exactly one input and exactly one output
+have. A name that several inputs or several outputs share does not tell
+which tensors to pair: `auto` skips it, and a list that gives it exits
+with status 2.
+
 Give a list of names in place of `auto` to hold some tensors only:
 `--states kv_cache_k_0,kv_cache_v_0`. Each name must be a graph input and
 a graph output, in the names that the check lists (the names of the
 signature, if the check walks one): any other name exits with status 2.
-A pair that the library refuses makes the model not run, with the names
-of the pair in the message. For example, `auto` pairs one output with
-two inputs that have its name, and a tensor cannot be in two states
-([Errors](../reference/errors.md)).
+A name given twice also exits with status 2. A name that contains a
+comma, has a space at its start or end, or is `auto` cannot be listed. A
+pair that the library refuses makes the model not run, with the names of
+the pair in the message: for example an input and an output of the same
+name and different shapes ([Errors](../reference/errors.md)).
 
 `--without-in-place` passes `LoadOptions::without_in_place`: the planner
-merges no in-place pair, and every state is in copy mode. The model
+merges no in-place pair, and every state is in copy mode (unless its
+output is its input tensor itself). The model
 needs a larger context, and each inference copies the new states:
 
 ```sh

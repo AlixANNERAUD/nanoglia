@@ -893,8 +893,47 @@ fn auto_without_a_pair_declares_no_state() {
 #[test]
 fn a_pair_that_cannot_hold_a_state_is_an_error_with_its_names() {
     use signature_models::{ADD, graph_with, model};
-    // Two inputs and one output have the name `cache`: `auto` pairs the output with both
-    // inputs, and a tensor cannot be in two states.
+    // The input `s` is `[1, 4]` and the output `s` is `[4, 4]` (`ADD` broadcasts): `auto` pairs
+    // them, and the library refuses tensors of different shapes.
+    let path = write_model(
+        "states-shapes.tflite",
+        &model(
+            vec![graph_with(
+                &[("s", &[1, 4], 0), ("x", &[4, 1], 0), ("s", &[4, 4], 0)],
+                &[0, 1],
+                &[2],
+                &[(ADD, &[0, 1], &[2])],
+                &[],
+            )],
+            vec![],
+        ),
+    );
+    let model = path.to_str().unwrap();
+    let (status, stdout, stderr) = nanoglia(&["check", model, "--states", "auto"]);
+    assert_eq!((status, stderr.as_str()), (1, ""));
+    assert!(
+        stdout.contains("DOES NOT RUN: input `s` and output `s` cannot hold one state: "),
+        "{stdout}"
+    );
+    let (status, json) = check_json(model, &["--states", "auto"]);
+    assert_eq!(status, 1);
+    assert_eq!(json["runs"], false);
+    assert_eq!(json["error"]["code"], "invalid-argument");
+    assert!(
+        json["error"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("input `s` and output `s` cannot hold one state")
+    );
+    // Without the option, the model runs.
+    let (status, _) = check_json(model, &[]);
+    assert_eq!(status, 0);
+}
+
+#[test]
+fn a_name_that_several_tensors_share_or_the_list_repeats_is_refused() {
+    use signature_models::{ADD, graph_with, model};
+    // Two inputs and one output have the name `cache`.
     let path = write_model(
         "states-twice.tflite",
         &model(
@@ -909,29 +948,23 @@ fn a_pair_that_cannot_hold_a_state_is_an_error_with_its_names() {
         ),
     );
     let model = path.to_str().unwrap();
-    let (status, stdout, stderr) = nanoglia(&["check", model, "--states", "auto"]);
-    assert_eq!((status, stderr.as_str()), (1, ""));
-    assert!(
-        stdout.contains("DOES NOT RUN: input `cache` and output `cache` cannot hold one state: "),
-        "{stdout}"
-    );
+    // `auto` skips the name, and the model runs without states.
     let (status, json) = check_json(model, &["--states", "auto"]);
-    assert_eq!(status, 1);
-    assert_eq!(json["runs"], false);
-    assert_eq!(json["error"]["code"], "invalid-argument");
+    assert_eq!(status, 0);
+    assert_eq!(json["states"].as_array().unwrap().len(), 0);
+    let (status, _, stderr) = nanoglia(&["check", model, "--states", "cache"]);
+    assert_eq!(status, 2);
     assert!(
-        json["error"]["message"]
-            .as_str()
-            .unwrap()
-            .starts_with("input `cache` and output `cache` cannot hold one state")
+        stderr.contains("several graph inputs or outputs are named `cache`"),
+        "{stderr}"
     );
-    assert_eq!(json["states"].as_array().unwrap().len(), 2);
-    // A list takes the first input and the first output of the name: one state, which holds.
-    let (status, json) = check_json(model, &["--states", "cache"]);
-    assert_eq!(status, 0);
-    assert_eq!(json["states"].as_array().unwrap().len(), 1);
-    assert_eq!(json["memory"]["state_bytes"], 16);
-    // Without the option, the model runs.
-    let (status, _) = check_json(model, &[]);
-    assert_eq!(status, 0);
+    let language_model = repo(LANGUAGE_MODEL);
+    let (status, _, stderr) = nanoglia(&[
+        "check",
+        language_model.to_str().unwrap(),
+        "--states",
+        "kv_cache_k_0,kv_cache_k_0",
+    ]);
+    assert_eq!(status, 2);
+    assert!(stderr.contains("`kv_cache_k_0` is given twice"), "{stderr}");
 }

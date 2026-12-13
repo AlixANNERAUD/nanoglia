@@ -174,13 +174,16 @@ pub struct State {
 
 /// The states that `--states` asks for, in the order of the inputs (`auto`) or of the list.
 ///
-/// `auto` pairs each input that has a name with the first output of the same name. A list
-/// takes each name as the first input and the first output that have it. The library takes
-/// indices: finding the names is the work of this tool.
+/// `auto` pairs each input with the output of the same name, for the names that exactly one
+/// input and exactly one output have: a name shared by several inputs or several outputs does
+/// not tell which tensors to pair, so `auto` skips it. A list takes each name as the input and
+/// the output that have it. The library takes indices: finding the names is the work of this
+/// tool.
 ///
 /// # Errors
 ///
-/// The message names a tensor of the list that is not an input, or not an output.
+/// The message names a tensor of the list that is not an input, not an output, that several
+/// inputs or outputs share, or that the list gives twice.
 pub fn resolve_states(
     names: &(Vec<String>, Vec<String>),
     states: &States,
@@ -193,16 +196,30 @@ pub fn resolve_states(
         output_name: outputs[output].clone(),
     };
     let find = |list: &[String], name: &str| list.iter().position(|known| known == name);
+    let shared = |name: &str| {
+        let count = |list: &[String]| list.iter().filter(|known| *known == name).count();
+        count(inputs) > 1 || count(outputs) > 1
+    };
     match states {
         States::Auto => Ok(inputs
             .iter()
             .enumerate()
-            .filter(|(_, name)| !name.is_empty())
+            .filter(|(_, name)| !name.is_empty() && !shared(name))
             .filter_map(|(input, name)| Some(state(input, find(outputs, name)?)))
             .collect()),
         States::Names(list) => list
             .iter()
-            .map(|name| {
+            .enumerate()
+            .map(|(position, name)| {
+                if list[..position].contains(name) {
+                    return Err(format!("`{name}` is given twice in --states"));
+                }
+                if shared(name) {
+                    return Err(format!(
+                        "several graph inputs or outputs are named `{name}`: --states cannot \
+                         tell which to pair"
+                    ));
+                }
                 let input = find(inputs, name)
                     .ok_or_else(|| format!("no graph input named `{name}` to hold as a state"))?;
                 let output = find(outputs, name)

@@ -174,15 +174,17 @@ fn blocking(operators: &[Operator]) -> String {
 }
 
 /// What the states of a check cost: their number, and how many bytes the end of each inference
-/// copies. The library reports no mode for each state, so the text says "all in place" or "all
-/// copied" only when the two sums decide it.
+/// copies. `ModelReport` gives no mode for each state, so the text says "all in place" or "all
+/// copied" only when the two sums decide it (never for states of zero bytes).
 fn states_text(states: &[State], memory: &MemoryBreakdown) -> String {
     let count = states.len();
     let plural = if count == 1 { "state" } else { "states" };
     if count == 0 {
         return "none: no graph input has the name of a graph output".to_owned();
     }
-    let mode = if memory.copied_state_bytes == 0 {
+    let mode = if memory.state_bytes == 0 {
+        ""
+    } else if memory.copied_state_bytes == 0 {
         ", all in place"
     } else if memory.copied_state_bytes == memory.state_bytes {
         ", all copied"
