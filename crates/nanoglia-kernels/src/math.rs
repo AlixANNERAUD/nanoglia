@@ -437,6 +437,7 @@ mod tests {
     }
 
     /// Whether `a` and `b` are the same `f32`, or both NaN.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
     fn same(a: f32, b: f32) -> bool {
         a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
     }
