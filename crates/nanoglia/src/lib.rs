@@ -92,6 +92,7 @@ compile_error!(
 mod check;
 mod context;
 mod graph;
+mod inline;
 mod ownership;
 mod planner;
 mod registry;

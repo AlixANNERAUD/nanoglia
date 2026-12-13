@@ -1,3 +1,4 @@
+use crate::inline::{self, Counts, Scope, Visit};
 use crate::planner::{self, Interval};
 use crate::{Encoding, ExecutionContext, Registry, Target, TensorRef};
 use core::alloc::Layout;
@@ -33,6 +34,26 @@ pub(crate) struct OpEntry<'k> {
     pub io_start: u32,
     pub inputs: u16,
     pub outputs: u16,
+}
+
+/// An instance of a subgraph in the graph (instance 0 is the entry subgraph). Its tensors have
+/// the ids from `base` to `base` plus the number of tensors of the subgraph.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Instance {
+    /// Index of the subgraph in the model.
+    pub subgraph: u32,
+    /// Id of tensor 0 of the subgraph.
+    pub base: u32,
+}
+
+/// A run of consecutive operators of one instance in the inlined graph: operator `start` of the
+/// graph is operator `op` of subgraph `subgraph`, operator `start + 1` is operator `op + 1`, up
+/// to the start of the next segment.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Segment {
+    pub start: u32,
+    pub op: u32,
+    pub subgraph: u32,
 }
 
 /// A typed array inside the graph block.
@@ -118,6 +139,10 @@ impl<T> Section<T> {
 /// ```
 pub struct Graph<'m, A: Allocator> {
     model: &'m [u8],
+    source: Model<'m>,
+    /// Index of the entry subgraph in the model.
+    entry: usize,
+    /// The entry subgraph: its tensors keep their indices in the inlined graph.
     subgraph: SubGraph<'m>,
     /// The signature that named the subgraph, if loading selected one: it gives the names of
     /// the inputs and outputs.
@@ -126,6 +151,8 @@ pub struct Graph<'m, A: Allocator> {
     ops: Section<OpEntry<'m>>,
     locations: Section<Location>,
     io: Section<i32>,
+    instances: Section<Instance>,
+    segments: Section<Segment>,
     arena_size: usize,
     scratch_offset: usize,
     scratch_size: usize,
@@ -151,13 +178,7 @@ const NO_TENSOR: TensorDesc<'static> = TensorDesc {
     name: "",
 };
 
-/// The operator descriptions of one operator, built on the stack.
-struct OpDescs<'m> {
-    inputs: [Option<TensorDesc<'m>>; MAX_OP_INPUTS],
-    outputs: [TensorDesc<'m>; MAX_OP_OUTPUTS],
-}
-
-fn malformed() -> Error {
+pub(crate) fn malformed() -> Error {
     Error::new(
         ErrorCode::InvalidEncoding,
         Detail::MalformedModel { offset: 0 },
@@ -353,59 +374,81 @@ impl<'m, A: Allocator> Graph<'m, A> {
         options: LoadOptions<'_>,
         alloc: A,
     ) -> Result<Self> {
+        let opened = open(builders, encoding, options)?;
         let Opened {
             bytes,
+            model,
+            entry,
             subgraph,
             signature,
-        } = open(builders, encoding, options)?;
-        let sizing = Sizing::compute(registry, target, &subgraph)?;
-        let tensor_count = subgraph.tensor_count();
+        } = opened;
+        let sizing = Sizing::compute(registry, target, &opened)?;
+        let sections = &sizing.sections;
         let mut block = Block::new_zeroed(sizing.block_size, alloc)?;
         let memory = block.as_mut_slice();
 
         // Memory plan, in the working sections of the block.
-        let (intervals, order) = sizing.sections.working_memory(memory);
-        let activations = plan_activations(&subgraph, options, intervals, order)?;
+        let (intervals, order) = sections.working_memory(memory);
+        let activations = plan_activations(&opened, options, intervals, order)?;
 
-        // Tensor locations.
-        for t in 0..tensor_count {
-            let desc = subgraph.tensor(t)?;
-            let location = if let Some(data) = desc.data {
-                let offset = data.as_ptr() as usize - bytes.as_ptr() as usize;
-                let align = desc.dtype.size().unwrap_or(1);
-                if data.as_ptr().align_offset(align) != 0 {
-                    return Err(Error::invalid_argument(Detail::Misaligned {
-                        tensor: t as u32,
-                    }));
-                }
-                Location::Const {
-                    offset: offset as u32,
-                    len: data.len() as u32,
-                }
-            } else {
-                let (intervals, _) = sizing.sections.working_memory(memory);
-                let iv = intervals[t];
-                if iv.first == u32::MAX {
-                    Location::Unused
-                } else {
-                    Location::Arena {
-                        offset: iv.offset,
-                        len: iv.size,
-                    }
-                }
+        // The instances and the location of every tensor.
+        let mut instance = 0usize;
+        inline::walk(model, entry, |visit| {
+            let Visit::Instance { subgraph, base } = visit else {
+                return Ok(());
             };
-            sizing.sections.locations.uninit(memory)[t].write(location);
-        }
+            // A graph of one instance has no table of instances.
+            if let Some(slot) = sections.instances.uninit(memory).get_mut(instance) {
+                slot.write(Instance {
+                    subgraph: subgraph as u32,
+                    base,
+                });
+            }
+            instance += 1;
+            let subgraph = model.subgraph(subgraph)?;
+            for t in 0..subgraph.tensor_count() {
+                let id = base + t as u32;
+                let desc = tensor_with_id(&subgraph, t, id)?;
+                let location = if let Some(data) = desc.data {
+                    let offset = data.as_ptr() as usize - bytes.as_ptr() as usize;
+                    check_aligned(&desc)?;
+                    Location::Const {
+                        offset: offset as u32,
+                        len: data.len() as u32,
+                    }
+                } else {
+                    let (intervals, _) = sections.working_memory(memory);
+                    let iv = intervals[id as usize];
+                    if iv.first == u32::MAX {
+                        Location::Unused
+                    } else {
+                        Location::Arena {
+                            offset: iv.offset,
+                            len: iv.size,
+                        }
+                    }
+                };
+                sections.locations.uninit(memory)[id as usize].write(location);
+            }
+            Ok(())
+        })?;
 
-        // Kernels: prepare their parameters and fill the operator and I/O tables.
+        // Kernels: prepare their parameters and fill the operator, I/O and segment tables.
         let mut persist_offset = sizing.persist_start;
         let mut io_next = 0usize;
-        for index in 0..subgraph.operator_count() {
-            let mut descs = OpDescs {
-                inputs: [None; MAX_OP_INPUTS],
-                outputs: [NO_TENSOR; MAX_OP_OUTPUTS],
+        let mut segment = 0usize;
+        inline::walk(model, entry, |visit| {
+            let (index, scope, op, starts) = match visit {
+                Visit::Instance { .. } => return Ok(()),
+                Visit::Operator {
+                    index,
+                    scope,
+                    op,
+                    segment,
+                } => (index, scope, op, segment),
             };
-            let (desc, input_ids, output_ids) = describe(&subgraph, index, &mut descs)?;
+            let mut descs = OpDescs::new();
+            let desc = describe(scope, op, index, &mut descs)?;
             let kernel = select(registry, target, &desc)?.kernel;
             let plan = kernel.plan(&desc)?;
             if plan.scratch > sizing.scratch_size {
@@ -419,24 +462,41 @@ impl<'m, A: Allocator> Graph<'m, A> {
                 .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?;
             kernel.prepare(&desc, region)?;
 
-            let io_slots = sizing.sections.io.uninit(memory);
+            let (inputs, outputs) = (desc.inputs.len(), desc.outputs.len());
+            let io_slots = sections.io.uninit(memory);
             let io_start = io_next;
-            for raw in input_ids.iter().chain(output_ids.iter()) {
-                io_slots[io_next].write(raw);
+            let ids = descs.input_ids[..inputs]
+                .iter()
+                .chain(&descs.output_ids[..outputs]);
+            for &id in ids {
+                io_slots
+                    .get_mut(io_next)
+                    .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?
+                    .write(id);
                 io_next += 1;
             }
-            sizing.sections.ops.uninit(memory)[index].write(OpEntry {
+            sections.ops.uninit(memory)[index].write(OpEntry {
                 kernel,
                 persist_offset: persist_offset as u32,
                 persist_len: persist_len as u32,
                 io_start: io_start as u32,
-                inputs: input_ids.len() as u16,
-                outputs: output_ids.len() as u16,
+                inputs: inputs as u16,
+                outputs: outputs as u16,
             });
+            // A graph of one instance has no table of segments.
+            if starts && let Some(slot) = sections.segments.uninit(memory).get_mut(segment) {
+                slot.write(Segment {
+                    start: index as u32,
+                    op: op as u32,
+                    subgraph: scope.subgraph_index() as u32,
+                });
+                segment += 1;
+            }
             persist_offset = align_up(persist_len)
                 .and_then(|len| persist_offset.checked_add(len))
                 .ok_or_else(|| Error::out_of_memory(usize::MAX))?;
-        }
+            Ok(())
+        })?;
 
         let scratch_offset =
             align_up(activations).ok_or_else(|| Error::out_of_memory(usize::MAX))?;
@@ -448,12 +508,16 @@ impl<'m, A: Allocator> Graph<'m, A> {
 
         Ok(Self {
             model: bytes,
+            source: model,
+            entry,
             subgraph,
             signature,
             block,
             ops: sizing.sections.ops,
             locations: sizing.sections.locations,
             io: sizing.sections.io,
+            instances: sizing.sections.instances,
+            segments: sizing.sections.segments,
             arena_size,
             scratch_offset,
             scratch_size,
@@ -667,9 +731,13 @@ impl<'m, A: Allocator> Graph<'m, A> {
     }
 
     pub(crate) fn tensors(&self) -> GraphTensors<'_> {
+        let block = self.block.as_slice();
         GraphTensors {
-            subgraph: &self.subgraph,
-            locations: self.locations.get(self.block.as_slice()),
+            source: self.source,
+            entry: self.entry as u32,
+            instances: self.instances.get(block),
+            segments: self.segments.get(block),
+            locations: self.locations.get(block),
             model: self.model,
         }
     }
@@ -735,23 +803,55 @@ enum Io {
 /// [`OpInfo`](crate::OpInfo) reads.
 #[derive(Clone, Copy)]
 pub(crate) struct GraphTensors<'a> {
-    subgraph: &'a SubGraph<'a>,
+    source: Model<'a>,
+    /// Index of the entry subgraph: the only instance and segment of a graph whose tables are
+    /// empty.
+    entry: u32,
+    instances: &'a [Instance],
+    segments: &'a [Segment],
     locations: &'a [Location],
     model: &'a [u8],
 }
 
 impl<'a> GraphTensors<'a> {
-    /// The code of operator `index`.
+    /// The code of operator `index` of the inlined graph.
     pub(crate) fn opcode(&self, index: usize) -> Result<OpCode<'a>> {
-        Ok(self.subgraph.operator(index)?.code)
+        let found = self
+            .segments
+            .partition_point(|segment| segment.start as usize <= index);
+        let segment = match found.checked_sub(1) {
+            Some(found) => *self.segments.get(found).ok_or_else(malformed)?,
+            None => Segment {
+                start: 0,
+                op: 0,
+                subgraph: self.entry,
+            },
+        };
+        let op = segment.op as usize + (index - segment.start as usize);
+        Ok(self
+            .source
+            .subgraph(segment.subgraph as usize)?
+            .operator_header(op)?
+            .code)
     }
 
-    /// A view of tensor `raw` (an index of the model, `-1` for an omitted optional input), its
-    /// activations read from `arena`.
+    /// A view of tensor `raw` (a tensor id of the inlined graph, `-1` for an omitted optional
+    /// input), its activations read from `arena`.
     pub(crate) fn view(&self, raw: i32, arena: &'a [u8]) -> Result<TensorRef<'a>> {
         let t = tensor_index(raw, self.locations.len())?
             .ok_or_else(|| Error::new(ErrorCode::NotFound, Detail::TensorNotFound))?;
-        let desc = self.subgraph.tensor(t)?;
+        let found = self
+            .instances
+            .partition_point(|instance| instance.base as usize <= t);
+        let instance = match found.checked_sub(1) {
+            Some(found) => *self.instances.get(found).ok_or_else(malformed)?,
+            None => Instance {
+                subgraph: self.entry,
+                base: 0,
+            },
+        };
+        let subgraph = self.source.subgraph(instance.subgraph as usize)?;
+        let desc = tensor_with_id(&subgraph, t - instance.base as usize, t as u32)?;
         let range =
             |offset: u32, len: u32| offset as usize..(offset as usize).saturating_add(len as usize);
         let data = match self.locations.get(t).copied().unwrap_or(Location::Unused) {
@@ -951,20 +1051,14 @@ impl MemoryRequirements {
         options: LoadOptions<'_>,
         alloc: A,
     ) -> Result<Self> {
-        let Opened { subgraph, .. } = open(builders, encoding, options)?;
+        let opened = open(builders, encoding, options)?;
+        let sizing = Sizing::compute(registry, target, &opened)?;
         // Only the planner's working memory: the intervals and the order, laid out as in the
         // graph block.
         let mut layout = Layout::from_size_align(0, ALIGN).map_err(|_| Error::out_of_memory(0))?;
-        let working = WorkingSections::new(&mut layout, subgraph.tensor_count())?;
+        let working = WorkingSections::new(&mut layout, sizing.counts.tensors)?;
         let mut block = Block::new_zeroed(layout.size(), alloc)?;
-        let breakdown = measure(
-            registry,
-            target,
-            &subgraph,
-            options,
-            &working,
-            block.as_mut_slice(),
-        )?;
+        let breakdown = measure(&sizing, &opened, options, &working, block.as_mut_slice())?;
         Ok(breakdown.requirements())
     }
 
@@ -1012,32 +1106,31 @@ impl MemoryBreakdown {
     }
 }
 
-/// What loading `subgraph` allocates, computed as [`Graph::load_with`] does (kernel selection and
-/// planning, constant alignment, dataflow and memory plan) without preparing the kernels.
-/// `memory` is a zeroed block laid out with `working`.
+/// What loading the model of `opened` allocates, computed as [`Graph::load_with`] does (kernel
+/// selection and planning in `sizing`, then dataflow, memory plan and constant alignment)
+/// without preparing the kernels. `memory` is a zeroed block laid out with `working`, for the
+/// tensors of `sizing`.
 pub(crate) fn measure(
-    registry: &Registry<'_>,
-    target: Target,
-    subgraph: &SubGraph<'_>,
+    sizing: &Sizing<'_>,
+    opened: &Opened<'_>,
     options: LoadOptions<'_>,
     working: &WorkingSections,
     memory: &mut [u8],
 ) -> Result<MemoryBreakdown> {
     // In the order of loading, so that a model refused for several reasons gets the same error.
-    let sizing = Sizing::compute(registry, target, subgraph)?;
     let (intervals, order) = working.working_memory(memory);
-    let activations = plan_activations(subgraph, options, intervals, order)?;
+    let activations = plan_activations(opened, options, intervals, order)?;
     // Reject the models loading would reject for their constants, too.
-    for t in 0..subgraph.tensor_count() {
-        let desc = subgraph.tensor(t)?;
-        if let Some(data) = desc.data
-            && data.as_ptr().align_offset(desc.dtype.size().unwrap_or(1)) != 0
-        {
-            return Err(Error::invalid_argument(Detail::Misaligned {
-                tensor: t as u32,
-            }));
+    inline::walk(opened.model, opened.entry, |visit| {
+        let Visit::Instance { subgraph, base } = visit else {
+            return Ok(());
+        };
+        let subgraph = opened.model.subgraph(subgraph)?;
+        for t in 0..subgraph.tensor_count() {
+            check_aligned(&tensor_with_id(&subgraph, t, base + t as u32)?)?;
         }
-    }
+        Ok(())
+    })?;
     let overflow = || Error::out_of_memory(usize::MAX);
     let activation_bytes = align_up(activations).ok_or_else(overflow)?;
     let scratch_bytes = align_up(sizing.scratch_size).ok_or_else(overflow)?;
@@ -1052,6 +1145,36 @@ pub(crate) fn measure(
     })
 }
 
+/// Tensor `t` of `subgraph`, with [`TensorDesc::index`] set to its tensor id `id` in the inlined
+/// graph; the tensor of [`Detail::UnsupportedType`] is the id too.
+pub(crate) fn tensor_with_id<'m>(
+    subgraph: &SubGraph<'m>,
+    t: usize,
+    id: u32,
+) -> Result<TensorDesc<'m>> {
+    let mut desc = subgraph.tensor(t).map_err(|error| match error.detail {
+        Detail::UnsupportedType { .. } => {
+            Error::unsupported(Detail::UnsupportedType { tensor: id })
+        }
+        _ => error,
+    })?;
+    desc.index = id;
+    Ok(desc)
+}
+
+/// Fails with [`Detail::Misaligned`] if the data of a constant tensor is not aligned for its
+/// type.
+fn check_aligned(desc: &TensorDesc<'_>) -> Result<()> {
+    match desc.data {
+        Some(data) if data.as_ptr().align_offset(desc.dtype.size().unwrap_or(1)) != 0 => {
+            Err(Error::invalid_argument(Detail::Misaligned {
+                tensor: desc.index,
+            }))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// `n` rounded up to a multiple of [`ALIGN`], saturating at `usize::MAX`.
 const fn round_up_saturating(n: usize) -> usize {
     match n.checked_next_multiple_of(ALIGN) {
@@ -1061,8 +1184,13 @@ const fn round_up_saturating(n: usize) -> usize {
 }
 
 /// A verified model and the subgraph to load.
+#[derive(Clone, Copy)]
 pub(crate) struct Opened<'m> {
     pub bytes: &'m [u8],
+    pub model: Model<'m>,
+    /// Index of the entry subgraph in the model.
+    pub entry: usize,
+    /// The entry subgraph.
     pub subgraph: SubGraph<'m>,
     /// The signature whose entry subgraph is `subgraph`, if loading selected one.
     pub signature: Option<Signature<'m>>,
@@ -1101,23 +1229,28 @@ pub(crate) fn open<'m>(
         // No subgraph, or several and no signature to say which one to run.
         None => return Err(Error::unsupported(Detail::UnsupportedStructure)),
     };
-    let subgraph = model.subgraph(signature.map_or(0, |signature| signature.subgraph_index()))?;
+    let entry = signature.map_or(0, |signature| signature.subgraph_index());
+    let subgraph = model.subgraph(entry)?;
     if subgraph.operator_count() > u32::MAX as usize || subgraph.tensor_count() > u32::MAX as usize
     {
         return Err(Error::unsupported(Detail::UnsupportedStructure));
     }
     Ok(Opened {
         bytes,
+        model,
+        entry,
         subgraph,
         signature,
     })
 }
 
 /// The sections of the graph block.
-struct BlockSections<'k> {
+pub(crate) struct BlockSections<'k> {
     ops: Section<OpEntry<'k>>,
     locations: Section<Location>,
     io: Section<i32>,
+    instances: Section<Instance>,
+    segments: Section<Segment>,
     working: WorkingSections,
 }
 
@@ -1168,24 +1301,35 @@ impl WorkingSections {
     }
 }
 
-/// Pass 1 of loading: the kernel of every operator, and the size of the graph block.
-struct Sizing<'k> {
+/// Pass 1 of loading: the kernel of every operator of the inlined graph, and the size of the
+/// graph block.
+pub(crate) struct Sizing<'k> {
     sections: BlockSections<'k>,
     persist_start: usize,
     block_size: usize,
     scratch_size: usize,
+    /// The size of the inlined graph.
+    pub counts: Counts,
 }
 
 impl Sizing<'_> {
-    fn compute(registry: &Registry<'_>, target: Target, subgraph: &SubGraph<'_>) -> Result<Self> {
-        let op_count = subgraph.operator_count();
-        let tensor_count = subgraph.tensor_count();
+    pub(crate) fn compute(
+        registry: &Registry<'_>,
+        target: Target,
+        opened: &Opened<'_>,
+    ) -> Result<Self> {
         let mut persist_total = 0usize;
         let mut scratch_size = 0usize;
         let mut io_total = 0usize;
         let mut npu_ops = 0usize;
-        for index in 0..op_count {
-            let choice = choose(registry, target, subgraph, index, None)?;
+        let counts = inline::walk(opened.model, opened.entry, |visit| {
+            let (index, scope, op) = match visit {
+                Visit::Instance { .. } => return Ok(()),
+                Visit::Operator {
+                    index, scope, op, ..
+                } => (index, scope, op),
+            };
+            let choice = choose(registry, target, scope, op, index, None)?;
             npu_ops += usize::from(choice.kind == BackendKind::Npu);
             let plan = choice.plan;
             persist_total = persist_total
@@ -1195,16 +1339,22 @@ impl Sizing<'_> {
                 .ok_or_else(|| Error::out_of_memory(usize::MAX))?;
             scratch_size = scratch_size.max(plan.scratch);
             io_total += choice.io;
-        }
+            Ok(())
+        })?;
         if target == Target::Npu && npu_ops == 0 {
             return Err(Error::unsupported(Detail::None));
         }
 
         let mut layout = Layout::from_size_align(0, ALIGN).map_err(|_| Error::out_of_memory(0))?;
-        let ops = Section::new(&mut layout, op_count)?;
-        let locations = Section::new(&mut layout, tensor_count)?;
+        let ops = Section::new(&mut layout, counts.operators)?;
+        let locations = Section::new(&mut layout, counts.tensors)?;
         let io = Section::new(&mut layout, io_total)?;
-        let working = WorkingSections::new(&mut layout, tensor_count)?;
+        // When the entry subgraph is the only instance, it is also the only segment: the graph
+        // needs no table for them, and keeps the size it had before the tables existed.
+        let tables = counts.instances > 1;
+        let instances = Section::new(&mut layout, if tables { counts.instances } else { 0 })?;
+        let segments = Section::new(&mut layout, if tables { counts.segments } else { 0 })?;
+        let working = WorkingSections::new(&mut layout, counts.tensors)?;
         let persist_start =
             align_up(layout.size()).ok_or_else(|| Error::out_of_memory(usize::MAX))?;
         let block_size = persist_start
@@ -1215,11 +1365,14 @@ impl Sizing<'_> {
                 ops,
                 locations,
                 io,
+                instances,
+                segments,
                 working,
             },
             persist_start,
             block_size,
             scratch_size,
+            counts,
         })
     }
 }
@@ -1233,63 +1386,102 @@ impl Sizing<'_> {
 /// A pinned input, like a graph output, is alive until after the last operator: no tensor
 /// produced during the inference can share its memory.
 fn plan_activations(
-    subgraph: &SubGraph<'_>,
+    opened: &Opened<'_>,
     options: LoadOptions<'_>,
     intervals: &mut [Interval],
     order: &mut [u32],
 ) -> Result<usize> {
-    let tensor_count = subgraph.tensor_count();
-    let op_count = subgraph.operator_count();
+    let subgraph = &opened.subgraph;
+    let tensor_count = intervals.len();
     intervals.fill(Interval {
         size: 0,
         first: u32::MAX,
         last: 0,
         offset: 0,
     });
-    for raw in subgraph.inputs().iter() {
-        let t = tensor_index(raw, tensor_count)?.ok_or_else(malformed)?;
-        intervals[t].first = 0;
-    }
-    for index in 0..op_count {
-        let op_index = index as u32;
-        let op = subgraph.operator(index)?;
-        for raw in op.inputs.iter() {
-            if let Some(t) = tensor_index(raw, tensor_count)? {
-                if desc_is_constant(subgraph, t)? {
-                    continue;
+    // The size of each activation, set where the tensor starts to be alive. A size error is
+    // returned after the dataflow checks, for the tensor of the lowest id.
+    let mut size_error: Option<(u32, Error)> = None;
+    let mut set_size = |iv: &mut Interval, desc: &TensorDesc<'_>| {
+        let size = desc
+            .byte_len()
+            .ok_or_else(|| Error::unsupported(Detail::ShapeMismatch { tensor: desc.index }))
+            .and_then(|len| u32::try_from(len).map_err(|_| Error::out_of_memory(len)));
+        match size {
+            Ok(size) => iv.size = size,
+            Err(error) => {
+                if size_error.is_none_or(|(id, _)| desc.index < id) {
+                    size_error = Some((desc.index, error));
                 }
-                let iv = &mut intervals[t];
-                if iv.first == u32::MAX {
-                    // Consumed before being produced (or never produced).
-                    return Err(malformed());
-                }
-                iv.last = iv.last.max(op_index);
             }
         }
-        for raw in op.outputs.iter() {
-            let t = tensor_index(raw, tensor_count)?.ok_or_else(malformed)?;
-            if desc_is_constant(subgraph, t)? {
+    };
+    for raw in subgraph.inputs().iter() {
+        let t = tensor_index(raw, tensor_count)?.ok_or_else(malformed)?;
+        let desc = subgraph.tensor(t)?;
+        intervals[t].first = 0;
+        if !desc.is_constant() {
+            set_size(&mut intervals[t], &desc);
+        }
+    }
+    let counts = inline::walk(opened.model, opened.entry, |visit| {
+        let (index, scope, op) = match visit {
+            Visit::Instance { .. } => return Ok(()),
+            Visit::Operator {
+                index, scope, op, ..
+            } => (index, scope, op),
+        };
+        let op_index = u32::try_from(index).map_err(|_| Error::unsupported(Detail::None))?;
+        let header = scope.subgraph()?.operator_header(op)?;
+        for raw in header.inputs.iter() {
+            let Some(desc) = scope.tensor(raw)? else {
+                continue;
+            };
+            if desc.is_constant() {
+                continue;
+            }
+            let iv = intervals
+                .get_mut(desc.index as usize)
+                .ok_or_else(malformed)?;
+            if iv.first == u32::MAX {
+                // Consumed before being produced (or never produced).
                 return Err(malformed());
             }
-            let iv = &mut intervals[t];
+            iv.last = iv.last.max(op_index);
+        }
+        for raw in header.outputs.iter() {
+            let desc = scope.tensor(raw)?.ok_or_else(malformed)?;
+            if desc.is_constant() {
+                return Err(malformed());
+            }
+            let iv = intervals
+                .get_mut(desc.index as usize)
+                .ok_or_else(malformed)?;
             if iv.first != u32::MAX {
                 // Produced twice, or an output overwriting a graph input.
                 return Err(malformed());
             }
             iv.first = op_index;
             iv.last = iv.last.max(op_index);
+            set_size(iv, &desc);
         }
+        Ok(())
+    })?;
+    if counts.tensors != tensor_count {
+        // The working memory was laid out for another graph.
+        return Err(Error::new(ErrorCode::Unknown, Detail::None));
     }
+    let op_count = u32::try_from(counts.operators).map_err(|_| Error::unsupported(Detail::None))?;
     for raw in subgraph.outputs().iter() {
         let t = tensor_index(raw, tensor_count)?.ok_or_else(malformed)?;
-        if desc_is_constant(subgraph, t)? {
+        if subgraph.tensor(t)?.is_constant() {
             continue;
         }
         let iv = &mut intervals[t];
         if iv.first == u32::MAX {
             return Err(malformed());
         }
-        iv.last = op_count as u32;
+        iv.last = op_count;
     }
     for &index in options.pinned_inputs {
         let raw = subgraph.inputs().get(index).ok_or_else(|| {
@@ -1298,62 +1490,66 @@ fn plan_activations(
             })
         })?;
         let t = tensor_index(raw, tensor_count)?.ok_or_else(malformed)?;
-        intervals[t].last = op_count as u32;
+        intervals[t].last = op_count;
     }
-    for (t, iv) in intervals.iter_mut().enumerate() {
-        if iv.first == u32::MAX {
-            continue;
-        }
-        let desc = subgraph.tensor(t)?;
-        if desc.data.is_some() {
-            continue;
-        }
-        let len = desc
-            .byte_len()
-            .ok_or_else(|| Error::unsupported(Detail::ShapeMismatch { tensor: t as u32 }))?;
-        iv.size = u32::try_from(len).map_err(|_| Error::out_of_memory(len))?;
+    if let Some((_, error)) = size_error {
+        return Err(error);
     }
     planner::plan(intervals, order).ok_or_else(|| Error::out_of_memory(usize::MAX))
 }
 
-fn desc_is_constant(subgraph: &SubGraph<'_>, t: usize) -> Result<bool> {
-    Ok(subgraph.tensor(t)?.data.is_some())
+/// The operator descriptions of one operator, built on the stack, and the tensor ids of its
+/// inputs (`-1` for an omitted optional input) and outputs.
+struct OpDescs<'m> {
+    inputs: [Option<TensorDesc<'m>>; MAX_OP_INPUTS],
+    outputs: [TensorDesc<'m>; MAX_OP_OUTPUTS],
+    input_ids: [i32; MAX_OP_INPUTS],
+    output_ids: [i32; MAX_OP_OUTPUTS],
 }
 
-/// Builds the description of operator `index` in `descs`.
+impl OpDescs<'_> {
+    const fn new() -> Self {
+        Self {
+            inputs: [None; MAX_OP_INPUTS],
+            outputs: [NO_TENSOR; MAX_OP_OUTPUTS],
+            input_ids: [-1; MAX_OP_INPUTS],
+            output_ids: [-1; MAX_OP_OUTPUTS],
+        }
+    }
+}
+
+/// Builds in `descs` the description of operator `op` of the subgraph of `scope`, at `index` in
+/// the inlined graph.
 fn describe<'m, 'd>(
-    subgraph: &SubGraph<'m>,
+    scope: &Scope<'m>,
+    op: usize,
     index: usize,
     descs: &'d mut OpDescs<'m>,
-) -> Result<(OpDesc<'m, 'd>, LeSlice<'m, i32>, LeSlice<'m, i32>)> {
-    let op = subgraph.operator(index)?;
-    let tensor_count = subgraph.tensor_count();
-    if op.inputs.len() > MAX_OP_INPUTS || op.outputs.len() > MAX_OP_OUTPUTS {
+) -> Result<OpDesc<'m, 'd>> {
+    let operator = scope.subgraph()?.operator(op)?;
+    if operator.inputs.len() > MAX_OP_INPUTS || operator.outputs.len() > MAX_OP_OUTPUTS {
         return Err(Error::unsupported(Detail::UnsupportedStructure));
     }
-    for (slot, raw) in descs.inputs.iter_mut().zip(op.inputs.iter()) {
-        *slot = match tensor_index(raw, tensor_count)? {
-            Some(t) => {
-                if subgraph.tensor_is_variable(t)? {
-                    return Err(Error::unsupported(Detail::UnsupportedStructure));
-                }
-                Some(subgraph.tensor(t)?)
-            }
-            None => None,
-        };
+    let inputs = descs.inputs.iter_mut().zip(descs.input_ids.iter_mut());
+    for ((slot, id), raw) in inputs.zip(operator.inputs.iter()) {
+        if scope.is_variable(raw)? {
+            return Err(Error::unsupported(Detail::UnsupportedStructure));
+        }
+        *slot = scope.tensor(raw)?;
+        *id = slot.map_or(-1, |desc| desc.index as i32);
     }
-    for (slot, raw) in descs.outputs.iter_mut().zip(op.outputs.iter()) {
-        let t = tensor_index(raw, tensor_count)?.ok_or_else(malformed)?;
-        *slot = subgraph.tensor(t)?;
+    let outputs = descs.outputs.iter_mut().zip(descs.output_ids.iter_mut());
+    for ((slot, id), raw) in outputs.zip(operator.outputs.iter()) {
+        *slot = scope.tensor(raw)?.ok_or_else(malformed)?;
+        *id = slot.index as i32;
     }
-    let desc = OpDesc {
-        index: index as u32,
-        code: op.code,
-        options: op.options,
-        inputs: &descs.inputs[..op.inputs.len()],
-        outputs: &descs.outputs[..op.outputs.len()],
-    };
-    Ok((desc, op.inputs, op.outputs))
+    Ok(OpDesc {
+        index: u32::try_from(index).map_err(|_| Error::unsupported(Detail::None))?,
+        code: operator.code,
+        options: operator.options,
+        inputs: &descs.inputs[..operator.inputs.len()],
+        outputs: &descs.outputs[..operator.outputs.len()],
+    })
 }
 
 /// The kernel a backend selected for an operator.
@@ -1400,21 +1596,20 @@ pub(crate) struct Choice<'r> {
     pub io: usize,
 }
 
-/// Describes operator `index`, selects its kernel and plans it, as loading does: an error is the
-/// one loading returns for this operator. With `persist`, a buffer aligned to [`ALIGN`] and at
-/// least as large as the persistent parameters, the kernel is prepared in it too.
+/// Describes operator `op` of the subgraph of `scope`, at `index` in the inlined graph, selects
+/// its kernel and plans it, as loading does: an error is the one loading returns for this
+/// operator. With `persist`, a buffer aligned to [`ALIGN`] and at least as large as the
+/// persistent parameters, the kernel is prepared in it too.
 pub(crate) fn choose<'r>(
     registry: &Registry<'r>,
     target: Target,
-    subgraph: &SubGraph<'_>,
+    scope: &Scope<'_>,
+    op: usize,
     index: usize,
     persist: Option<&mut [u8]>,
 ) -> Result<Choice<'r>> {
-    let mut descs = OpDescs {
-        inputs: [None; MAX_OP_INPUTS],
-        outputs: [NO_TENSOR; MAX_OP_OUTPUTS],
-    };
-    let (desc, _, _) = describe(subgraph, index, &mut descs)?;
+    let mut descs = OpDescs::new();
+    let desc = describe(scope, op, index, &mut descs)?;
     let selected = select(registry, target, &desc)?;
     let plan = selected.kernel.plan(&desc)?;
     if let Some(persist) = persist {
