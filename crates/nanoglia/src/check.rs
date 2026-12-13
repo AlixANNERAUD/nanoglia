@@ -1,11 +1,12 @@
 //! Checking whether a model runs, operator by operator, without loading it.
 
-use crate::graph::{self, WorkingSections};
+use crate::graph::{self, Sizing, WorkingSections};
+use crate::inline::{self, Scope, Visit};
 use crate::{Encoding, LoadOptions, MemoryBreakdown, Registry, Target};
 use core::alloc::Layout;
 use nanoglia_core::backend::{BackendKind, KernelPlan};
 use nanoglia_core::{ALIGN, Allocator, Block, Detail, Error, OpCode, Result, TensorDesc, align_up};
-use nanoglia_tflite::{OperatorHeader, SubGraph};
+use nanoglia_tflite::OperatorHeader;
 
 /// The kernel selected for an operator, in an [`OperatorReport`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -32,7 +33,7 @@ pub struct SelectedKernel {
 /// descriptions it returns can be kept after the closure returns.
 #[derive(Clone, Copy)]
 pub struct OperatorReport<'a> {
-    subgraph: SubGraph<'a>,
+    scope: Scope<'a>,
     index: usize,
     header: OperatorHeader<'a>,
     kernel: Result<SelectedKernel>,
@@ -83,7 +84,7 @@ impl<'a> OperatorReport<'a> {
     ///
     /// [`Detail::IndexOutOfRange`] if `i >= self.input_count()`, and
     /// [`Detail::UnsupportedType`] for a tensor nanoglia cannot represent (see
-    /// [`SubGraph::tensor`]).
+    /// [`SubGraph::tensor`](nanoglia_tflite::SubGraph::tensor)).
     pub fn input(&self, i: usize) -> Result<Option<TensorDesc<'a>>> {
         self.tensor(self.header.inputs.get(i), i)
     }
@@ -116,10 +117,7 @@ impl<'a> OperatorReport<'a> {
                 index: u32::try_from(i).unwrap_or(u32::MAX),
             })
         })?;
-        match graph::tensor_index(raw, self.subgraph.tensor_count())? {
-            Some(t) => self.subgraph.tensor(t).map(Some),
-            None => Ok(None),
-        }
+        self.scope.tensor(raw)
     }
 }
 
@@ -257,21 +255,33 @@ impl ModelReport {
         alloc: A,
         mut visit: F,
     ) -> Result<Self> {
-        let subgraph = graph::open(builders, encoding, options)?.subgraph;
-        let operators = subgraph.operator_count();
+        let opened = graph::open(builders, encoding, options)?;
 
         // The largest prepared parameters, to prepare each kernel in turn in one buffer.
         let mut persistent = 0usize;
-        for index in 0..operators {
-            if let Ok(choice) = graph::choose(registry, target, &subgraph, index, None) {
+        inline::walk(opened.model, opened.entry, |step| {
+            if let Visit::Operator {
+                index, scope, op, ..
+            } = step
+                && let Ok(choice) = graph::choose(registry, target, scope, op, index, None)
+            {
                 persistent = persistent.max(choice.plan.persistent);
             }
-        }
+            Ok(())
+        })?;
+        // The sizes, computed as loading does; then what only preparing a kernel finds.
+        let sizing = Sizing::compute(registry, target, &opened);
 
         // One block: the memory planner's working memory, then that buffer.
         let overflow = || Error::out_of_memory(usize::MAX);
         let mut layout = Layout::from_size_align(0, ALIGN).map_err(|_| overflow())?;
-        let working = WorkingSections::new(&mut layout, subgraph.tensor_count())?;
+        // A model that loading refuses still gets the working memory of its entry subgraph.
+        let tensors = sizing
+            .as_ref()
+            .map_or(opened.subgraph.tensor_count(), |sizing| {
+                sizing.counts.tensors
+            });
+        let working = WorkingSections::new(&mut layout, tensors)?;
         let persist_start = align_up(layout.size()).ok_or_else(overflow)?;
         let size = persist_start.checked_add(persistent).ok_or_else(overflow)?;
         let mut block = Block::new_zeroed(size, alloc)?;
@@ -282,32 +292,43 @@ impl ModelReport {
 
         let mut unsupported = 0usize;
         let mut first_error = None;
-        for index in 0..operators {
-            let header = subgraph.operator_header(index)?;
-            let kernel = graph::choose(registry, target, &subgraph, index, Some(&mut *persist))
-                .map(|choice| SelectedKernel {
-                    name: choice.kernel.name(),
-                    backend: choice.backend,
-                    kind: choice.kind,
-                    plan: choice.plan,
-                });
+        let counts = inline::walk(opened.model, opened.entry, |step| {
+            let (index, scope, op, kernel) = match step {
+                Visit::Instance { .. } => return Ok(()),
+                Visit::Operator {
+                    index, scope, op, ..
+                } => {
+                    let kernel =
+                        graph::choose(registry, target, scope, op, index, Some(&mut *persist)).map(
+                            |choice| SelectedKernel {
+                                name: choice.kernel.name(),
+                                backend: choice.backend,
+                                kind: choice.kind,
+                                plan: choice.plan,
+                            },
+                        );
+                    (index, scope, op, kernel)
+                }
+            };
+            let header = scope.subgraph()?.operator_header(op)?;
             if let Err(error) = kernel {
                 unsupported += 1;
                 first_error.get_or_insert(error);
             }
             visit(&OperatorReport {
-                subgraph,
+                scope: *scope,
                 index,
                 header,
                 kernel,
             });
-        }
+            Ok(())
+        })?;
 
-        // The sizes, computed as loading does; then what only preparing a kernel finds.
-        let memory = graph::measure(registry, target, &subgraph, options, &working, planning)
+        let memory = sizing
+            .and_then(|sizing| graph::measure(&sizing, &opened, options, &working, planning))
             .and_then(|memory| first_error.map_or(Ok(memory), Err));
         Ok(Self {
-            operators,
+            operators: counts.operators,
             unsupported,
             memory,
         })

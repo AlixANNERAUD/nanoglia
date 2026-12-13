@@ -207,10 +207,18 @@ The graph block, in this order (`crates/nanoglia/src/graph.rs`):
 2. the location of each tensor: constant (offset in the model bytes),
    activation (offset in the context) or unused;
 3. the tensor indices of every operator's inputs and outputs;
-4. the memory planner's working memory, 20 bytes per tensor: a lifetime
+4. the instances: for each subgraph that the graph runs, its index in
+   the model and the number of its first tensor, 8 bytes per instance;
+5. the segments: for each run of consecutive operators of one
+   subgraph, the index of its first operator in the graph and in the
+   subgraph, and the index of the subgraph, 12 bytes per segment;
+6. the memory planner's working memory, 20 bytes per tensor: a lifetime
    interval (16 bytes) and an ordering slot (4 bytes);
-5. the prepared parameters of each operator (multipliers, shifts,
+7. the prepared parameters of each operator (multipliers, shifts,
    shapes, lookup tables), each rounded up to 16 bytes.
+
+Items 4 and 5 are empty when the entry subgraph is the only subgraph
+that the graph runs.
 
 The size of items 1 to 3 depends on the pointer width, so a 32-bit
 target needs a little less than a 64-bit host.
@@ -222,10 +230,10 @@ Micro's `GreedyMemoryPlanner`), then the scratch area shared by all
 operators: the largest scratch any kernel asks for.
 
 A hybrid `FULLY_CONNECTED` (f32 activations, int8 weights) with
-per-channel weights keeps one f32 scale per output channel in item 5 of
+per-channel weights keeps one f32 scale per output channel in item 7 of
 the graph block, and asks for one input row of scratch (`depth` bytes).
 A hybrid `EMBEDDING_LOOKUP` (int8 or uint8 table, f32 output) with one scale per
-row of the table keeps one f32 scale per row in item 5 of the graph block, and
+row of the table keeps one f32 scale per row in item 7 of the graph block, and
 asks for no scratch.
 
 `ModelReport` reports these sizes for a model without loading it, as a
@@ -235,7 +243,7 @@ asks for no scratch.
 | Field | Contents |
 | --- | --- |
 | `graph_bytes` | The graph block, as `Graph::graph_bytes()`. |
-| `persistent_bytes` | Item 5 of the graph block: the prepared parameters. For keyword spotting, 5984 of the 7712 bytes on a 64-bit host. |
+| `persistent_bytes` | Item 7 of the graph block: the prepared parameters. For keyword spotting, 5984 of the 7712 bytes on a 64-bit host. |
 | `context_bytes` | The context block, as `Graph::context_bytes()`: `activation_bytes + scratch_bytes`. |
 | `activation_bytes` | The activation tensors as the planner packs them, rounded up to 16 bytes (16000 for keyword spotting). |
 | `scratch_bytes` | The scratch area, rounded up to 16 bytes (160 for keyword spotting, with CMSIS-NN's portable C code). |

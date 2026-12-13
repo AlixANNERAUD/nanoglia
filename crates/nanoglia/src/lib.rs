@@ -1,9 +1,11 @@
-#![no_std]
+#![cfg_attr(not(test), no_std)]
 #![warn(missing_docs)]
 #![doc = include_str!("../README.md")]
 
 #[cfg(feature = "alloc")]
 extern crate alloc as _;
+#[cfg(test)]
+extern crate self as nanoglia;
 
 // A bundled backend without any operator runs no model. Before the `op-*` features, turning the
 // default features off kept every operator: such a build must now name `all-ops` or its
@@ -92,9 +94,13 @@ compile_error!(
 mod check;
 mod context;
 mod graph;
+mod inline;
 mod ownership;
 mod planner;
 mod registry;
+#[cfg(test)]
+#[path = "../tests/signature_models/mod.rs"]
+mod signature_models;
 mod tensor;
 
 pub use check::*;
