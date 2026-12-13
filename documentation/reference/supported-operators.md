@@ -567,11 +567,11 @@ nanoglia refuses what LiteRT refuses, and these cases:
   (LiteRT resizes the output);
 - dynamic (`-1`) dimensions;
 - a constant start vector that is not aligned for its type;
-- an operand or update of 4 GiB or more.
+- an operand or update with more than `i32::MAX` elements, or of 4 GiB or
+  more.
 
-The
-kernel needs no scratch memory and 68 bytes of persistent memory for its
-parameters.
+The kernel needs no scratch memory and 68 bytes of persistent memory for
+its parameters.
 
 ### EMBEDDING_LOOKUP
 
