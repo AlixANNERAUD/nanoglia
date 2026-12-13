@@ -155,8 +155,9 @@ output, see [In-place pairs](../reference/memory.md#in-place-pairs)). Before
 that change the execution context took 23024 bytes and one arena 53039
 bytes. The row of stories260K comes from a build before that change and
 has not been measured again with the merges. The planner does not merge a
-pinned input, so pinned caches (step 4) still get copied by
-`DYNAMIC_UPDATE_SLICE`.
+pinned input, so pinned caches would still be copied by
+`DYNAMIC_UPDATE_SLICE`; the caches of step 4 are states, which the planner
+does merge.
 
 The caches take most of the execution context: in stories260K, each of
 the 10 cache inputs holds 128 × 4 × 8 float32 values (16 KiB), and each
@@ -174,46 +175,55 @@ At each step, the application:
 1. writes the token, its position and the mask;
 2. runs `compute`;
 3. reads the logits and chooses the next token (here the largest
-   logit);
-4. gives the caches of the outputs back to the cache inputs of the next
-   step.
+   logit).
+
+It does not touch the caches. Declare each cache as a state when you
+load the graph (`LoadOptions::with_states`): a state is a cache input and
+the cache output of the same name, held in one buffer of the execution
+context. `DYNAMIC_UPDATE_SLICE` writes the new row of each cache into
+this buffer, in place, and the next step reads it. A new context starts
+with zeros in its states: create a new context to start a new text.
 
 The tokenizer is not part of the model: the application turns text into
 token numbers and back. For stories260K, the tokenizer is
 `tok512.model` (SentencePiece) next to the checkpoint, and token 1
 starts a text.
 
-For step 4, pin the cache inputs (`LoadOptions::with_pinned_inputs`):
-their contents then stay in the execution context from one step to the
-next, and the application copies only the row that the step wrote. This
-is the loop of `crates/nanoglia/tests/language_model.rs`, shortened. It
-loads with `Global`, which needs the `alloc` feature of nanoglia
+This is the loop of `crates/nanoglia/tests/language_model.rs`, shortened.
+It builds the `StatePair`s from the names of the inputs. It loads with
+`Global`, which needs the `alloc` feature of nanoglia
 (`nanoglia = { version = "...", features = ["alloc"] }`):
 
 ```rust
 use nanoglia::core::allocator_api2::alloc::Global;
-use nanoglia::{Encoding, Graph, LoadOptions, Registry, Target};
+use nanoglia::{Encoding, Graph, LoadOptions, Registry, StatePair, Target};
 
-fn generate(model: &[u8], first_token: i32, steps: usize, length: usize) -> Vec<i32> {
-    // Indices of the cache inputs: take them from the JSON description, or from a
-    // first load without options.
+fn generate(model: &[u8], first_token: i32, steps: usize) -> Vec<i32> {
+    // The caches are the inputs named `kv_cache_...` and the outputs of the same names.
+    // A first load without options gives the indices.
     let probe = Graph::load_in(&[model], Encoding::Autodetect, Target::Auto, Global).unwrap();
-    let caches: Vec<&str> = probe
+    let states: Vec<StatePair> = probe
         .inputs()
-        .map(|input| input.name)
-        .filter(|name| name.starts_with("kv_cache_"))
+        .enumerate()
+        .filter(|(_, input)| input.name.starts_with("kv_cache_"))
+        .map(|(input, desc)| StatePair {
+            input,
+            output: probe.output_index(desc.name).unwrap(),
+        })
         .collect();
-    let pinned: Vec<usize> = caches.iter().map(|name| probe.input_index(name).unwrap()).collect();
 
-    let options = LoadOptions::new().with_pinned_inputs(&pinned);
+    let options = LoadOptions::new().with_states(&states);
     let registry = Registry::default();
     let graph = Graph::load_with_options(
         &registry, &[model], Encoding::Autodetect, Target::Auto, options, Global,
     )
     .unwrap();
+    assert!(graph.states().all(|state| state.in_place));
     let mut context = graph.init_execution_context_in(Global).unwrap();
     let input = |name: &str| graph.input_index(name).unwrap();
-    let output = |name: &str| graph.output_index(name).unwrap();
+    let logits_output = graph.output_index("logits").unwrap();
+    // The mask has one float32 value per position of the caches.
+    let length = graph.input(input("mask")).unwrap().byte_len().unwrap() / 4;
 
     let mut token = first_token;
     let mut tokens = Vec::new();
@@ -226,7 +236,7 @@ fn generate(model: &[u8], first_token: i32, steps: usize, length: usize) -> Vec<
         }
         context.compute().unwrap();
 
-        let logits = context.output(output("logits")).unwrap();
+        let logits = context.output(logits_output).unwrap();
         let logits = logits.as_slice::<f32>().unwrap();
         let mut best = 0;
         for (i, value) in logits.iter().enumerate() {
@@ -236,35 +246,82 @@ fn generate(model: &[u8], first_token: i32, steps: usize, length: usize) -> Vec<
         }
         token = best as i32;
         tokens.push(token);
-
-        // The step wrote the row of `step` in each cache output: copy that row only.
-        for name in &caches {
-            let bytes = context.output(output(name)).unwrap().bytes();
-            let row = bytes.len() / length;
-            let written = bytes[step * row..(step + 1) * row].to_vec();
-            let mut cache = context.input_mut(input(name)).unwrap();
-            cache.bytes_mut()[step * row..(step + 1) * row].copy_from_slice(&written);
-        }
     }
     tokens
 }
 ```
 
+The test runs the same loop three times and compares the logits of each
+step with LiteRT's bit for bit: with the caches as states in place, as
+states in copy mode, and as pinned inputs (below).
+
 In a firmware, load into an `Arena` instead of `Global` (see
 [Size the memory](size-memory.md)), and size it with the same options:
-`MemoryRequirements::compute_with_options` with the same pinned inputs.
-A pinned input shares its memory with no other tensor, so the execution
-context grows. For stories260K, measured with
-`MemoryRequirements::compute_with_options` on the same computer, date
-and commit as the table above, the execution context takes 427440 bytes
-with the 10 cache inputs pinned, against 279776 bytes without.
+`MemoryRequirements::compute_with_options` with the same states. The
+memory of the caches is in the execution context. For
+`testdata/language-model`, the context takes 21008 bytes with the four
+caches as states in place, the same as without any option, and 29152
+bytes with the caches pinned
+([Memory](../reference/memory.md#states) gives the figures, with the
+machine, the date and the commit).
 
-Without pinned inputs, an output can share memory with an input that is
-not pinned: writing one cache input can overwrite a cache output that
-you have not read yet. After each `compute`, first copy every cache
-output into buffers of your own, then write the cache inputs from them
-with `set_input`. The contexts are smaller, but each step copies every
-cache twice.
+### If a step fails
+
+In place, the operators write each cache while they run. A step that
+fails (an error from `compute`, a cancellation, an `Observer` that
+interrupts it) can leave a cache with a row half written. If the
+application retries a step, it can load with `without_in_place()`
+(`LoadOptions::without_in_place`): every state is then in copy mode, the
+model writes the new cache into a buffer of its own, and `compute` copies
+it into the state only when the step succeeds. The context is larger:
+29280 bytes for `testdata/language-model`, and the end of each step
+copies 8192 bytes. The C API and `nanoglia check` do not have states yet.
+
+### Pinned inputs instead
+
+If you cannot declare states, pin the cache inputs
+(`LoadOptions::with_pinned_inputs`). Their contents then stay in the
+execution context from one step to the next, and the application copies
+only the row that the step wrote, after each `compute`: the model writes
+the new cache into the output, not into the input. The C API has this
+option (see [Use nanoglia from C](use-from-c.md)). Replace the options
+and add this at the end of the loop body:
+
+```rust
+use nanoglia::core::allocator_api2::alloc::Global;
+use nanoglia::{ExecutionContext, StatePair};
+
+// `pairs` holds the `StatePair`s of the code above, `length` the number of positions.
+fn copy_new_rows(
+    context: &mut ExecutionContext<'_, '_, Global, Global>,
+    pairs: &[StatePair],
+    step: usize,
+    length: usize,
+) {
+    // The step wrote the row of `step` in each cache output: copy that row only.
+    for pair in pairs {
+        let bytes = context.output(pair.output).unwrap().bytes();
+        let row = bytes.len() / length;
+        let written = bytes[step * row..(step + 1) * row].to_vec();
+        let mut cache = context.input_mut(pair.input).unwrap();
+        cache.bytes_mut()[step * row..(step + 1) * row].copy_from_slice(&written);
+    }
+}
+```
+
+Pinning has a cost that states do not have. A pinned input shares its
+memory with no other tensor, so the execution context grows. For
+stories260K, measured with `MemoryRequirements::compute_with_options` on
+the same computer, date and commit as the table of section 3, the
+execution context takes 427440 bytes with the 10 cache inputs pinned,
+against 279776 bytes without.
+
+Without pinned inputs and without states, an output can share memory
+with an input that is not pinned: writing one cache input can overwrite
+a cache output that you have not read yet. After each `compute`, first
+copy every cache output into buffers of your own, then write the cache
+inputs from them with `set_input`. The contexts are smaller, but each
+step copies every cache twice.
 
 With stories260K, the 32 tokens after token 1 decode to "Once upon a
 time, there was a little girl named Lily. She loved to play outside in
@@ -319,11 +376,12 @@ converter writes weights from -127 to 127.
   litert-torch's int4 recipe, so the recipe does not offer it.
 - **Decode only.** There is no prefill signature: a prompt of n tokens
   takes n steps.
-- **The caches are held twice and copied at each step.** Each cache is
-  an input and an output of the model. Without pinned inputs, the
-  application copies every cache at each step; with pinned inputs, it
-  copies one row per cache but the execution context is larger (see
-  step 4).
+- **The caches are inputs and outputs of the model.** Declared as
+  states, they live in one buffer each and cost no copy. A failed step
+  can leave a cache partly written: load with `without_in_place()` if
+  the application retries a step (see step 4). The C API and
+  `nanoglia check` do not have states yet: from C, pin the caches and
+  copy the new rows, or copy every cache.
 - **A fixed cache length.** The model computes at most the number of
   positions given to `--cache-length`.
 - **Tensor names take room.** The converter gives each tensor a long
