@@ -305,7 +305,8 @@ pub struct LoadOptions {
     /// The planner does not guarantee a bound: compute the sizes with the same options.
     ///
     /// An index that is not an input gives `NANOGLIA_STATUS_INVALID_ARGUMENT` with detail
-    /// `NANOGLIA_DETAIL_INDEX_OUT_OF_RANGE`. The array is read during the call only.
+    /// `NANOGLIA_DETAIL_INDEX_OUT_OF_RANGE`. The array is read during the call only. An array
+    /// that is not aligned for `size_t` gives `NANOGLIA_STATUS_INVALID_ARGUMENT`.
     pub pinned_inputs: *const usize,
     /// Number of indices in `pinned_inputs`.
     pub pinned_input_count: usize,
@@ -352,13 +353,14 @@ pub struct LoadOptions {
     /// position of the pair in `states` as `index`: a constant tensor, tensors of different
     /// types, shapes or quantization, a tensor in two pairs, an output that is another input, or
     /// an input that is also another output (unless the output of the pair is the input
-    /// itself). The array is read during the call only.
+    /// itself). The array is read during the call only. An array that is not aligned for
+    /// `nanoglia_state_pair` gives `NANOGLIA_STATUS_INVALID_ARGUMENT`.
     pub states: *const StatePair,
     /// Number of pairs in `states`.
     pub state_count: usize,
     /// If `true`, the memory planner never lets an output take the memory of an input, so every
     /// state is in copy mode and the context is larger. The results are the same. Use it to
-    /// compare the two modes. `false` by default.
+    /// compare the two modes. `false` by default. Any byte other than 0 is `true`.
     pub forbid_in_place: bool,
 }
 

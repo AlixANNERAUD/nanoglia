@@ -728,7 +728,9 @@ fn invalid_states_are_refused() {
     // SAFETY: the byte of `forbid_in_place`, inside `bytes`; never read as a Rust `bool`.
     unsafe { bytes.as_mut_ptr().cast::<u8>().add(flag).write(2) };
     let (_memory, nn) = load_with_options(&mut model, bytes.as_ptr()).unwrap();
-    assert!(!state_info(nn, 0).unwrap().in_place);
+    for i in 0..CACHES.len() {
+        assert!(!state_info(nn, i).unwrap().in_place, "state {i}");
+    }
     release(nn);
 
     // The getters check their arguments.
