@@ -1,0 +1,178 @@
+//! In-place pairs: a kernel that declares one runs on the memory of its input, gives the same
+//! results as without the merge, and the context is smaller.
+
+use core::ops::ControlFlow;
+use nanoglia::core::OpDesc;
+use nanoglia::core::allocator_api2::alloc::Global;
+use nanoglia::core::backend::{Backend, EvalCtx, FnKernel, Kernel, KernelPlan};
+use nanoglia::{
+    Arena, Encoding, Graph, LoadOptions, MemoryRequirements, ModelReport, Observer, OpInfo,
+    Registry, Result, Target,
+};
+use signature_models::{ABS, NEG, graph_with, model_with};
+
+mod signature_models;
+
+/// Adds one to every float32 value. It declares its input and output as an in-place pair, and
+/// adds in the output: over the input when the planner merged them, over a copy otherwise.
+static ADD_ONE: FnKernel = FnKernel {
+    name: "test/add-one",
+    plan: |_| Ok(KernelPlan::new(0, 0).with_in_place(0, 0)),
+    prepare: |_, _| Ok(()),
+    eval: add_one,
+};
+
+fn add_one(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
+    if !ctx.shares_input(0) {
+        let input: &[u8] = ctx.inputs[0];
+        ctx.output(0).copy_from_slice(input);
+    }
+    for value in ctx.output_as::<f32>(0)? {
+        *value += 1.0;
+    }
+    Ok(())
+}
+
+struct InPlace;
+
+impl Backend for InPlace {
+    fn name(&self) -> &'static str {
+        "in-place"
+    }
+
+    fn select<'s>(&'s self, _op: &OpDesc<'_, '_>) -> Option<&'s dyn Kernel> {
+        Some(&ADD_ONE)
+    }
+}
+
+const BACKENDS: [&dyn Backend; 1] = [&InPlace];
+
+/// Three operators in a chain, on `[64]` float32 tensors (256 bytes).
+fn chain() -> Vec<u8> {
+    let tensors: [(&str, &[i32], u32); 4] = [
+        ("a", &[64], 0),
+        ("b", &[64], 0),
+        ("c", &[64], 0),
+        ("d", &[64], 0),
+    ];
+    let operators = [
+        (ABS, &[0][..], &[1][..]),
+        (NEG, &[1], &[2]),
+        (ABS, &[2], &[3]),
+    ];
+    model_with(vec![graph_with(&tensors, &[0], &[3], &operators, &[])], &[])
+}
+
+fn input(run: usize) -> Vec<u8> {
+    (0..64)
+        .flat_map(|i| ((i * 3 + run * 7) as f32 - 50.0).to_le_bytes())
+        .collect()
+}
+
+/// The output of each run, on a graph and a context taken from an arena of exactly the size
+/// that `MemoryRequirements` computes for these options.
+fn run(bytes: &[u8], options: LoadOptions<'_>) -> (MemoryRequirements, Vec<Vec<u8>>) {
+    let registry = Registry::new(&BACKENDS);
+    let (encoding, target) = (Encoding::TensorFlowLite, Target::Auto);
+    let mut planning = [0u8; 1024];
+    let needs = MemoryRequirements::compute_with_options(
+        &registry,
+        &[bytes],
+        encoding,
+        target,
+        options,
+        Arena::new(&mut planning),
+    )
+    .unwrap();
+    let report = ModelReport::check_with_options(
+        &registry,
+        &[bytes],
+        encoding,
+        target,
+        options,
+        Arena::new(&mut planning),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(report.memory.unwrap().requirements(), needs);
+
+    let mut memory = vec![0u8; needs.arena_bytes(1)];
+    let arena = Arena::new(&mut memory);
+    let graph =
+        Graph::load_with_options(&registry, &[bytes], encoding, target, options, &arena).unwrap();
+    assert_eq!(graph.memory_requirements(), needs);
+    let mut ctx = graph.init_execution_context_in(&arena).unwrap();
+    let outputs = (0..3)
+        .map(|run| {
+            ctx.set_input(0, &input(run)).unwrap();
+            ctx.compute().unwrap();
+            ctx.output(0).unwrap().bytes().to_vec()
+        })
+        .collect();
+    (needs, outputs)
+}
+
+#[test]
+fn in_place_gives_the_same_results_in_less_memory() {
+    let bytes = chain();
+    let (merged, results) = run(&bytes, LoadOptions::new());
+    let (separate, expected) = run(&bytes, LoadOptions::new().without_in_place());
+    assert_eq!(results, expected);
+    for (run, output) in expected.iter().enumerate() {
+        let values = output
+            .chunks_exact(4)
+            .map(|value| f32::from_le_bytes(value.try_into().unwrap()));
+        let inputs = input(run);
+        let inputs = inputs
+            .chunks_exact(4)
+            .map(|value| f32::from_le_bytes(value.try_into().unwrap()));
+        for (value, input) in values.zip(inputs) {
+            assert_eq!(value, input + 3.0);
+        }
+    }
+    // One tensor of 256 bytes instead of two.
+    assert_eq!(merged.context_bytes, 256);
+    assert_eq!(separate.context_bytes, 512);
+}
+
+/// The bytes of input 0 and output 0 of every operator, after it ran.
+#[derive(Default)]
+struct After(Vec<(Vec<u8>, Vec<u8>)>);
+
+impl Observer for After {
+    fn before(&mut self, _op: &OpInfo<'_>) -> ControlFlow<()> {
+        ControlFlow::Continue(())
+    }
+
+    fn after(&mut self, op: &OpInfo<'_>, _result: &Result<()>) {
+        let input = op.input(0).unwrap().bytes().to_vec();
+        let output = op.output(0).unwrap().bytes().to_vec();
+        self.0.push((input, output));
+    }
+}
+
+#[test]
+fn the_observer_sees_the_output_in_an_input_that_ran_in_place() {
+    let bytes = chain();
+    let registry = Registry::new(&BACKENDS);
+    for options in [LoadOptions::new(), LoadOptions::new().without_in_place()] {
+        let graph = Graph::load_with_options(
+            &registry,
+            &[&bytes],
+            Encoding::TensorFlowLite,
+            Target::Auto,
+            options,
+            Global,
+        )
+        .unwrap();
+        let mut ctx = graph.init_execution_context_in(Global).unwrap();
+        ctx.set_input(0, &input(0)).unwrap();
+        let mut after = After::default();
+        ctx.compute_with(&mut after).unwrap();
+        assert_eq!(after.0.len(), 3);
+        for (input, output) in &after.0 {
+            // In place, the kernel wrote over its input.
+            assert_eq!(input == output, !options.forbid_in_place);
+        }
+    }
+}
