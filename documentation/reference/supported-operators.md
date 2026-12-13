@@ -91,27 +91,64 @@ indices (`OperatorReport::index`, `OpInfo::index`,
 `Graph::kernel_name`, `Detail::UnsupportedOp`) count the operators of
 the inlined graph in execution order.
 
-Conditions, checked when the model loads:
+The reader refuses the whole model, with `MalformedModel` at the byte
+offset of the fault, if a `STABLEHLO_COMPOSITE` operator has no
+`StableHLOCompositeOptions` or names a subgraph that the model does not
+have, if an operator has an omitted output (`-1`), or if a subgraph has
+`-1` in its list of inputs or outputs. Loading then checks each
+composite operator, in this order (the last condition for each input,
+then for each output, in turn):
 
+- a decomposition does not call itself, directly or through other
+  decompositions, nor the entry subgraph; `MalformedModel` otherwise,
+  also for a cycle longer than the depth limit below;
 - at most 4 nested composite operators (a composite operator of the
   entry subgraph is at depth 1); `UnsupportedStructure` otherwise;
-- a decomposition does not call itself, directly or through other
-  decompositions, nor the entry subgraph; `MalformedModel` otherwise;
-- the decomposition has as many inputs and outputs as the operator,
-  which has at most 16 inputs and 8 outputs; `MalformedModel` for
-  different counts, `UnsupportedStructure` above the limits;
-- each input and output of the decomposition appears once in its lists,
-  is not a constant nor a variable, and has the type, shape and
-  quantization of the tensor of the operator at the same position; no
-  input of the operator is omitted; `UnsupportedStructure` otherwise;
-- inlining adds at most 65535 units to the graph: each instance counts
-  1, plus the operators and the tensors of its subgraph;
-  `UnsupportedStructure` otherwise. This bounds the work and the memory
-  of loading a model whose decompositions call each other many times.
+- the operator has at most 16 inputs and 8 outputs;
+  `UnsupportedStructure` otherwise;
+- the decomposition has as many inputs and outputs as the operator;
+  `MalformedModel` otherwise;
+- inlining adds at most 65,535 units to the graph (see below);
+  `UnsupportedStructure` otherwise;
+- the tensor ids of the inlined graph, up to the end of this instance,
+  are at most 2,147,483,647 (`i32::MAX`, as tensor indices in the
+  model); `UnsupportedStructure` otherwise;
+- no input of the operator is omitted (`-1`); each input and output of
+  the decomposition appears once in its lists, is not a constant nor a
+  variable, and has the type, shape and quantization of the tensor of
+  the operator at the same position; `UnsupportedStructure` otherwise.
 
-`ModelReport` reports a composite operator that does not meet these
-conditions as an operator without a kernel, with the reason, and skips
-its decomposition.
+These two `MalformedModel` errors have the offset 0.
+
+The budget bounds the cost of loading a model whose decompositions call
+each other many times. Each instance counts 1 unit, plus 1 unit for each
+operator and for each tensor of its subgraph. The inlined graph thus has
+at most 65,535 operators and tensors more than the entry subgraph.
+Loading walks the inlined graph a few times, each walk linear in its
+size. In the graph block
+([What the blocks hold](memory.md#what-the-blocks-hold)), each
+additional tensor takes 32 bytes (a location of 12 bytes and 20 bytes
+of planner working memory), and each additional operator 32 bytes on a
+64-bit target (24 on a 32-bit one) plus 4 bytes for each of its inputs
+and outputs, plus its prepared parameters. Each instance takes 8 bytes
+and each run of consecutive operators of one subgraph 12 bytes. The
+activations of the decompositions take context memory as any other
+activation.
+
+`ModelReport` reports a composite operator that does not meet a
+condition of loading (the list above) as an operator without a kernel,
+with the reason, and skips its decomposition. A refusal of the reader
+fails the whole model: `ModelReport` returns the `MalformedModel` error
+and reports no operator.
+
+An input of the decomposition is the tensor of the operator, not a copy
+of it. LiteRT copies the tensors of the operator into the inputs of the
+subgraph, so an operator of the decomposition that writes to one of its
+inputs leaves the tensor of the caller unchanged. In nanoglia, this
+write produces the tensor of the caller a second time. Loading refuses
+the model with `MalformedModel` (offset 0), as for any tensor that is
+produced twice. `ModelReport` reports the operators with their kernels
+and gives this error in `ModelReport::memory`.
 
 ## Matrix
 

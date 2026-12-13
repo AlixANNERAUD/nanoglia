@@ -225,7 +225,7 @@ target needs a little less than a 64-bit host.
 
 A model with `STABLEHLO_COMPOSITE` operators runs the operators of their
 decomposition subgraphs, inlined at load
-([Supported operators](supported-operators.md#composite-operators)).
+([Composite operators](supported-operators.md#composite-operators)).
 Each call of a decomposition is an instance with tensors of its own, so
 items 1 to 3 and 6 count the operators and tensors of the inlined graph,
 and items 4 and 5 let an `Observer` find the code and the tensors of each
