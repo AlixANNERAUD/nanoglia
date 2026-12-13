@@ -5,8 +5,8 @@
 
 use nanoglia::core::allocator_api2::alloc::Global;
 use nanoglia::{
-    BuiltinOp, Detail, Encoding, Error, Graph, MemoryRequirements, ModelReport, Observer, OpCode,
-    OpInfo, Target,
+    BuiltinOp, Detail, Encoding, Error, ErrorCode, Graph, MemoryRequirements, ModelReport,
+    Observer, OpCode, OpInfo, Target,
 };
 
 #[allow(dead_code)]
@@ -14,7 +14,9 @@ mod common;
 mod signature_models;
 
 use common::Aligned;
-use signature_models::{ABS, ADD, COMPOSITE, Fields, NEG, Tensor, graph_with, model_with};
+use signature_models::{
+    ABS, ADD, COMPOSITE, Fields, NEG, Tensor, graph_with, model_with, set_int8, tensor_mut,
+};
 
 /// The constant of the decompositions, buffer 1.
 const K: [f32; 4] = [0.5, 0.25, -1.0, 8.0];
@@ -75,15 +77,17 @@ fn bits(values: &[f32]) -> Vec<u32> {
     values.iter().map(|v| v.to_bits()).collect()
 }
 
-/// Runs `model` on `[-1, 2, -3, 4]`: the bits of the output, the trace and the kernel names.
-fn run(model: &[u8]) -> (Vec<u32>, Trace, Vec<&'static str>) {
+/// Runs `model` on `[-1, 2, -3, 4]`: the bits of each output, the trace and the kernel names.
+fn run(model: &[u8]) -> (Vec<Vec<u32>>, Trace, Vec<&'static str>) {
     let graph = load(model).unwrap();
     let mut ctx = graph.init_execution_context_in(Global).unwrap();
     ctx.set_input(0, bytemuck_f32(&[-1.0, 2.0, -3.0, 4.0]))
         .unwrap();
     let mut trace = Trace::default();
     ctx.compute_with(&mut trace).unwrap();
-    let output = bits(ctx.output(0).unwrap().as_slice().unwrap());
+    let output = (0..graph.output_count())
+        .map(|i| bits(ctx.output(i).unwrap().as_slice().unwrap()))
+        .collect();
     let kernels = (0..graph.operator_count())
         .map(|i| graph.kernel_name(i).unwrap())
         .collect();
@@ -158,7 +162,7 @@ fn a_composite_runs_its_decomposition() {
     let flat = flat(&["x", "h", "b", "k", "y"], 4, &operators);
     assert_same_as_flat(composite.bytes(), flat.bytes());
     let (output, _, _) = run(composite.bytes());
-    assert_eq!(output, bits(&[-0.5, -1.75, -4.0, 4.0]));
+    assert_eq!(output, [bits(&[-0.5, -1.75, -4.0, 4.0])]);
 
     // The tensors of the instance follow the three of the entry subgraph: `b` is 3 + 1, `k`
     // 3 + 2; `a` and `c` stand for `h` (1) and `y` (2).
@@ -246,9 +250,9 @@ fn chain(depth: usize) -> Vec<u8> {
     model_with(subgraphs, &[K])
 }
 
-/// Checks that loading, sizing and checking `model` fail with `error`, the check at operator
-/// `index`.
-fn assert_refused(model: &[u8], error: Error, index: usize) {
+/// Checks that loading, sizing and checking `model` fail with `error`, and returns what the check
+/// reports.
+fn assert_fails(model: &[u8], error: Error) -> (ModelReport, Vec<Reported>) {
     let model = Aligned::copy(model);
     let model = model.bytes();
     assert_eq!(load(model).unwrap_err(), error);
@@ -257,6 +261,21 @@ fn assert_refused(model: &[u8], error: Error, index: usize) {
     assert_eq!(needs, Err(error));
     let (report, ops) = report(model);
     assert_eq!(report.memory, Err(error));
+    (report, ops)
+}
+
+/// Checks that `model` fails with `error` although the check inlines every composite operator
+/// and finds a kernel for every operator: the fault is in the dataflow of the inlined graph.
+fn assert_inlined_but_fails(model: &[u8], error: Error) {
+    let (report, ops) = assert_fails(model, error);
+    assert_eq!(report.unsupported, 0);
+    assert!(ops.iter().all(|op| op.3 != BuiltinOp::STABLEHLO_COMPOSITE));
+}
+
+/// Checks that loading, sizing and checking `model` fail with `error`, the check at operator
+/// `index`.
+fn assert_refused(model: &[u8], error: Error, index: usize) {
+    let (_, ops) = assert_fails(model, error);
     let refused: Vec<_> = ops
         .iter()
         .filter(|op| op.3 == BuiltinOp::STABLEHLO_COMPOSITE)
@@ -277,7 +296,7 @@ fn unsupported() -> Error {
 fn nesting_is_limited_to_four_composites() {
     let four = Aligned::copy(&chain(4));
     let (output, _, _) = run(four.bytes());
-    assert_eq!(output, bits(&[1.5, -1.75, 2.0, 4.0]));
+    assert_eq!(output, [bits(&[1.5, -1.75, 2.0, 4.0])]);
     assert_refused(&chain(5), unsupported(), 0);
 }
 
@@ -349,4 +368,403 @@ fn inlining_adds_at_most_65535_units() {
     );
     let model = model_with(vec![entry, decomposition], &[]);
     assert_refused(&model, unsupported(), 65);
+}
+
+/// Builds the models of the subgraphs `composite` and of the subgraph `flat`, with the
+/// constants `constants`, and checks them as [`assert_same_as_flat`].
+fn assert_models_agree(composite: Vec<Fields>, flat: Fields, constants: &[[f32; 4]]) {
+    let composite = Aligned::copy(&model_with(composite, constants));
+    let flat = Aligned::copy(&model_with(vec![flat], constants));
+    assert_same_as_flat(composite.bytes(), flat.bytes());
+}
+
+/// A decomposition of inputs `[a, b]` and outputs `[ABS(a), NEG(b)]`, whose parameters are not
+/// in the order of its tensors: `a` is tensor 3, `b` tensor 1, the outputs tensors 2 and 0. It
+/// computes `NEG(b)` first.
+fn swap() -> Fields {
+    let operators = [(NEG, &[1][..], &[0][..]), (ABS, &[3], &[2])];
+    let names = ["nb", "b", "aa", "a"];
+    graph_with(&tensors(&names), &[3, 1], &[2, 0], &operators, &[])
+}
+
+#[test]
+fn parameters_map_by_position() {
+    // h = NEG(x); (p, q) = COMPOSITE(x, h) = (ABS(x), NEG(h)), NEG first.
+    let names = ["x", "h", "p", "q"];
+    let operators = [(NEG, &[0][..], &[1][..]), (COMPOSITE, &[0, 1], &[2, 3])];
+    let entry = graph_with(&tensors(&names), &[0], &[2, 3], &operators, &[(1, 1)]);
+    let operators = [
+        (NEG, &[0][..], &[1][..]),
+        (NEG, &[1], &[3]),
+        (ABS, &[0], &[2]),
+    ];
+    let flat = graph_with(&tensors(&names), &[0], &[2, 3], &operators, &[]);
+    assert_models_agree(vec![entry.clone(), swap()], flat, &[]);
+    let composite = Aligned::copy(&model_with(vec![entry, swap()], &[]));
+    let (output, _, _) = run(composite.bytes());
+    let expected = [bits(&[1.0, 2.0, 3.0, 4.0]), bits(&[-1.0, 2.0, -3.0, 4.0])];
+    assert_eq!(output, expected);
+
+    // Subgraph 1 calls subgraph 2 with its inputs and outputs swapped: (d, c) = COMPOSITE(b, a)
+    // = (ABS(b), NEG(a)), so (p, q) = (c, d) = (NEG(x), ABS(h)), NEG first.
+    let operators = [(COMPOSITE, &[1, 0][..], &[3, 2][..])];
+    let middle = graph_with(
+        &tensors(&["a", "b", "c", "d"]),
+        &[0, 1],
+        &[2, 3],
+        &operators,
+        &[(0, 2)],
+    );
+    let operators = [(NEG, &[0][..], &[1][..]), (COMPOSITE, &[0, 1], &[2, 3])];
+    let entry = graph_with(&tensors(&names), &[0], &[2, 3], &operators, &[(1, 1)]);
+    let operators = [
+        (NEG, &[0][..], &[1][..]),
+        (NEG, &[0], &[2]),
+        (ABS, &[1], &[3]),
+    ];
+    let flat = graph_with(&tensors(&names), &[0], &[2, 3], &operators, &[]);
+    assert_models_agree(vec![entry.clone(), middle.clone(), swap()], flat, &[]);
+    let composite = Aligned::copy(&model_with(vec![entry, middle, swap()], &[]));
+    let (output, _, _) = run(composite.bytes());
+    let expected = [bits(&[1.0, -2.0, 3.0, -4.0]), bits(&[1.0, 2.0, 3.0, 4.0])];
+    assert_eq!(output, expected);
+}
+
+#[test]
+fn a_constant_argument_stays_in_the_model() {
+    // y = COMPOSITE(x, K), K given as the weight of `odml.rms_norm` is: the decomposition
+    // computes a + NEG(w), which changes if its inputs are swapped.
+    let operators = [(NEG, &[1][..], &[2][..]), (ADD, &[0, 2], &[3])];
+    let names = ["a", "w", "n", "c"];
+    let decomposition = graph_with(&tensors(&names), &[0, 1], &[3], &operators, &[]);
+    let operators = [(COMPOSITE, &[0, 1][..], &[2][..])];
+    let entry = graph_with(
+        &tensors(&["x", "k", "y"]),
+        &[0],
+        &[2],
+        &operators,
+        &[(0, 1)],
+    );
+    let operators = [(NEG, &[1][..], &[2][..]), (ADD, &[0, 2], &[3])];
+    let flat = graph_with(&tensors(&["x", "k", "n", "y"]), &[0], &[3], &operators, &[]);
+    assert_models_agree(vec![entry.clone(), decomposition.clone()], flat, &[K]);
+    let composite = Aligned::copy(&model_with(vec![entry, decomposition], &[K]));
+    let (output, _, _) = run(composite.bytes());
+    assert_eq!(output, [bits(&[-1.5, 1.75, -2.0, -4.0])]);
+}
+
+#[test]
+fn one_tensor_can_be_two_arguments() {
+    // y = COMPOSITE(x, x) = ABS(a) + b: two parameters for the same tensor of the caller.
+    let operators = [(ABS, &[0][..], &[2][..]), (ADD, &[2, 1], &[3])];
+    let names = ["a", "b", "m", "c"];
+    let decomposition = graph_with(&tensors(&names), &[0, 1], &[3], &operators, &[]);
+    let operators = [(COMPOSITE, &[0, 0][..], &[1][..])];
+    let entry = graph_with(&tensors(&["x", "y"]), &[0], &[1], &operators, &[(0, 1)]);
+    let operators = [(ABS, &[0][..], &[1][..]), (ADD, &[1, 0], &[2])];
+    let flat = graph_with(&tensors(&["x", "m", "y"]), &[0], &[2], &operators, &[]);
+    assert_models_agree(vec![entry, decomposition], flat, &[]);
+}
+
+#[test]
+fn an_argument_lives_after_the_composite() {
+    // h = COMPOSITE(x) = NEG(x) + K; y = h + x: x is read again after the composite.
+    let operators = [(COMPOSITE, &[0][..], &[1][..]), (ADD, &[1, 0], &[2])];
+    let entry = graph_with(
+        &tensors(&["x", "h", "y"]),
+        &[0],
+        &[2],
+        &operators,
+        &[(0, 1)],
+    );
+    let operators = [
+        (NEG, &[0][..], &[1][..]),
+        (ADD, &[1, 2], &[3]),
+        (ADD, &[3, 0], &[4]),
+    ];
+    let names = ["x", "b", "k", "h", "y"];
+    let flat = graph_with(&tensors(&names), &[0], &[4], &operators, &[]);
+    assert_models_agree(vec![entry, negate_add()], flat, &[K]);
+}
+
+#[test]
+fn a_dead_tensor_in_a_decomposition_is_computed() {
+    // c = NEG(a), and ABS(a) goes nowhere.
+    let operators = [(ABS, &[0][..], &[1][..]), (NEG, &[0], &[2])];
+    let decomposition = graph_with(&tensors(&["a", "u", "c"]), &[0], &[2], &operators, &[]);
+    let flat = graph_with(&tensors(&["x", "u", "y"]), &[0], &[2], &operators, &[]);
+    assert_models_agree(vec![call(1), decomposition], flat, &[]);
+}
+
+#[test]
+fn an_unused_result_of_a_composite_is_computed() {
+    // h = NEG(x); (p, u) = COMPOSITE(x, h) = (ABS(x), NEG(h)); y = NEG(p): nothing reads u.
+    let names = ["x", "h", "p", "u", "y"];
+    let operators = [
+        (NEG, &[0][..], &[1][..]),
+        (COMPOSITE, &[0, 1], &[2, 3]),
+        (NEG, &[2], &[4]),
+    ];
+    let entry = graph_with(&tensors(&names), &[0], &[4], &operators, &[(1, 1)]);
+    let operators = [
+        (NEG, &[0][..], &[1][..]),
+        (NEG, &[1], &[3]),
+        (ABS, &[0], &[2]),
+        (NEG, &[2], &[4]),
+    ];
+    let flat = graph_with(&tensors(&names), &[0], &[4], &operators, &[]);
+    assert_models_agree(vec![entry, swap()], flat, &[]);
+}
+
+#[test]
+fn a_decomposition_without_operators_adds_none() {
+    // h = NEG(x); COMPOSITE() of no tensor; y = NEG(h).
+    let operators = [
+        (NEG, &[0][..], &[1][..]),
+        (COMPOSITE, &[], &[]),
+        (NEG, &[1], &[2]),
+    ];
+    let names = ["x", "h", "y"];
+    let entry = graph_with(&tensors(&names), &[0], &[2], &operators, &[(1, 1)]);
+    let empty = graph_with(&[], &[], &[], &[], &[]);
+    let operators = [(NEG, &[0][..], &[1][..]), (NEG, &[1], &[2])];
+    let flat = graph_with(&tensors(&names), &[0], &[2], &operators, &[]);
+    assert_models_agree(vec![entry, empty], flat, &[]);
+}
+
+#[test]
+fn a_result_can_be_read_inside_its_decomposition() {
+    // (p, q) = COMPOSITE(x) = (c, d), with c = NEG(a) and d = ABS(c).
+    let operators = [(NEG, &[0][..], &[1][..]), (ABS, &[1], &[2])];
+    let decomposition = graph_with(&tensors(&["a", "c", "d"]), &[0], &[1, 2], &operators, &[]);
+    let operators = [(COMPOSITE, &[0][..], &[1, 2][..])];
+    let names = ["x", "p", "q"];
+    let entry = graph_with(&tensors(&names), &[0], &[1, 2], &operators, &[(0, 1)]);
+    let operators = [(NEG, &[0][..], &[1][..]), (ABS, &[1], &[2])];
+    let flat = graph_with(&tensors(&names), &[0], &[1, 2], &operators, &[]);
+    assert_models_agree(vec![entry, decomposition], flat, &[]);
+}
+
+#[test]
+fn a_decomposition_that_writes_to_its_input_is_malformed() {
+    // a = ADD(a, K); c = NEG(a). LiteRT copies the argument into `a` and writes to the copy;
+    // inlined, the ADD would write to the tensor of the caller, which is already produced.
+    let operators = [(ADD, &[0, 1][..], &[0][..]), (NEG, &[0], &[2])];
+    let writer = graph_with(&tensors(&["a", "k", "c"]), &[0], &[2], &operators, &[]);
+    // h = COMPOSITE(x); y = ADD(h, x): the argument is a graph input.
+    let operators = [(COMPOSITE, &[0][..], &[1][..]), (ADD, &[1, 0], &[2])];
+    let names = ["x", "h", "y"];
+    let entry = graph_with(&tensors(&names), &[0], &[2], &operators, &[(0, 1)]);
+    let model = model_with(vec![entry, writer.clone()], &[K]);
+    assert_inlined_but_fails(&model, malformed());
+    // g = NEG(x); h = COMPOSITE(g); y = ADD(h, g): an argument that an operator produces.
+    let operators = [
+        (NEG, &[0][..], &[1][..]),
+        (COMPOSITE, &[1], &[2]),
+        (ADD, &[2, 1], &[3]),
+    ];
+    let names = ["x", "g", "h", "y"];
+    let entry = graph_with(&tensors(&names), &[0], &[3], &operators, &[(1, 1)]);
+    assert_inlined_but_fails(&model_with(vec![entry, writer], &[K]), malformed());
+}
+
+/// `y = COMPOSITE(x)` calling subgraph 1, then `decomposition` as subgraph 1, with the constant
+/// [`K`].
+fn called(decomposition: Fields) -> Vec<u8> {
+    model_with(vec![call(1), decomposition], &[K])
+}
+
+#[test]
+fn each_parameter_must_match_its_argument() {
+    // An int8 parameter for a float32 argument: another type and a quantization.
+    let mut decomposition = negate_add();
+    set_int8(&mut decomposition, 0, 0.5, 0);
+    assert_refused(&called(decomposition), unsupported(), 0);
+    // An int32 parameter without quantization: only the type differs.
+    let mut decomposition = negate_add();
+    let tensor_type = signature_models::flatbuffer::id::tensor::TYPE;
+    for (field, value) in tensor_mut(&mut decomposition, 0).iter_mut() {
+        if *field == tensor_type {
+            // `TensorType.INT32`.
+            *value = signature_models::flatbuffer::Field::I8(2);
+        }
+    }
+    assert_refused(&called(decomposition), unsupported(), 0);
+
+    // int8 on both sides, (scale, zero point) 0.5 and 0 in the entry subgraph. The decomposition
+    // has another input zero point, another input scale, or another output zero point.
+    let mut entry = call(1);
+    set_int8(&mut entry, 0, 0.5, 0);
+    set_int8(&mut entry, 1, 0.5, 0);
+    for (input, output) in [
+        ((0.5, 1), (0.5, 0)),
+        ((0.25, 0), (0.5, 0)),
+        ((0.5, 0), (0.5, 1)),
+    ] {
+        let mut decomposition =
+            graph_with(&tensors(&["a", "c"]), &[0], &[1], &[(NEG, &[0], &[1])], &[]);
+        set_int8(&mut decomposition, 0, input.0, input.1);
+        set_int8(&mut decomposition, 1, output.0, output.1);
+        assert_refused(
+            &model_with(vec![entry.clone(), decomposition], &[]),
+            unsupported(),
+            0,
+        );
+    }
+    // The same quantization: the int8 ABS of the decomposition runs.
+    let mut decomposition =
+        graph_with(&tensors(&["a", "c"]), &[0], &[1], &[(ABS, &[0], &[1])], &[]);
+    set_int8(&mut decomposition, 0, 0.5, 0);
+    set_int8(&mut decomposition, 1, 0.5, 0);
+    let model = Aligned::copy(&model_with(vec![entry, decomposition], &[]));
+    assert_eq!(
+        load(model.bytes()).map(|graph| graph.operator_count()),
+        Ok(1)
+    );
+
+    // A constant parameter.
+    let constant = graph_with(&tensors(&["k", "c"]), &[0], &[1], &[(NEG, &[0], &[1])], &[]);
+    assert_refused(&called(constant), unsupported(), 0);
+
+    // A variable parameter.
+    let mut variable = graph_with(&tensors(&["a", "c"]), &[0], &[1], &[(NEG, &[0], &[1])], &[]);
+    let is_variable = signature_models::flatbuffer::id::tensor::IS_VARIABLE;
+    tensor_mut(&mut variable, 0).push((is_variable, signature_models::flatbuffer::Field::U8(1)));
+    assert_refused(&called(variable), unsupported(), 0);
+
+    // A parameter listed twice: both inputs of the operator would be the same tensor.
+    let operators = [(NEG, &[0][..], &[1][..]), (COMPOSITE, &[0, 1], &[2])];
+    let entry = graph_with(
+        &tensors(&["x", "h", "y"]),
+        &[0],
+        &[2],
+        &operators,
+        &[(1, 1)],
+    );
+    let twice = graph_with(
+        &tensors(&["a", "c"]),
+        &[0, 0],
+        &[1],
+        &[(ADD, &[0, 0], &[1])],
+        &[],
+    );
+    assert_refused(&model_with(vec![entry, twice], &[]), unsupported(), 1);
+}
+
+#[test]
+fn an_operator_has_at_most_16_inputs_and_8_outputs() {
+    let names: Vec<String> = (0..18).map(|i| format!("t{i}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let ids: Vec<i32> = (0..18).collect();
+    // 17 inputs, then 9 outputs.
+    for (inputs, outputs) in [(&ids[..17], &ids[17..]), (&ids[..1], &ids[1..10])] {
+        let operators = [(COMPOSITE, inputs, outputs)];
+        let entry = graph_with(&tensors(&names), &[0], &outputs[..1], &operators, &[(0, 1)]);
+        assert_refused(
+            &model_with(vec![entry, negate_add()], &[K]),
+            unsupported(),
+            0,
+        );
+    }
+
+    // Exactly 16 inputs and 8 outputs: h = NEG(x), then r_j = ADD(i_2j, i_2j+1) in a composite
+    // whose arguments are x, h and K in turn.
+    let arguments: Vec<i32> = (0..16).map(|i| i % 3).collect();
+    let results: Vec<i32> = (3..11).collect();
+    let entry_names: Vec<String> = ["x", "h", "k"]
+        .into_iter()
+        .map(str::to_owned)
+        .chain((0..8).map(|j| format!("o{j}")))
+        .collect();
+    let entry_names: Vec<&str> = entry_names.iter().map(String::as_str).collect();
+    let operators = [
+        (NEG, &[0][..], &[1][..]),
+        (COMPOSITE, &arguments[..], &results[..]),
+    ];
+    let entry = graph_with(
+        &tensors(&entry_names),
+        &[0],
+        &results,
+        &operators,
+        &[(1, 1)],
+    );
+    let names: Vec<String> = (0..16)
+        .map(|i| format!("i{i}"))
+        .chain((0..8).map(|j| format!("r{j}")))
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let adds: Vec<[i32; 3]> = (0..8).map(|j| [2 * j, 2 * j + 1, 16 + j]).collect();
+    let operators: Vec<_> = adds.iter().map(|t| (ADD, &t[..2], &t[2..])).collect();
+    let (inputs, outputs): (Vec<i32>, Vec<i32>) = ((0..16).collect(), (16..24).collect());
+    let decomposition = graph_with(&tensors(&names), &inputs, &outputs, &operators, &[]);
+    let adds: Vec<[i32; 3]> = adds
+        .iter()
+        .map(|t| {
+            [
+                arguments[t[0] as usize],
+                arguments[t[1] as usize],
+                t[2] - 13,
+            ]
+        })
+        .collect();
+    let mut operators = vec![(NEG, &[0][..], &[1][..])];
+    operators.extend(adds.iter().map(|t| (ADD, &t[..2], &t[2..])));
+    let flat = graph_with(&tensors(&entry_names), &[0], &results, &operators, &[]);
+    assert_models_agree(vec![entry, decomposition], flat, &[K]);
+}
+
+#[test]
+fn each_output_of_a_decomposition_is_an_operator_result() {
+    // A constant output.
+    let constant = graph_with(&tensors(&["a", "k"]), &[0], &[1], &[], &[]);
+    assert_refused(&called(constant), unsupported(), 0);
+    // An omitted output of the operator, or `-1` in the outputs of the decomposition: the
+    // reader refuses both before loading inlines anything.
+    // y = NEG(x) is the output of the graph, so that only the `-1` is wrong.
+    let operators = [(COMPOSITE, &[0][..], &[-1][..]), (NEG, &[0], &[1])];
+    let entry = graph_with(&tensors(&["x", "y"]), &[0], &[1], &operators, &[(0, 1)]);
+    let omitted = graph_with(&tensors(&["a", "c"]), &[0], &[-1], &[], &[]);
+    for model in [model_with(vec![entry, negate_add()], &[K]), called(omitted)] {
+        let model = Aligned::copy(&model);
+        let error = load(model.bytes()).unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidEncoding);
+        assert!(matches!(error.detail, Detail::MalformedModel { offset } if offset > 0));
+    }
+    // A result that no operator produces: the composite is inlined, and the planner finds that
+    // the output of the graph is never written.
+    let unproduced = graph_with(&tensors(&["a", "c"]), &[0], &[1], &[], &[]);
+    assert_inlined_but_fails(&called(unproduced.clone()), malformed());
+    // y = COMPOSITE(x); z = NEG(y): an operator reads the result that is never written.
+    let operators = [(COMPOSITE, &[0][..], &[1][..]), (NEG, &[1], &[2])];
+    let entry = graph_with(
+        &tensors(&["x", "y", "z"]),
+        &[0],
+        &[2],
+        &operators,
+        &[(0, 1)],
+    );
+    assert_inlined_but_fails(&model_with(vec![entry, unproduced], &[]), malformed());
+    // (y, z) = COMPOSITE(x) = (NEG(a), c), c never written; w = ADD(y, z).
+    let one = graph_with(
+        &tensors(&["a", "b", "c"]),
+        &[0],
+        &[1, 2],
+        &[(NEG, &[0], &[1])],
+        &[],
+    );
+    let operators = [(COMPOSITE, &[0][..], &[1, 2][..]), (ADD, &[1, 2], &[3])];
+    let names = ["x", "y", "z", "w"];
+    let entry = graph_with(&tensors(&names), &[0], &[3], &operators, &[(0, 1)]);
+    assert_inlined_but_fails(&model_with(vec![entry, one], &[]), malformed());
+}
+
+#[test]
+fn the_golden_case_inlines_two_calls_of_six_operators() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testdata/ops/composite_rms_norm_f32/model.tflite"
+    );
+    let model = Aligned::read(std::path::Path::new(path));
+    let operators = load(model.bytes()).map(|graph| graph.operator_count());
+    assert_eq!(operators, Ok(12));
 }

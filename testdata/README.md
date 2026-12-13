@@ -52,8 +52,8 @@ Every case directory holds:
     `|actual - expected| <= tolerance * max(1, |expected|)` (`1e-5`; `0` for
     `dequantize_int8_f32`, whose result is a single correctly rounded product,
     for the data-movement operators below, which copy floats unchanged, and for
-    the `BATCH_MATMUL`, `GELU` and `L2_NORMALIZATION` cases, which must match
-    bit for bit).
+    the `BATCH_MATMUL`, `GELU`, `L2_NORMALIZATION` and `STABLEHLO_COMPOSITE`
+    cases, which must match bit for bit).
 
 ## Per-op cases
 
@@ -195,7 +195,16 @@ Operators covered: `CONV_2D`, `DEPTHWISE_CONV_2D`, `FULLY_CONNECTED`,
 `SPACE_TO_DEPTH`, `DEPTH_TO_SPACE`, `SPACE_TO_BATCH_ND`, `BATCH_TO_SPACE_ND`, `PRELU`, `ABS`, `NEG`, `SQRT`,
 `RSQRT`, `EXP`, `LOG`, `DIV`, `SQUARED_DIFFERENCE`, `EQUAL`, `NOT_EQUAL`, `LESS`,
 `LESS_EQUAL`, `GREATER`, `GREATER_EQUAL`, `SELECT_V2`, `CAST`, `BATCH_MATMUL`,
-`GELU`, `L2_NORMALIZATION`.
+`GELU`, `L2_NORMALIZATION`, `STABLEHLO_COMPOSITE`.
+
+`STABLEHLO_COMPOSITE` has one case, `composite_rms_norm_f32`: two calls of one
+`odml.rms_norm` decomposition (`MUL`, `MEAN`, `ADD`, `RSQRT`, `MUL`, `MUL` over
+the last axis), whose weight is a constant of the entry subgraph. LiteRT runs
+the decomposition subgraph for each call; nanoglia inlines it at load. The
+model has a signature `serving_default` for its entry subgraph, as the
+converters write it: nanoglia loads a model of several subgraphs only through
+a signature. LiteRT refuses a composite operator without
+`composite_attributes`, so the oracle writes an empty FlexBuffers map.
 
 Not covered: int8 `CONCATENATION` with different input and output
 quantization, which the reference kernel rejects (as TensorFlow Lite Micro does).

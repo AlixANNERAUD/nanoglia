@@ -31,7 +31,7 @@ import numpy as np
 from ai_edge_litert.interpreter import Interpreter, OpResolverType
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tflite_builder import ModelBuilder, schema, tensor_type  # noqa: E402
+from tflite_builder import ModelBuilder, composite_options, schema, tensor_type  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 OPS_DIR = REPO / "testdata" / "ops"
@@ -2220,6 +2220,55 @@ def broadcast_to_cases():
     broadcast_to("broadcast_to_empty_output_f32", S["f32"], [1, 3], [0, 3])
 
 
+# The epsilon of the `odml.rms_norm` case: the constant of its decomposition and the attribute
+# of its composite operators.
+RMS_NORM_EPSILON = 1e-6
+
+
+def rms_norm_decomposition(b: ModelBuilder, shape) -> int:
+    """Add the decomposition of an `odml.rms_norm` composite, `x * RSQRT(MEAN(x * x) + eps)
+    * w` over the last axis of `shape`, as a subgraph of `b`, and return its index."""
+    index = b.add_subgraph("rms_norm")
+    rows = list(shape[:-1]) + [1]
+    x = add_act(b, "x", FLOAT, shape)
+    w = add_act(b, "w", FLOAT, shape[-1:])
+    axis = b.add_tensor("axis", np.int32, [1], data=np.array([len(shape) - 1], np.int32))
+    eps = b.add_tensor("eps", np.float32, [1], data=np.array([RMS_NORM_EPSILON], np.float32))
+    names = ("square", "mean", "mean_eps", "rsqrt", "normalized", "y")
+    square, mean_, mean_eps, rsqrt, normalized, y = (
+        add_act(b, name, FLOAT, rows if name in ("mean", "mean_eps", "rsqrt") else shape)
+        for name in names
+    )
+    b.add_operator(Op.MUL, [x, x], [square], schema.MulOptionsT())
+    b.add_operator(Op.MEAN, [square, axis], [mean_], schema.ReducerOptionsT(keepDims=True))
+    b.add_operator(Op.ADD, [mean_, eps], [mean_eps], schema.AddOptionsT())
+    b.add_operator(Op.RSQRT, [mean_eps], [rsqrt])
+    b.add_operator(Op.MUL, [x, rsqrt], [normalized], schema.MulOptionsT())
+    b.add_operator(Op.MUL, [normalized, w], [y], schema.MulOptionsT())
+    b.set_io([x, w], [y])
+    return index
+
+
+def composite_cases():
+    """`STABLEHLO_COMPOSITE` operators, which LiteRT runs by running their decomposition
+    subgraph: two calls of one `odml.rms_norm`, its weight a constant of subgraph `main`."""
+    name = "composite_rms_norm_f32"
+    shape = [1, 3, 8]
+    rng = rng_for(name)
+    b = ModelBuilder()
+    x = add_act(b, "input", FLOAT, shape)
+    w = b.add_tensor("weight", np.float32, shape[-1:], data=uniform(rng, shape[-1:], 0.5, 1.5))
+    h = add_act(b, "hidden", FLOAT, shape)
+    y = add_act(b, "output", FLOAT, shape)
+    # The decomposition is the subgraph after `main`.
+    options = composite_options("odml.rms_norm", 1, {"epsilon": RMS_NORM_EPSILON})
+    b.add_operator(Op.STABLEHLO_COMPOSITE, [x, w], [h], options_2=options)
+    b.add_operator(Op.STABLEHLO_COMPOSITE, [h, w], [y], options_2=options)
+    assert rms_norm_decomposition(b, shape) == 1
+    # Bit for bit: nanoglia runs the same float32 kernels in the same order.
+    save_op_case(name, b.build([x], [y]), [uniform(rng, shape, -2.0, 2.0)], tolerance=0)
+
+
 def extra_cases():
     reduce_cases()
     layout_cases()
@@ -2231,6 +2280,7 @@ def extra_cases():
     hybrid_cases()
     embedding_lookup_cases()
     broadcast_to_cases()
+    composite_cases()
 
 
 def op_cases():

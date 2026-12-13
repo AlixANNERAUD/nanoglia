@@ -154,6 +154,39 @@ pub fn graph_with(
     ]
 }
 
+/// The table of tensor `t` of a subgraph of [`graph_with`], to change its fields.
+pub fn tensor_mut(subgraph: &mut Fields, t: usize) -> &mut Fields {
+    let (_, Field::Ref(Value::Tables(tensors))) = &mut subgraph[0] else {
+        unreachable!()
+    };
+    let Value::Table(tensor) = &mut tensors[t] else {
+        unreachable!()
+    };
+    tensor
+}
+
+/// Makes tensor `t` of a subgraph of [`graph_with`] an int8 tensor with this per-tensor
+/// quantization.
+pub fn set_int8(subgraph: &mut Fields, t: usize, scale: f32, zero_point: i64) {
+    let tensor = tensor_mut(subgraph, t);
+    for (field, value) in tensor.iter_mut() {
+        if *field == id::tensor::TYPE {
+            // `TensorType.INT8`.
+            *value = Field::I8(9);
+        }
+    }
+    tensor.push((
+        id::tensor::QUANTIZATION,
+        table(vec![
+            (id::quant::SCALE, Field::Ref(Value::Floats(vec![scale]))),
+            (
+                id::quant::ZERO_POINT,
+                Field::Ref(Value::Longs(vec![zero_point])),
+            ),
+        ]),
+    ));
+}
+
 /// A model of these subgraphs, with the operator codes of [`model`], one signature `main` for
 /// subgraph 0 (that names no tensor), and these constant buffers of four float32 values. The
 /// constants are stored after the flatbuffer, each at an offset that is a multiple of 16, so
