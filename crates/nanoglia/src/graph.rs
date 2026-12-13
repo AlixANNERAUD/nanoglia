@@ -1021,7 +1021,11 @@ pub struct LoadOptions<'o> {
 
 /// A graph input and a graph output that hold one state ([`LoadOptions::with_states`]): the
 /// output of an inference is the input of the next one.
+///
+/// The layout is that of a C structure of two `usize` fields, in this order: the C API reads an
+/// array of these pairs from the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(C)]
 pub struct StatePair {
     /// Index of the input, in the order of [`Graph::input`].
     pub input: usize,
