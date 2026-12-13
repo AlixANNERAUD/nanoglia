@@ -676,7 +676,7 @@ mod tests {
                 assert_eq!(f, expected, "{feature}");
             }
         }
-        assert_eq!(count, 71);
+        assert_eq!(count, 72);
         assert_eq!(BuiltinOp(-1).feature(), None);
         assert_eq!(BuiltinOp(210).feature(), None);
     }
