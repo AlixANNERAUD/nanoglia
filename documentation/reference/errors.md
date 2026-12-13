@@ -55,7 +55,7 @@ with a `_` arm.
 | `ShapeMismatch { tensor }` | `UnsupportedOperation` or `InvalidArgument` | A tensor has a dynamic shape, or not the shape an operator expects. |
 | `SizeMismatch { expected, actual }` | `InvalidArgument` | A buffer does not have the expected size, in bytes. |
 | `IndexOutOfRange { index }` | `InvalidArgument` | An input, output, tensor, operator or subgraph index is out of range, or a `GATHER` or `EMBEDDING_LOOKUP` index read while computing (`index` is then its position in the indices tensor). |
-| `InvalidState { pair }` | `InvalidArgument` | The state at position `pair` of `LoadOptions::states` pairs a constant tensor, tensors of different types, shapes or quantization, a tensor of another state, an output that is a graph input other than the input of its pair, or an input that is also another graph output. |
+| `InvalidState { pair }` | `InvalidArgument` | The state at position `pair` of `LoadOptions::states` pairs a constant tensor, tensors of different types, shapes or quantization, a tensor of another state, an output that is a graph input other than the input of its pair, or an input that is also another graph output (unless the output of its pair is the input itself). |
 | `OutOfMemory { requested }` | `TooLarge` | The allocator refused an allocation of `requested` bytes (`usize::MAX` when a size computation overflowed). |
 | `TensorNotFound` | `NotFound` | No input or output has the requested name. |
 | `Interrupted { op_index }` | `Timeout` | An `Observer` returned `ControlFlow::Break` before operator `op_index`, which did not run. |

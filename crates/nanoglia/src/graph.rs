@@ -1102,7 +1102,8 @@ impl<'o> LoadOptions<'o> {
     /// output, and with [`Detail::InvalidState`] (the position of the pair in `states`) if the
     /// input or the output is constant, if they differ in type, shape or quantization, if a
     /// tensor is in two pairs, if the output is a graph input other than the input of its pair,
-    /// or if the input is also another graph output. An input that is also pinned
+    /// or if the input is also another graph output (unless the output of the pair is the
+    /// input itself). An input that is also pinned
     /// ([`Self::with_pinned_inputs`]) follows the rules of its state.
     pub const fn with_states(mut self, states: &'o [StatePair]) -> Self {
         self.states = states;

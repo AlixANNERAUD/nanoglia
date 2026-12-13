@@ -194,8 +194,8 @@ are still refused at load.
 
 A state is a graph input and a graph output that carry one value from
 an inference to the next, such as the key and value caches of a
-language model: each cache is an input and an output of the same type
-and shape, and the model writes the row of the new token into it with
+language model: each cache is an input and an output of the same type,
+shape and quantization, and the model writes the row of the new token into it with
 `DYNAMIC_UPDATE_SLICE`. Declare each pair (indices in the order of
 `Graph::input` and `Graph::output`) when the graph is loaded:
 

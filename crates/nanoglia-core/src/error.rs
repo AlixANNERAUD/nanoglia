@@ -83,7 +83,7 @@ pub enum Detail {
     /// A state of the load options pairs tensors that cannot hold one state: a constant tensor,
     /// tensors of different types, shapes or quantization, a tensor of another state, an
     /// output that is an input other than its own, or an input that is also another output
-    /// (code `InvalidArgument`).
+    /// when its own output is another tensor (code `InvalidArgument`).
     InvalidState {
         /// Position of the pair in the list of states.
         pair: u32,

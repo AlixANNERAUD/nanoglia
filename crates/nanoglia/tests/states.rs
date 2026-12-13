@@ -212,7 +212,7 @@ fn an_operator_that_does_not_run_in_place_copies_the_state() {
 /// A state in copy mode whose input the first planning pass gave to `DYNAMIC_UPDATE_SLICE` (the
 /// second pass refuses it), next to a state in place: each keeps its mode and its values.
 #[test]
-fn a_refused_state_keeps_the_other_state_in_place() {
+fn a_state_in_copy_mode_keeps_the_other_state_in_place() {
     let tensors: Vec<(&str, &[i32], u32)> = vec![
         ("state", &[8, 4], 0),
         ("update", &[1, 4], 0),
@@ -315,11 +315,11 @@ fn every_invalid_state_is_refused_the_same_way_everywhere() {
     }
 
     // Another quantization.
-    for (scale, refused) in [(0.25, true), (0.5, false)] {
+    for (scale, zero_point, refused) in [(0.25, 0, true), (0.5, 1, true), (0.5, 0, false)] {
         let tensors = [("in", &[4][..], 0), ("out", &[4][..], 0)];
         let mut subgraph = graph_with(&tensors, &[0], &[1], &[(ABS, &[0], &[1])], &[]);
         set_int8(&mut subgraph, 0, 0.5, 0);
-        set_int8(&mut subgraph, 1, scale, 0);
+        set_int8(&mut subgraph, 1, scale, zero_point);
         let model = common::Aligned::copy(&model_with(vec![subgraph], &[]));
         let options = LoadOptions::new().with_states(&[STATE]);
         let error = load(model.bytes(), options).err();
