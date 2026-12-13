@@ -247,7 +247,8 @@ Give a list of names in place of `auto` to hold some tensors only:
 a graph output, in the names that the check lists (the names of the
 signature, if the check walks one): any other name exits with status 2.
 A name given twice also exits with status 2. A name that contains a
-comma, has a space at its start or end, or is `auto` cannot be listed. A
+comma or has a space at its start or end cannot be listed, and a list of
+the single name `auto` is read as `auto`. A
 pair that the library refuses makes the model not run, with the names of
 the pair in the message: for example an input and an output of the same
 name and different shapes ([Errors](../reference/errors.md)).

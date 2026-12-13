@@ -25,9 +25,10 @@ Options:
       --states <LIST>    Hold graph inputs and outputs in state buffers, as a
                          firmware that loads the model with
                          LoadOptions::with_states does: auto pairs every input
-                         with the output of the same name, or give the names,
-                         separated by commas, of tensors that are an input and
-                         an output. Without it, no state is declared
+                         with the one output of the same name (names that
+                         several inputs or outputs share are skipped), or give
+                         the names, separated by commas, of tensors that are an
+                         input and an output. Without it, no state is declared
       --without-in-place
                          Merge no in-place pair of kernels, as a firmware that
                          loads the model with LoadOptions::without_in_place
