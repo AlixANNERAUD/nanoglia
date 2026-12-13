@@ -266,11 +266,17 @@ sizes with the same options (`MemoryRequirements::compute_with_options`,
 `ModelReport::check_with_options`). The C API and `nanoglia check` do not
 have this option: they always merge.
 
-No bundled kernel declares a pair, so the merges change none of the
-sizes below: `cargo test -p nanoglia --test memory -- --nocapture`
-printed the same MLPerf Tiny sizes with the in-place planner (2026-12-13,
-aarch64 Linux, 64-bit build, default features, this change on top of
-commit `f68ada3`).
+The kernels of `RESHAPE`, `SQUEEZE`, `EXPAND_DIMS` and
+`DYNAMIC_UPDATE_SLICE` declare the pair of their first input and their
+output. No other bundled kernel declares a pair. A model needs less
+memory only when a merged pair is at its memory peak: for
+`testdata/language-model` the execution context goes from 23024 to 21008
+bytes (`cargo run -p nanoglia-tools -- check
+testdata/language-model/model.tflite`). The sizes of the MLPerf Tiny
+models below do not change: `cargo test -p nanoglia --test memory --
+--nocapture` printed the same sizes with and without the merges, also with
+feature `esp-nn` (2026-12-13, aarch64 Linux, 64-bit build, default
+features, on top of commit `29c082d`).
 
 A hybrid `FULLY_CONNECTED` (f32 activations, int8 weights) with
 per-channel weights keeps one f32 scale per output channel in item 7 of

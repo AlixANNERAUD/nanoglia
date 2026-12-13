@@ -4,7 +4,8 @@
 //!
 //! The output is a copy of the input with the update written at the start indices. Like LiteRT,
 //! the operator only moves bytes: quantized tensors are copied unchanged, whatever their
-//! quantization. The kernel does not work in place: it always copies the input first.
+//! quantization. When the memory planner merges the operand with the output, the kernel writes only
+//! the update. Otherwise it copies the operand to the output first.
 //!
 //! LiteRT clamps each start index to `[0, input_dim - update_dim]` at evaluation, so that the
 //! update always fits, and nanoglia does the same: no start index makes the evaluation fail.
@@ -181,7 +182,14 @@ fn dynamic_update_slice_eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
         return Err(inconsistent());
     }
     let (input_bytes, update_bytes) = (p.input_bytes as usize, p.update_bytes as usize);
-    let input = in_slice::<u8>(ctx.inputs, 0, input_bytes)?;
+    // When the planner merges the operand with the output, the output already holds the operand
+    // and the operand slot is empty: nothing may read it.
+    let in_place = ctx.shares_input(0);
+    let input = if in_place {
+        &[][..]
+    } else {
+        in_slice::<u8>(ctx.inputs, 0, input_bytes)?
+    };
     let update = in_slice::<u8>(ctx.inputs, 1, update_bytes)?;
 
     // The start indices are an input, read at every evaluation, as `i64`.
@@ -202,7 +210,9 @@ fn dynamic_update_slice_eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
         output.copy_from_slice(update);
         return Ok(());
     }
-    output.copy_from_slice(input);
+    if !in_place {
+        output.copy_from_slice(input);
+    }
     // An update without elements changes nothing.
     if update_bytes == 0 {
         return Ok(());
@@ -216,5 +226,6 @@ fixed_kernel!(
     DYNAMIC_UPDATE_SLICE,
     "rust/dynamic_update_slice",
     dynamic_update_slice_params,
-    dynamic_update_slice_eval
+    dynamic_update_slice_eval,
+    in_place(0, 0)
 );

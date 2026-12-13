@@ -2,7 +2,7 @@
 //! `eval` with test buffers.
 
 use crate::BACKEND;
-use nanoglia_core::backend::{Backend, EvalCtx, Kernel};
+use nanoglia_core::backend::{Backend, EvalCtx, InPlace, Kernel};
 use nanoglia_core::le::LeSlice;
 use nanoglia_core::pod::{Pod, cast_slice, cast_slice_mut};
 use nanoglia_core::{
@@ -139,10 +139,51 @@ pub(crate) fn run(op: &OpDesc<'_, '_>, activations: &[&[u8]]) -> Result<Vec<&'st
 
 /// Runs `op` as `run` does, but returns the outputs with the result of `eval`, also when `eval`
 /// fails. Each output byte holds `0x5a` until the kernel writes it.
+///
+/// When the kernel declares an in-place pair and `eval` succeeds, the operator runs a second
+/// time in place and the outputs must be the same bytes (see `assert_same_in_place`).
 pub(crate) fn run_keeping_outputs(
     op: &OpDesc<'_, '_>,
     activations: &[&[u8]],
 ) -> Result<(Result<()>, Vec<&'static mut [u8]>)> {
+    let (result, outputs, pair) = eval_once(op, activations, false)?;
+    if let (Ok(()), Some(pair)) = (&result, pair) {
+        assert_same_in_place(op, activations, pair, &outputs);
+    }
+    Ok((result, outputs))
+}
+
+/// Runs `op` in place, with the output of `pair` holding the bytes of its input and the input
+/// slot empty as the memory planner leaves them, and asserts that every output holds the bytes of
+/// `expected`, the outputs of the run with separate buffers.
+///
+/// An input that is a constant is not merged by the planner: such an operator is not run.
+#[track_caller]
+fn assert_same_in_place(
+    op: &OpDesc<'_, '_>,
+    activations: &[&[u8]],
+    pair: InPlace,
+    expected: &[&'static mut [u8]],
+) {
+    let merged = op.inputs.get(pair.input).and_then(Option::as_ref);
+    if merged.is_none_or(|tensor| tensor.data.is_some()) {
+        return;
+    }
+    let (result, outputs, _) = eval_once(op, activations, true).unwrap();
+    result.expect("the kernel fails in place but not with separate buffers");
+    assert_eq!(outputs.len(), expected.len());
+    for (i, (actual, expected)) in outputs.iter().zip(expected).enumerate() {
+        assert_eq!(&actual[..], &expected[..], "output {i} differs in place");
+    }
+}
+
+/// The result of `eval`, the outputs and the pair the kernel declares.
+type Evaluation = (Result<()>, Vec<&'static mut [u8]>, Option<InPlace>);
+
+/// One run of `op` through `plan`, `prepare` and `eval`, with the pair the kernel declares. When
+/// `in_place` is true and the kernel declares a pair, the output of the pair starts with the
+/// bytes of its input and the input slot is empty.
+fn eval_once(op: &OpDesc<'_, '_>, activations: &[&[u8]], in_place: bool) -> Result<Evaluation> {
     let kernel = select(op).ok_or(Error::unsupported(Detail::None))?;
     let plan = kernel.plan(op)?;
     let persist = zeroed(plan.persistent);
@@ -152,7 +193,7 @@ pub(crate) fn run_keeping_outputs(
     scratch.fill(0xa5);
 
     let mut next = activations.iter();
-    let inputs: Vec<&[u8]> = op
+    let mut inputs: Vec<&[u8]> = op
         .inputs
         .iter()
         .map(|t| match t {
@@ -170,17 +211,29 @@ pub(crate) fn run_keeping_outputs(
             out
         })
         .collect();
+    let mut merged = None;
+    if let (true, Some(pair)) = (in_place, plan.in_place) {
+        let bytes = outputs[pair.output].len();
+        assert_eq!(
+            inputs[pair.input].len(),
+            bytes,
+            "a pair has the same byte length"
+        );
+        outputs[pair.output].copy_from_slice(inputs[pair.input]);
+        inputs[pair.input] = &[];
+        merged = Some(pair);
+    }
     let mut views: Vec<&mut [u8]> = outputs.iter_mut().map(|o| &mut **o).collect();
     let mut ctx = EvalCtx {
         inputs: &inputs,
         outputs: &mut views,
         persist,
         scratch,
-        in_place: None,
+        in_place: merged,
     };
     let result = kernel.eval(&mut ctx);
     drop(views);
-    Ok((result, outputs))
+    Ok((result, outputs, plan.in_place))
 }
 
 /// Runs a single-output operator and returns its output as `T`s.

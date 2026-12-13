@@ -490,6 +490,11 @@ input and output have the same type and element count. The bytes are
 copied unchanged. The shape input of `RESHAPE` is not read. A shape input
 without elements, for a scalar output, needs no data buffer.
 
+The kernel declares the pair of the input and the output. It runs in place,
+and copies nothing, when the memory planner merges the two tensors (see
+[In-place pairs](memory.md#in-place-pairs)). Otherwise it copies the input
+to the output.
+
 ### CONCATENATION
 
 Up to 16 inputs of the output's type, matching on every axis but the
@@ -557,8 +562,11 @@ key and value cache of an attention layer.
   start index makes `compute` fail.
 - An update that has as many elements as the operand replaces it.
   An update without elements changes nothing.
-- The kernel always copies the operand to the output first. It does not
-  write in place.
+- The kernel declares the pair of the operand and the output. It runs in
+  place when the memory planner merges the two tensors (see
+  [In-place pairs](memory.md#in-place-pairs)): the output already holds the
+  operand, and the kernel writes the update only. Otherwise it copies the
+  operand to the output first.
 
 nanoglia refuses what LiteRT refuses, and these cases:
 
