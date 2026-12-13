@@ -276,7 +276,7 @@ testdata/language-model/model.tflite`). The sizes of the MLPerf Tiny
 models below do not change: `cargo test -p nanoglia --test memory --
 --nocapture` printed the same sizes with and without the merges, also with
 feature `esp-nn` (2026-12-13, aarch64 Linux, 64-bit build, default
-features, on top of commit `ed2afea`).
+features, on top of commit `29c082d`).
 
 A hybrid `FULLY_CONNECTED` (f32 activations, int8 weights) with
 per-channel weights keeps one f32 scale per output channel in item 7 of

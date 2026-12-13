@@ -149,7 +149,7 @@ see [Check whether a model runs](check-whether-a-model-runs.md)):
 | `testdata/language-model`, 2 layers, cache of 32 | 130792 | 30000 | 21008 | 51023 |
 
 The row of `testdata/language-model` comes from `nanoglia check` on an
-aarch64 Linux computer on 2026-12-13, on top of commit `ed2afea`, with the kernels of `DYNAMIC_UPDATE_SLICE`, `RESHAPE`, `SQUEEZE`
+aarch64 Linux computer on 2026-12-13, on top of commit `29c082d`, with the kernels of `DYNAMIC_UPDATE_SLICE`, `RESHAPE`, `SQUEEZE`
 and `EXPAND_DIMS` running in place (the planner merges their input and
 output, see [In-place pairs](../reference/memory.md#in-place-pairs)). Before
 that change the execution context took 23024 bytes and one arena 53039
