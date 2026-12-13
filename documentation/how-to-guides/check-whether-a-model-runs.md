@@ -195,7 +195,89 @@ operators. It also walks the decompositions of the composite operators
 in a decomposition, up to 4 nested composite operators. The other
 operators that call a subgraph, `WHILE` and `IF`, have no kernel.
 
-## 4. Give a RAM budget
+## 4. Declare states
+
+A firmware that loads a model with `LoadOptions::with_states` holds some
+graph inputs and outputs in state buffers: the key and value caches of a
+language model, for example ([Memory](../reference/memory.md#states)).
+The context then has other sizes. `--states` declares the same states in
+the check. `--states auto` pairs every graph input with the graph output
+of the same name:
+
+```sh
+cargo run -p nanoglia-tools -- check testdata/language-model/model.tflite --states auto
+```
+
+The outputs below come from a Linux aarch64 computer on 2026-12-13, with
+the change that added `--states` (on top of commit `49a287d`), on the
+language model of `testdata/language-model/`.
+
+```text
+model: testdata/language-model/model.tflite (130792 bytes)
+signature decode (checked): subgraph 0, inputs tokens, input_pos, kv_cache_k_0, kv_cache_v_0, kv_cache_k_1, kv_cache_v_1, mask; outputs logits, kv_cache_k_0, kv_cache_v_0, kv_cache_k_1, kv_cache_v_1
+checked with: backends cmsis-nn, kernels; features float, int16, all-ops
+[...]
+
+RUNS: 157 of 157 operators have a kernel.
+
+memory (bytes):
+  graph block            30048  of which prepared kernel parameters 14576
+  execution context      21008  activations 20912 + scratch 96
+  states in context       8192  4 states, all in place, 0 bytes copied after each inference
+  one arena for both     51071  MemoryRequirements::arena_bytes(1)
+  model                 130792  borrowed where it is stored, never copied
+[...]
+```
+
+The line "states in context" is part of the execution context. It gives the
+bytes of the state buffers, and the bytes that the end of each inference
+copies into them. The four caches of the model are updated in place by
+`DYNAMIC_UPDATE_SLICE`: the context keeps its size of 21008 bytes without
+states, and nothing is copied. The check reports the sizes of the states,
+not a mode for each state: it writes "all in place" or "all copied" when
+the two sums decide it, and only the byte counts otherwise.
+
+Give a list of names in place of `auto` to hold some tensors only:
+`--states kv_cache_k_0,kv_cache_v_0`. Each name must be a graph input and
+a graph output, in the names that the check lists (the names of the
+signature, if the check walks one): any other name exits with status 2.
+A pair that the library refuses makes the model not run, with the names
+of the pair in the message. For example, `auto` pairs one output with
+two inputs that have its name, and a tensor cannot be in two states
+([Errors](../reference/errors.md)).
+
+`--without-in-place` passes `LoadOptions::without_in_place`: the planner
+merges no in-place pair, and every state is in copy mode. The model
+needs a larger context, and each inference copies the new states:
+
+```sh
+cargo run -p nanoglia-tools -- check testdata/language-model/model.tflite --states auto --without-in-place
+```
+
+```text
+model: testdata/language-model/model.tflite (130792 bytes)
+signature decode (checked): subgraph 0, inputs tokens, input_pos, kv_cache_k_0, kv_cache_v_0, kv_cache_k_1, kv_cache_v_1, mask; outputs logits, kv_cache_k_0, kv_cache_v_0, kv_cache_k_1, kv_cache_v_1
+checked with: backends cmsis-nn, kernels; features float, int16, all-ops; without in-place pairs
+[...]
+
+RUNS: 157 of 157 operators have a kernel.
+
+memory (bytes):
+  graph block            30048  of which prepared kernel parameters 14576
+  execution context      29280  activations 29184 + scratch 96
+  states in context       8192  4 states, all copied, 8192 bytes copied after each inference
+  one arena for both     59343  MemoryRequirements::arena_bytes(1)
+  model                 130792  borrowed where it is stored, never copied
+[...]
+```
+
+These figures are those of the table in
+[Memory](../reference/memory.md#states). In `--json`, the document has
+the `states` (the names and indices of the pairs, `null` without
+`--states`) and `without_in_place` fields, and `state_bytes` and
+`copied_state_bytes` in `memory`.
+
+## 5. Give a RAM budget
 
 `--ram` fails the check when the graph and one execution context need
 more than the RAM you can give them (bytes, or `k` and `M` for multiples
@@ -224,7 +306,7 @@ RAM if it receives the model at run time), so count them yourself in
 the second case. The sizes are those of your computer's build, see
 [the last section](#what-the-check-cannot-tell).
 
-## 5. Use it in a script or in CI
+## 6. Use it in a script or in CI
 
 `--json` prints one JSON document with the same content: `runs`,
 `passes` (runs and fits the budget), `unsupported`, `memory`, and one
@@ -247,7 +329,7 @@ The fields are listed in the
 The exit status alone is enough to fail a build when a new export of
 the model stops running or outgrows its budget.
 
-## 6. Run the same check from Rust
+## 7. Run the same check from Rust
 
 The tool is a thin layer over `nanoglia::ModelReport`, which you can
 call from a test of your own crate. This is the most faithful check: it

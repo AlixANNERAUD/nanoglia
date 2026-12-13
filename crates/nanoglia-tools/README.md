@@ -40,6 +40,8 @@ nanoglia check [OPTIONS] <MODEL.tflite>
 | `--backends <LIST>` | The backends of your firmware: a comma-separated list of `cmsis-nn`, `esp-nn` and `kernels`, the Cargo features of `nanoglia` with the same names. Default: `cmsis-nn,kernels`, the default features. They are tried in the order of `Registry::default()` (ESP-NN, CMSIS-NN, the Rust kernels), whatever the order of the list. |
 | `--ram <SIZE>` | RAM budget for the graph and one execution context, in bytes or with a binary suffix (`256k`, `1M`). The check fails when `MemoryRequirements::arena_bytes(1)` is larger. The model bytes are not counted: nanoglia borrows them where they are. |
 | `--signature <KEY>` | Check the entry subgraph of the signature with this key, as a firmware that loads this signature runs it. Without it, the check walks the only subgraph of the model, or the entry subgraph of the only signature of a model with several subgraphs. The output lists the signatures of the model in both cases. |
+| `--states <LIST>` | Hold graph inputs and outputs in state buffers, as a firmware that loads the model with `LoadOptions::with_states` does. `auto` pairs every graph input with the graph output of the same name. A comma-separated list of names pairs only those tensors, each of which must be both an input and an output (the names of the signature that the check walks, if any: exit status 2 otherwise). The memory table then has a line for the states: their bytes, which are part of the execution context, and the bytes copied after each inference. Without the option, no state is declared. |
+| `--without-in-place` | Merge no in-place pair of kernels, as a firmware that loads the model with `LoadOptions::without_in_place`. Every state is then in copy mode. |
 | `--json` | One JSON document instead of the table. |
 | `-h`, `--help`; `-V`, `--version` | Help; version. |
 
@@ -47,7 +49,31 @@ nanoglia check [OPTIONS] <MODEL.tflite>
 | ---: | --- |
 | 0 | The model runs, and fits the budget if one is given. |
 | 1 | It does not: an operator has no kernel, the model cannot be loaded (not a TFLite model, several subgraphs and not exactly one signature...), or it needs more than the budget. |
-| 2 | Wrong arguments, a `--signature` key that the model does not have, or the file cannot be read (message on the standard error). |
+| 2 | Wrong arguments, a `--signature` key that the model does not have, a `--states` name that is not both an input and an output, or the file cannot be read (message on the standard error). |
+
+## States
+
+A model that carries a value from one inference to the next, such as the key and value caches of a language model, has a graph input and a graph output for each value. A firmware holds each pair in one buffer with `LoadOptions::with_states`. `--states auto` declares the same pairs in the check:
+
+```console
+$ nanoglia check testdata/language-model/model.tflite --states auto
+model: testdata/language-model/model.tflite (130792 bytes)
+signature decode (checked): subgraph 0, inputs tokens, input_pos, kv_cache_k_0, kv_cache_v_0, kv_cache_k_1, kv_cache_v_1, mask; outputs logits, kv_cache_k_0, kv_cache_v_0, kv_cache_k_1, kv_cache_v_1
+checked with: backends cmsis-nn, kernels; features float, int16, all-ops
+[...]
+
+RUNS: 157 of 157 operators have a kernel.
+
+memory (bytes):
+  graph block            30048  of which prepared kernel parameters 14576
+  execution context      21008  activations 20912 + scratch 96
+  states in context       8192  4 states, all in place, 0 bytes copied after each inference
+  one arena for both     51071  MemoryRequirements::arena_bytes(1)
+  model                 130792  borrowed where it is stored, never copied
+[...]
+```
+
+(The language model of `testdata/language-model`, on a Linux aarch64 computer, 2026-12-13, on top of commit `49a287d` with the change that added the option; the lines cut here and the closing notes are in the guide.) The caches are updated in place: 8192 bytes of states, nothing copied, and the context has the size it has without states. With `--without-in-place`, the context is 29280 bytes and each inference copies 8192 bytes. The library reports the bytes of the states, not a mode for each state, so the line says "all in place" or "all copied" only when the two sums decide it.
 
 ## What is checked, and with what
 
@@ -70,13 +96,15 @@ The check runs on your computer, not on the microcontroller:
 | `backends` | The backends, in the order they are tried. |
 | `features` | `float`, `int16`, `single-rounding`: whether the tool was built with each. |
 | `signatures` | One object per signature of the model: `key`, `subgraph` (the index of the entry subgraph), `inputs` and `outputs` (the names that `Graph::input` and `Graph::output` give, in the order of the entry subgraph: the name of the signature, or the tensor name for an input or output that the signature does not name or names with an empty name). Empty for a model without signatures. |
+| `states` | With `--states`, one object per state: `input` and `output` (names) and `input_index` and `output_index` (positions in `Graph::input` and `Graph::output`). `null` without `--states`. |
+| `without_in_place` | Whether `--without-in-place` is given. |
 | `signature` | The key of the signature whose entry subgraph is checked. `null` when the check walks the only subgraph of the model without a signature, and when the model has several subgraphs, no `--signature` is given, and the model has no signature or several (the model then does not load). |
 | `pointer_bits` | Pointer width of the build the sizes come from. |
 | `passes` | Whether the exit status is 0. |
 | `runs` | Whether the model loads. |
 | `unsupported` | Number of operators without a kernel; `null` when the operators could not be listed. |
 | `error` | Why the model does not load when no operator is to blame, else `null`: `code` (the wasi-nn name of the `ErrorCode`) and a `message`. |
-| `memory` | When the model runs: `graph_bytes`, `context_bytes`, `persistent_bytes` (part of the graph block), `activation_bytes` and `scratch_bytes` (the two parts of a context), `arena_bytes` (`arena_bytes(1)`). Else `null`. |
+| `memory` | When the model runs: `graph_bytes`, `context_bytes`, `persistent_bytes` (part of the graph block), `activation_bytes` and `scratch_bytes` (the two parts of a context), `state_bytes` (part of `activation_bytes`: the state buffers; 0 without states), `copied_state_bytes` (bytes that each inference copies into the states in copy mode), `arena_bytes` (`arena_bytes(1)`). Else `null`. |
 | `ram_budget_bytes`, `fits` | The budget and whether `arena_bytes` fits it; `null` without `--ram` (and `fits` when the model does not run). |
 | `operators` | One object per operator: `index`, `opcode` (TFLite builtin code, 32 for a custom operator), `name`, `custom`, `version`, `subgraph` (the index of the subgraph that holds the operator: the entry subgraph, or the decomposition subgraph it was inlined from), `composite` (the name of the innermost `STABLEHLO_COMPOSITE` operator whose decomposition holds the operator, `null` for an operator of the entry subgraph), `inputs` and `outputs` (`tensor` index, `type`, `shape`, `constant`; `null` for an omitted optional input; for an operator of a decomposition, `tensor` is the tensor id of the inlined graph, not the index in its subgraph), then `kernel`, `backend`, `persistent_bytes` and `scratch_bytes`, or `null` for these four and an `error` as above. |
 
