@@ -42,9 +42,15 @@ fn parameters_stand_for_the_tensors_of_their_callers() {
     for (raw, expected) in [(0, Some(0)), (1, Some(1)), (2, Some(7)), (-1, None)] {
         assert_eq!(id(&inner, raw).unwrap(), expected);
     }
-    // `q` is the omitted operand of the call. The call of subgraph 1 does not exist.
+    // A scope of one frame is the entry subgraph: its tensors keep their indices.
+    let entry = scope(model, &[(0, 0, 0)]);
+    assert_eq!(id(&entry, 1).unwrap(), Some(1));
+    // The call of subgraph 1 does not exist, and `q` is its omitted operand.
     let missing = scope(model, &[(0, 0, 0), (1, 2, 9)]);
-    assert!(id(&missing, 0).is_err());
+    assert_eq!(
+        id(&missing, 0).unwrap_err().detail,
+        Detail::IndexOutOfRange { index: 9 }
+    );
     let middle = scope(model, &[(0, 0, 0), (1, 2, 0)]);
     assert_eq!(
         id(&middle, 1).unwrap_err().detail,

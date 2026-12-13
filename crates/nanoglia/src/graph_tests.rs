@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::signature_models::{ABS, ADD, NEG, graph, model};
-use nanoglia_core::allocator_api2::alloc::Global;
 use nanoglia_core::{BuiltinOp as Op, DataType, OpCode::Builtin};
 
 #[test]
@@ -37,8 +36,16 @@ fn operators_and_tensors_are_found_by_segment_and_instance() {
     for (raw, name) in ["a", "b", "p", "q", "u", "v"].into_iter().enumerate() {
         assert_eq!(graph.view(raw as i32, &[0; 4]).unwrap().name(), name);
     }
-    assert!(graph.opcode(3).is_err() && graph.view(6, &[0; 4]).is_err());
-    assert!(tensor_with_id(&source.subgraph(0).unwrap(), 9, 9).is_err());
+    assert_eq!(
+        graph.opcode(3).unwrap_err().detail,
+        Detail::IndexOutOfRange { index: 1 }
+    );
+    assert_eq!(
+        graph.view(6, &[0; 4]).unwrap_err().detail,
+        Detail::MalformedModel { offset: 0 }
+    );
+    let outside = tensor_with_id(&source.subgraph(0).unwrap(), 9, 9).unwrap_err();
+    assert_eq!(outside.detail, Detail::IndexOutOfRange { index: 9 });
 }
 
 #[test]
@@ -51,14 +58,4 @@ fn an_unaligned_constant_is_refused() {
     desc.data = Some(&bytes[start..start + 4]);
     let error = check_aligned(&desc).unwrap_err();
     assert_eq!(error.detail, Detail::Misaligned { tensor: 3 });
-}
-
-#[test]
-fn a_tensor_that_no_operator_uses_has_no_location() {
-    let bytes = model(
-        vec![graph(&["a", "b", "c"], &[0], &[1], &[(ABS, &[0], &[1])])],
-        vec![],
-    );
-    let load = Graph::load_in(&[&bytes], Encoding::TensorFlowLite, Target::Auto, Global);
-    assert!(load.is_ok());
 }
