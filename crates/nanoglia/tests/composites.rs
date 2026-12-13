@@ -576,24 +576,41 @@ fn called(decomposition: Fields) -> Vec<u8> {
 
 #[test]
 fn each_parameter_must_match_its_argument() {
-    // An int8 parameter for a float32 argument.
+    // An int8 parameter for a float32 argument: another type and a quantization.
     let mut decomposition = negate_add();
     set_int8(&mut decomposition, 0, 0.5, 0);
     assert_refused(&called(decomposition), unsupported(), 0);
+    // An int32 parameter without quantization: only the type differs.
+    let mut decomposition = negate_add();
+    let tensor_type = signature_models::flatbuffer::id::tensor::TYPE;
+    for (field, value) in tensor_mut(&mut decomposition, 0).iter_mut() {
+        if *field == tensor_type {
+            // `TensorType.INT32`.
+            *value = signature_models::flatbuffer::Field::I8(2);
+        }
+    }
+    assert_refused(&called(decomposition), unsupported(), 0);
 
-    // int8 on both sides, with another zero point.
+    // int8 on both sides, (scale, zero point) 0.5 and 0 in the entry subgraph. The decomposition
+    // has another input zero point, another input scale, or another output zero point.
     let mut entry = call(1);
     set_int8(&mut entry, 0, 0.5, 0);
     set_int8(&mut entry, 1, 0.5, 0);
-    let mut decomposition =
-        graph_with(&tensors(&["a", "c"]), &[0], &[1], &[(NEG, &[0], &[1])], &[]);
-    set_int8(&mut decomposition, 0, 0.5, 1);
-    set_int8(&mut decomposition, 1, 0.5, 0);
-    assert_refused(
-        &model_with(vec![entry.clone(), decomposition], &[]),
-        unsupported(),
-        0,
-    );
+    for (input, output) in [
+        ((0.5, 1), (0.5, 0)),
+        ((0.25, 0), (0.5, 0)),
+        ((0.5, 0), (0.5, 1)),
+    ] {
+        let mut decomposition =
+            graph_with(&tensors(&["a", "c"]), &[0], &[1], &[(NEG, &[0], &[1])], &[]);
+        set_int8(&mut decomposition, 0, input.0, input.1);
+        set_int8(&mut decomposition, 1, output.0, output.1);
+        assert_refused(
+            &model_with(vec![entry.clone(), decomposition], &[]),
+            unsupported(),
+            0,
+        );
+    }
     // The same quantization: the int8 ABS of the decomposition runs.
     let mut decomposition =
         graph_with(&tensors(&["a", "c"]), &[0], &[1], &[(ABS, &[0], &[1])], &[]);
