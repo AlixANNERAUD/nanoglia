@@ -278,3 +278,45 @@ impl EvalCtx<'_, '_> {
         cast_slice_mut(self.output(i))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{EvalCtx, InPlace, KernelPlan};
+
+    #[test]
+    fn a_plan_declares_an_in_place_pair() {
+        let plan = KernelPlan::new(8, 4);
+        assert_eq!(plan.in_place, None);
+        let plan = plan.with_in_place(1, 0);
+        assert_eq!((plan.persistent, plan.scratch), (8, 4));
+        assert_eq!(
+            plan.in_place,
+            Some(InPlace {
+                input: 1,
+                output: 0
+            })
+        );
+    }
+
+    #[test]
+    fn only_the_merged_output_shares_an_input() {
+        let mut scratch = [];
+        let mut first = [0u8; 4];
+        let mut second = [0u8; 4];
+        let mut outputs: [&mut [u8]; 2] = [&mut first, &mut second];
+        let mut ctx = EvalCtx {
+            inputs: &[&[]],
+            outputs: &mut outputs,
+            persist: &[],
+            scratch: &mut scratch,
+            in_place: None,
+        };
+        assert!(!ctx.shares_input(0));
+        ctx.in_place = Some(InPlace {
+            input: 0,
+            output: 1,
+        });
+        assert!(!ctx.shares_input(0));
+        assert!(ctx.shares_input(1));
+    }
+}
