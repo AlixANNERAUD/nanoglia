@@ -6,10 +6,8 @@ use crate::signature_models::{ABS, graph, model};
 /// The scope of the innermost of `frames`, each `(subgraph, base, call)`, the entry first.
 fn scope<'m>(model: Model<'m>, frames: &[(u32, u32, u32)]) -> Scope<'m> {
     let mut all = [Frame::default(); MAX_COMPOSITE_DEPTH + 1];
-    for (i, &(subgraph, base, call)) in frames.iter().enumerate() {
-        all[i].subgraph = subgraph;
-        all[i].base = base;
-        all[i].call = call;
+    for (frame, &(subgraph, base, call)) in all.iter_mut().zip(frames) {
+        (frame.subgraph, frame.base, frame.call) = (subgraph, base, call);
     }
     Scope {
         model,
@@ -18,15 +16,13 @@ fn scope<'m>(model: Model<'m>, frames: &[(u32, u32, u32)]) -> Scope<'m> {
     }
 }
 
-/// The tensor id of tensor `raw` of the subgraph of `scope`.
 fn id(scope: &Scope<'_>, raw: i32) -> Result<Option<u32>> {
     scope.tensor(raw).map(|t| t.map(|t| t.index))
 }
 
 #[test]
 fn parameters_stand_for_the_tensors_of_their_callers() {
-    // The operator of each subgraph is the call of the next: its operands are the tensors that
-    // the parameters of the next subgraph stand for.
+    // The operator of each subgraph calls the next, with the operands its parameters stand for.
     let bytes = model(
         vec![
             graph(&["x", "y"], &[0], &[1], &[(ABS, &[0, -1], &[1])]),
@@ -47,13 +43,8 @@ fn parameters_stand_for_the_tensors_of_their_callers() {
     assert_eq!(id(&entry, 1).unwrap(), Some(1));
     // The call of subgraph 1 does not exist, and `q` is its omitted operand.
     let missing = scope(model, &[(0, 0, 0), (1, 2, 9)]);
-    assert_eq!(
-        id(&missing, 0).unwrap_err().detail,
-        Detail::IndexOutOfRange { index: 9 }
-    );
     let middle = scope(model, &[(0, 0, 0), (1, 2, 0)]);
-    assert_eq!(
-        id(&middle, 1).unwrap_err().detail,
-        Detail::UnsupportedStructure
-    );
+    let details = [id(&missing, 0), id(&middle, 1)].map(|r| r.unwrap_err().detail);
+    assert_eq!(details[0], Detail::IndexOutOfRange { index: 9 });
+    assert_eq!(details[1], Detail::UnsupportedStructure);
 }

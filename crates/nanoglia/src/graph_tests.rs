@@ -6,7 +6,6 @@ use nanoglia_core::{BuiltinOp as Op, DataType, OpCode::Builtin};
 
 #[test]
 fn operators_and_tensors_are_found_by_segment_and_instance() {
-    // Three subgraphs of one operator and two tensors each, as three instances and segments.
     let bytes = model(
         vec![
             graph(&["a", "b"], &[0], &[1], &[(ABS, &[0], &[1])]),
@@ -16,10 +15,10 @@ fn operators_and_tensors_are_found_by_segment_and_instance() {
         vec![],
     );
     let source = Model::parse(&bytes).unwrap();
-    let segments = [(0, 0, 0), (1, 0, 1), (2, 0, 2)].map(|(start, op, subgraph)| Segment {
-        start,
-        op,
-        subgraph,
+    let segments = [0, 1, 2].map(|i| Segment {
+        start: i,
+        op: 0,
+        subgraph: i,
     });
     let instances = [(0, 0), (1, 2), (2, 4)].map(|(subgraph, base)| Instance { subgraph, base });
     let graph = GraphTensors {
@@ -36,14 +35,15 @@ fn operators_and_tensors_are_found_by_segment_and_instance() {
     for (raw, name) in ["a", "b", "p", "q", "u", "v"].into_iter().enumerate() {
         assert_eq!(graph.view(raw as i32, &[0; 4]).unwrap().name(), name);
     }
-    assert_eq!(
-        graph.opcode(3).unwrap_err().detail,
-        Detail::IndexOutOfRange { index: 1 }
-    );
-    assert_eq!(
-        graph.view(6, &[0; 4]).unwrap_err().detail,
-        Detail::MalformedModel { offset: 0 }
-    );
+    let errors = [
+        graph.opcode(3).unwrap_err(),
+        graph.view(6, &[0; 4]).unwrap_err(),
+    ];
+    let expected = [
+        Detail::IndexOutOfRange { index: 1 },
+        Detail::MalformedModel { offset: 0 },
+    ];
+    assert_eq!(errors.map(|error| error.detail), expected);
     let outside = tensor_with_id(&source.subgraph(0).unwrap(), 9, 9).unwrap_err();
     assert_eq!(outside.detail, Detail::IndexOutOfRange { index: 9 });
 }
@@ -58,4 +58,13 @@ fn an_unaligned_constant_is_refused() {
     desc.data = Some(&bytes[start..start + 4]);
     let error = check_aligned(&desc).unwrap_err();
     assert_eq!(error.detail, Detail::Misaligned { tensor: 3 });
+}
+
+#[cfg(all(feature = "float", feature = "op-abs"))]
+#[test]
+fn a_model_with_a_tensor_that_no_operator_uses_loads() {
+    let float32 = graph(&["a", "b", "c"], &[0], &[1], &[(ABS, &[0], &[1])]);
+    let bytes = model(vec![float32], vec![]);
+    let alloc = nanoglia_core::allocator_api2::alloc::Global;
+    assert!(Graph::load_in(&[&bytes], Encoding::TensorFlowLite, Target::Auto, alloc).is_ok());
 }
