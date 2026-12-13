@@ -559,8 +559,17 @@ key and value cache of an attention layer.
 - The kernel always copies the operand to the output first. It does not
   write in place.
 
-nanoglia refuses what LiteRT refuses, and two more cases: a rank above 6,
-and packed int4 tensors, which LiteRT handles with a separate path. The
+nanoglia refuses what LiteRT refuses, and these cases:
+
+- a rank above 6;
+- packed int4 tensors, which LiteRT handles with a separate path;
+- an output whose declared shape or type differs from the operand's
+  (LiteRT resizes the output);
+- dynamic (`-1`) dimensions;
+- a constant start vector that is not aligned for its type;
+- an operand or update of 4 GiB or more.
+
+The
 kernel needs no scratch memory and 68 bytes of persistent memory for its
 parameters.
 

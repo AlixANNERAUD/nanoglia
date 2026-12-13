@@ -403,6 +403,15 @@ fn refuses_what_litert_refuses() {
     );
     let err = (crate::dynamic_update_slice::DYNAMIC_UPDATE_SLICE.plan)(&wrong).unwrap_err();
     assert_eq!(err.detail, Detail::Misaligned { tensor: 2 });
+    // The parameters hold byte counts in 32 bits: a larger operand is refused.
+    let int64s = |index, dims: &[i32]| t(index, DataType::I64, dims);
+    let huge = build(
+        int64s(0, &[1 << 29]),
+        int64s(1, &[1]),
+        start(&[1], DataType::I32),
+        int64s(3, &[1 << 29]),
+    );
+    assert!(select(&huge).is_none());
 }
 
 #[test]
