@@ -505,8 +505,10 @@ impl<'m, A: Allocator> Graph<'m, A> {
         // The working memory is not needed any more: the parameters take its bytes, and
         // `Kernel::prepare` expects them zeroed.
         let dirty = sizing.working_size.min(sizing.persist_total);
-        memory
-            .get_mut(sizing.persist_start..sizing.persist_start + dirty)
+        sizing
+            .persist_start
+            .checked_add(dirty)
+            .and_then(|end| memory.get_mut(sizing.persist_start..end))
             .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?
             .fill(0);
 
@@ -534,12 +536,13 @@ impl<'m, A: Allocator> Graph<'m, A> {
                 return Err(Error::new(ErrorCode::Unknown, Detail::None));
             }
             let persist_len = plan.persistent;
-            // The parameters stay in the bytes that the first pass sized and that were zeroed:
-            // the block can be longer, when the working memory was the larger of the two.
-            let persist_end = sizing.persist_start + sizing.persist_total;
+            // The parameters stay in the bytes that the first pass sized. They are zero: the
+            // block was allocated zeroed, and the bytes the working memory used were zeroed
+            // above. The block can be longer, when the working memory was the larger of the two.
+            let persist_end = sizing.persist_start.checked_add(sizing.persist_total);
             let region = persist_offset
                 .checked_add(persist_len)
-                .filter(|&end| end <= persist_end)
+                .filter(|&end| persist_end.is_some_and(|limit| end <= limit))
                 .and_then(|end| memory.get_mut(persist_offset..end))
                 .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?;
             kernel.prepare(&desc, region)?;

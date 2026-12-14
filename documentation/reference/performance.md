@@ -312,8 +312,8 @@ ember-rs's firmware.
 - **RAM.** Static RAM (`data` + `bss`) plus the peak stack. nanoglia's
   graph and context live in a static `Arena` of 23872 bytes, the
   `Arena::used()` the firmware records on this target, 96 bytes more
-  than the `Arena::used()` of 23776 bytes measured on 32-bit WebAssembly
-  at the same time,
+  than on 32-bit WebAssembly at commit `d98b750` (a graph of 7616 bytes
+  and a context of 16160 bytes),
   where CMSIS-NN runs its portable C code
   (its DSP kernels may ask for other scratch sizes, see
   [memory](memory.md#mlperf-tiny-footprints));
