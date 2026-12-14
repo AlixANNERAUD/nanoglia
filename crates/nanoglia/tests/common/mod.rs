@@ -1,5 +1,8 @@
 //! Helpers shared by the integration tests.
 
+use nanoglia::Registry;
+use nanoglia::core::backend::{Backend, Kernel};
+use nanoglia::core::{OpDesc, OpOptions};
 use std::path::{Path, PathBuf};
 
 /// The repository root.
@@ -38,5 +41,28 @@ impl Aligned {
     pub fn bytes(&self) -> &[u8] {
         // SAFETY: the first `len` bytes were initialised from the file.
         unsafe { std::slice::from_raw_parts(self.storage.as_ptr().cast::<u8>(), self.len) }
+    }
+}
+
+/// A backend that selects the kernel that the backends of a registry select, but never a fused
+/// kernel ([`OpOptions::FusedComposite`]): a graph loaded with it inlines every composite
+/// operator, as with `LoadOptions::without_fusion`, because no backend claims the fused
+/// operation.
+#[allow(dead_code)]
+pub struct InlineOnly<'r>(pub Registry<'r>);
+
+impl Backend for InlineOnly<'_> {
+    fn name(&self) -> &'static str {
+        "inline-only"
+    }
+
+    fn select<'s>(&'s self, op: &OpDesc<'_, '_>) -> Option<&'s dyn Kernel> {
+        if matches!(op.options, OpOptions::FusedComposite { .. }) {
+            return None;
+        }
+        self.0
+            .backends()
+            .iter()
+            .find_map(|backend| backend.select(op))
     }
 }

@@ -7,8 +7,9 @@ use core::mem::MaybeUninit;
 use nanoglia_core::backend::{BackendKind, InPlace, Kernel, KernelPlan};
 use nanoglia_core::le::LeSlice;
 use nanoglia_core::{
-    ALIGN, Allocator, Block, DataType, Detail, Dims, Error, ErrorCode, MAX_OP_INPUTS,
-    MAX_OP_OUTPUTS, OpCode, OpDesc, Quantization, Result, TensorDesc, align_up,
+    ALIGN, Allocator, Block, DataType, Detail, Dims, Error, ErrorCode, FusedComposite,
+    MAX_OP_INPUTS, MAX_OP_OUTPUTS, OpCode, OpDesc, OpOptions, Quantization, Result, TensorDesc,
+    align_up,
 };
 use nanoglia_tflite::{Model, Signature, SubGraph};
 
@@ -437,7 +438,7 @@ impl<'m, A: Allocator> Graph<'m, A> {
 
         // The instances and the location of every tensor.
         let mut instance = 0usize;
-        inline::walk(model, entry, |visit| {
+        inline::walk(&opened, registry, target, |visit| {
             let Visit::Instance { subgraph, base } = visit else {
                 return Ok(());
             };
@@ -515,8 +516,8 @@ impl<'m, A: Allocator> Graph<'m, A> {
         let mut persist_offset = sizing.persist_start;
         let mut io_next = 0usize;
         let mut segment = 0usize;
-        inline::walk(model, entry, |visit| {
-            let (index, scope, op, starts) = match visit {
+        inline::walk(&opened, registry, target, |visit| {
+            let (index, scope, op, starts, fused) = match visit {
                 Visit::Instance { .. } => return Ok(()),
                 Visit::Refused { error, .. } => return Err(error),
                 Visit::Operator {
@@ -524,10 +525,11 @@ impl<'m, A: Allocator> Graph<'m, A> {
                     scope,
                     op,
                     segment,
-                } => (index, scope, op, segment),
+                    fused,
+                } => (index, scope, op, segment, fused),
             };
             let mut descs = OpDescs::new();
-            let desc = describe(scope, op, index, &mut descs)?;
+            let desc = describe(scope, op, index, fused, &mut descs)?;
             let kernel = select(registry, target, &desc)?.kernel;
             let plan = kernel.plan(&desc)?;
             if plan.scratch > sizing.scratch_size {
@@ -1028,6 +1030,9 @@ pub struct LoadOptions<'o> {
     /// `true` if the memory planner merges no in-place pair: see [`Self::without_in_place`].
     /// `false` by default.
     pub forbid_in_place: bool,
+    /// `true` if every composite operator is inlined, none fused: see [`Self::without_fusion`].
+    /// `false` by default.
+    pub forbid_fusion: bool,
     /// The pairs of a graph input and a graph output that hold one state: see
     /// [`Self::with_states`]. Empty by default.
     pub states: &'o [StatePair],
@@ -1080,6 +1085,7 @@ impl<'o> LoadOptions<'o> {
             pinned_inputs: &[],
             signature: None,
             forbid_in_place: false,
+            forbid_fusion: false,
             states: &[],
         }
     }
@@ -1139,6 +1145,21 @@ impl<'o> LoadOptions<'o> {
     /// the two, or to find a kernel whose in-place code is wrong.
     pub const fn without_in_place(mut self) -> Self {
         self.forbid_in_place = true;
+        self
+    }
+
+    /// Inlines every `STABLEHLO_COMPOSITE` operator: no composite operator runs with a fused
+    /// kernel.
+    ///
+    /// By default, loading runs a composite operator with one fused kernel when its decomposition
+    /// subgraph is an operation that loading recognizes, and a backend of the registry selects a
+    /// kernel for it ([`OpOptions::FusedComposite`](nanoglia_core::OpOptions::FusedComposite)).
+    /// Otherwise, and with this option, loading replaces the operator by the operators of its
+    /// decomposition. The results are the same: a fused kernel must compute the same bytes as the
+    /// decomposition. The number of operators, their indices and the memory change. Use it to
+    /// compare the two, or to find a fused kernel whose results are wrong.
+    pub const fn without_fusion(mut self) -> Self {
+        self.forbid_fusion = true;
         self
     }
 
@@ -1398,7 +1419,7 @@ pub(crate) fn measure(
     let (intervals, order) = working.working_memory(memory);
     let planned = plan_activations(opened, registry, target, options, intervals, order)?;
     // Reject the models loading would reject for their constants, too.
-    inline::walk(opened.model, opened.entry, |visit| {
+    inline::walk(opened, registry, target, |visit| {
         let Visit::Instance { subgraph, base } = visit else {
             return Ok(());
         };
@@ -1475,6 +1496,8 @@ pub(crate) struct Opened<'m> {
     pub signature: Option<Signature<'m>>,
     /// The number of states of the options ([`LoadOptions::with_states`]).
     pub states: usize,
+    /// [`LoadOptions::forbid_fusion`] of the options.
+    pub forbid_fusion: bool,
 }
 
 /// Checks the encoding, verifies the model and selects the subgraph to load
@@ -1523,6 +1546,7 @@ pub(crate) fn open<'m>(
         subgraph,
         signature,
         states: options.states.len(),
+        forbid_fusion: options.forbid_fusion,
     })
 }
 
@@ -1610,15 +1634,19 @@ impl Sizing<'_> {
         let mut scratch_size = 0usize;
         let mut io_total = 0usize;
         let mut npu_ops = 0usize;
-        let counts = inline::walk(opened.model, opened.entry, |visit| {
-            let (index, scope, op) = match visit {
+        let counts = inline::walk(opened, registry, target, |visit| {
+            let (index, scope, op, fused) = match visit {
                 Visit::Instance { .. } => return Ok(()),
                 Visit::Refused { error, .. } => return Err(error),
                 Visit::Operator {
-                    index, scope, op, ..
-                } => (index, scope, op),
+                    index,
+                    scope,
+                    op,
+                    fused,
+                    ..
+                } => (index, scope, op, fused),
             };
-            let choice = choose(registry, target, scope, op, index, None)?;
+            let choice = choose(registry, target, scope, op, index, fused, None)?;
             npu_ops += usize::from(choice.kind == BackendKind::Npu);
             let plan = choice.plan;
             persist_total = persist_total
@@ -1731,7 +1759,7 @@ fn plan_activations(
     intervals: &mut [Interval],
     order: &mut [u32],
 ) -> Result<Planned> {
-    let op_count = lifetimes(opened, options, intervals)?;
+    let op_count = lifetimes(opened, registry, target, options, intervals)?;
     // `ALIASED` must not be an operator index.
     if !options.forbid_in_place && op_count < ALIASED {
         order.fill(0);
@@ -1746,7 +1774,7 @@ fn plan_activations(
             }
         }
         if again {
-            lifetimes(opened, options, intervals)?;
+            lifetimes(opened, registry, target, options, intervals)?;
             merge_in_place(opened, registry, target, intervals, order)?;
         }
     }
@@ -1859,6 +1887,8 @@ fn check_states(subgraph: &SubGraph<'_>, states: &[StatePair], tensor_count: usi
 /// state is not: [`plan_activations`] extends it after the merge.
 fn lifetimes(
     opened: &Opened<'_>,
+    registry: &Registry<'_>,
+    target: Target,
     options: LoadOptions<'_>,
     intervals: &mut [Interval],
 ) -> Result<u32> {
@@ -1895,7 +1925,7 @@ fn lifetimes(
             set_size(&mut intervals[t], &desc);
         }
     }
-    let counts = inline::walk(opened.model, opened.entry, |visit| {
+    let counts = inline::walk(opened, registry, target, |visit| {
         let (index, scope, op) = match visit {
             Visit::Instance { .. } => return Ok(()),
             Visit::Refused { error, .. } => return Err(error),
@@ -2026,16 +2056,20 @@ fn merge_in_place(
             None => Ok(None),
         }
     };
-    inline::walk(opened.model, opened.entry, |visit| {
-        let (index, scope, op) = match visit {
+    inline::walk(opened, registry, target, |visit| {
+        let (index, scope, op, fused) = match visit {
             Visit::Instance { .. } => return Ok(()),
             Visit::Refused { error, .. } => return Err(error),
             Visit::Operator {
-                index, scope, op, ..
-            } => (index, scope, op),
+                index,
+                scope,
+                op,
+                fused,
+                ..
+            } => (index, scope, op, fused),
         };
         let mut descs = OpDescs::new();
-        let desc = describe(scope, op, index, &mut descs)?;
+        let desc = describe(scope, op, index, fused, &mut descs)?;
         let (inputs, outputs) = (desc.inputs.len(), desc.outputs.len());
         let plan = select(registry, target, &desc)?.kernel.plan(&desc)?;
         let Some(pair) = plan.in_place else {
@@ -2161,11 +2195,13 @@ impl OpDescs<'_> {
 }
 
 /// Builds in `descs` the description of operator `op` of the subgraph of `scope`, at `index` in
-/// the inlined graph.
+/// the inlined graph. With `fused`, the operator is a composite operator that runs as this fused
+/// operation: its options are [`OpOptions::FusedComposite`].
 fn describe<'m, 'd>(
     scope: &Scope<'m>,
     op: usize,
     index: usize,
+    fused: Option<FusedComposite>,
     descs: &'d mut OpDescs<'m>,
 ) -> Result<OpDesc<'m, 'd>> {
     let operator = scope.subgraph()?.operator(op)?;
@@ -2185,10 +2221,17 @@ fn describe<'m, 'd>(
         *slot = scope.tensor(raw)?.ok_or_else(malformed)?;
         *id = slot.index as i32;
     }
+    let options = match (fused, operator.options) {
+        (None, options) => options,
+        (Some(kind), OpOptions::Composite(composite)) => {
+            OpOptions::FusedComposite { composite, kind }
+        }
+        (Some(_), _) => return Err(malformed()),
+    };
     Ok(OpDesc {
         index: u32::try_from(index).map_err(|_| Error::unsupported(Detail::None))?,
         code: operator.code,
-        options: operator.options,
+        options,
         inputs: &descs.inputs[..operator.inputs.len()],
         outputs: &descs.outputs[..operator.outputs.len()],
     })
@@ -2238,20 +2281,22 @@ pub(crate) struct Choice<'r> {
     pub io: usize,
 }
 
-/// Describes operator `op` of the subgraph of `scope`, at `index` in the inlined graph, selects
-/// its kernel and plans it, as loading does: an error is the one loading returns for this
-/// operator. With `persist`, a buffer aligned to [`ALIGN`] and at least as large as the
-/// persistent parameters, the kernel is prepared in it too.
+/// Describes operator `op` of the subgraph of `scope`, at `index` in the inlined graph (as the
+/// fused operation `fused`, if set: see [`describe`]), selects its kernel and plans it, as
+/// loading does: an error is the one loading returns for this operator. With `persist`, a buffer
+/// aligned to [`ALIGN`] and at least as large as the persistent parameters, the kernel is
+/// prepared in it too.
 pub(crate) fn choose<'r>(
     registry: &Registry<'r>,
     target: Target,
     scope: &Scope<'_>,
     op: usize,
     index: usize,
+    fused: Option<FusedComposite>,
     persist: Option<&mut [u8]>,
 ) -> Result<Choice<'r>> {
     let mut descs = OpDescs::new();
-    let desc = describe(scope, op, index, &mut descs)?;
+    let desc = describe(scope, op, index, fused, &mut descs)?;
     let selected = select(registry, target, &desc)?;
     let plan = selected.kernel.plan(&desc)?;
     if let Some(persist) = persist {

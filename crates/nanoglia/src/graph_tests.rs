@@ -297,3 +297,138 @@ mod in_place {
         assert_eq!(CALLS.load(Ordering::Relaxed), 3);
     }
 }
+
+/// Fusion of composite operators, with the matcher of the unit tests: a decomposition subgraph
+/// named `test.fused` is a fused operation.
+mod fusion {
+    use super::*;
+    use crate::signature_models::flatbuffer::{id, s};
+    use crate::signature_models::{COMPOSITE, Fields, Tensor, graph_with, model_with};
+    use nanoglia_core::allocator_api2::alloc::Global;
+    use nanoglia_core::backend::{Backend, FnKernel};
+
+    static FUSED: FnKernel = FnKernel {
+        name: "test/fused",
+        plan: |_| Ok(KernelPlan::new(0, 0)),
+        prepare: |_, _| Ok(()),
+        eval: |_| Ok(()),
+    };
+
+    static PLAIN: FnKernel = FnKernel {
+        name: "test/plain",
+        plan: |_| Ok(KernelPlan::new(0, 0)),
+        prepare: |_, _| Ok(()),
+        eval: |_| Ok(()),
+    };
+
+    /// Selects `FUSED` for a fused composite operator if its field is `true`, and `PLAIN` for
+    /// every other operator.
+    struct Fusing(bool);
+
+    impl Backend for Fusing {
+        fn name(&self) -> &'static str {
+            "fusing"
+        }
+
+        fn select<'s>(&'s self, op: &OpDesc<'_, '_>) -> Option<&'s dyn Kernel> {
+            match op.options {
+                OpOptions::FusedComposite { .. } => self.0.then_some(&FUSED as &dyn Kernel),
+                _ => Some(&PLAIN),
+            }
+        }
+    }
+
+    const FUSING: [&dyn Backend; 1] = [&Fusing(true)];
+    const INLINING: [&dyn Backend; 1] = [&Fusing(false)];
+
+    fn load<'m>(
+        bytes: &'m [u8],
+        fusing: bool,
+        options: LoadOptions<'_>,
+    ) -> Result<Graph<'m, Global>> {
+        let registry = Registry::new(if fusing { &FUSING } else { &INLINING });
+        let encoding = Encoding::TensorFlowLite;
+        Graph::load_with_options(&registry, &[bytes], encoding, Target::Auto, options, Global)
+    }
+
+    fn kernels(graph: &Graph<'_, Global>) -> Vec<&'static str> {
+        (0..graph.operator_count())
+            .map(|i| graph.kernel_name(i).unwrap())
+            .collect()
+    }
+
+    fn named(mut subgraph: Fields, name: &str) -> Fields {
+        subgraph.push((id::subgraph::NAME, s(name)));
+        subgraph
+    }
+
+    /// An entry subgraph of `calls` chained composite operators that call subgraph 1.
+    fn calls(calls: usize) -> Fields {
+        let names: Vec<String> = (0..=calls).map(|i| format!("x{i}")).collect();
+        let tensors: Vec<Tensor> = names.iter().map(|n| (n.as_str(), &[4][..], 0)).collect();
+        let ids: Vec<[i32; 2]> = (0..calls as i32).map(|i| [i, i + 1]).collect();
+        let ops: Vec<_> = ids.iter().map(|p| (COMPOSITE, &p[..1], &p[1..])).collect();
+        let composites: Vec<(usize, i32)> = (0..calls).map(|i| (i, 1)).collect();
+        graph_with(&tensors, &[0], &[calls as i32], &ops, &composites)
+    }
+
+    /// A decomposition `test.fused` of two `ABS` operators and `tensors` tensors: each call
+    /// takes `1 + 2 + tensors` units of the inlining budget.
+    fn decomposition(tensors: usize) -> Fields {
+        let names: Vec<String> = (0..tensors).map(|i| format!("t{i}")).collect();
+        let tensors: Vec<Tensor> = names.iter().map(|n| (n.as_str(), &[4][..], 0)).collect();
+        let ops = [(ABS, &[0][..], &[2][..]), (ABS, &[2], &[1])];
+        named(graph_with(&tensors, &[0], &[1], &ops, &[]), "test.fused")
+    }
+
+    #[test]
+    fn a_recognized_decomposition_runs_as_one_operator() {
+        let bytes = model_with(vec![calls(3), decomposition(3)], &[]);
+        let graph = load(&bytes, true, LoadOptions::new()).unwrap();
+        assert_eq!(kernels(&graph), ["test/fused"; 3]);
+        // The decomposition is inlined without fusion, or when no backend has a fused kernel.
+        let inlined = load(&bytes, true, LoadOptions::new().without_fusion()).unwrap();
+        assert_eq!(kernels(&inlined), ["test/plain"; 6]);
+        let inlined = load(&bytes, false, LoadOptions::new()).unwrap();
+        assert_eq!(kernels(&inlined), ["test/plain"; 6]);
+    }
+
+    #[test]
+    fn a_decomposition_that_holds_a_composite_is_inlined() {
+        // Subgraph 1 calls subgraph 2. Both are named `test.fused`, but only subgraph 2 is
+        // recognized: subgraph 1 is inlined, and the composite operator in it runs fused.
+        let outer = named(
+            graph_with(
+                &[("p", &[4], 0), ("q", &[4], 0)],
+                &[0],
+                &[1],
+                &[(COMPOSITE, &[0], &[1])],
+                &[(0, 2)],
+            ),
+            "test.fused",
+        );
+        let bytes = model_with(vec![calls(1), outer, decomposition(3)], &[]);
+        let graph = load(&bytes, true, LoadOptions::new()).unwrap();
+        assert_eq!(kernels(&graph), ["test/fused"]);
+    }
+
+    #[test]
+    fn fusion_takes_the_budget_of_inlining() {
+        // Each call takes 1 + 2 + 1000 = 1003 units of the 65535 of the budget: 65 calls fit,
+        // 66 do not. Fusion refuses what inlining refuses.
+        let fit = model_with(vec![calls(65), decomposition(1000)], &[]);
+        assert_eq!(
+            load(&fit, true, LoadOptions::new())
+                .unwrap()
+                .operator_count(),
+            65
+        );
+        let inlined = load(&fit, true, LoadOptions::new().without_fusion()).unwrap();
+        assert_eq!(inlined.operator_count(), 130);
+        let over = model_with(vec![calls(66), decomposition(1000)], &[]);
+        let unsupported = Error::unsupported(Detail::UnsupportedStructure);
+        for options in [LoadOptions::new(), LoadOptions::new().without_fusion()] {
+            assert_eq!(load(&over, true, options).err(), Some(unsupported));
+        }
+    }
+}
