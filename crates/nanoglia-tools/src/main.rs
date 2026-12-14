@@ -96,6 +96,7 @@ fn check(args: &Check) -> ExitCode {
         args.signature.as_deref(),
         &states,
         args.without_in_place,
+        args.without_fusion,
     );
     let outcome = Outcome {
         args,

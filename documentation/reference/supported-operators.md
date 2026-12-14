@@ -207,7 +207,11 @@ as the decomposition. The tests compare the payloads of NaN results only
 on the targets that run them, the host and `wasm32-wasip1`: Rust does not
 guarantee these payloads.
 
-`LoadOptions::without_fusion()` inlines every composite. Compute the
+`LoadOptions::without_fusion()` inlines every composite. In C, set
+`forbid_fusion` in `nanoglia_load_options`. `nanoglia check` has the option
+`--without-fusion`, and shows a fused operator as `STABLEHLO_COMPOSITE v1
+fused <name of the composite>`, with ` in <name of the outer composite>` added
+when an inlined composite holds it. Compute the
 sizes with the same options (`MemoryRequirements::compute_with_options`,
 `ModelReport::check_with_options`). Fusion changes the number of
 operators, their indices and the memory, and these depend on the

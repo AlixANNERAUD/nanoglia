@@ -46,6 +46,10 @@ pub struct Operator {
     /// Name of the innermost `STABLEHLO_COMPOSITE` operator whose decomposition holds the
     /// operator, `None` for an operator of the entry subgraph.
     pub composite: Option<String>,
+    /// Name of the composite that the operator is, when loading fuses it: the operator is then a
+    /// `STABLEHLO_COMPOSITE` operator that runs with a fused kernel, and the report has no
+    /// operator for its decomposition. `None` for any other operator.
+    pub fused_composite: Option<String>,
     pub inputs: Vec<Slot>,
     pub outputs: Vec<Slot>,
     /// The kernel that runs it, or why none does.
@@ -289,6 +293,7 @@ fn operator(op: &OperatorReport<'_>) -> Operator {
         version: op.version(),
         subgraph: op.subgraph(),
         composite: op.composite().map(|options| options.name.to_owned()),
+        fused_composite: op.fused_composite().map(|options| options.name.to_owned()),
         inputs: (0..op.input_count())
             .map(|i| match op.input(i) {
                 Ok(Some(desc)) => Slot::Tensor(tensor(&desc)),
@@ -317,7 +322,8 @@ const MAX_WORKING_BYTES: usize = 1 << 30;
 /// ([`LoadOptions::with_signature`]).
 ///
 /// With `states`, those pairs are held in state buffers ([`LoadOptions::with_states`]); with
-/// `without_in_place`, the planner merges no in-place pair ([`LoadOptions::without_in_place`]).
+/// `without_in_place`, the planner merges no in-place pair ([`LoadOptions::without_in_place`]);
+/// with `without_fusion`, loading fuses no composite operator ([`LoadOptions::without_fusion`]).
 ///
 /// An error means the operators could not be walked at all: not a TFLite model, several
 /// subgraphs and no single signature to select one, or no signature with the key `signature`.
@@ -327,6 +333,7 @@ pub fn check(
     signature: Option<&str>,
     states: &[State],
     without_in_place: bool,
+    without_fusion: bool,
 ) -> Result<Report, Error> {
     let mut list: Vec<&dyn Backend> = Vec::new();
     if backends.esp_nn {
@@ -352,6 +359,9 @@ pub fn check(
     }
     if without_in_place {
         options = options.without_in_place();
+    }
+    if without_fusion {
+        options = options.without_fusion();
     }
 
     // The check only borrows working memory, from a buffer as a firmware would give it. Its size

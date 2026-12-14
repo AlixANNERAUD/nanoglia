@@ -92,6 +92,7 @@ fn a_supported_model_passes() {
             "version": 3,
             "subgraph": 0,
             "composite": null,
+            "fused_composite": null,
             "inputs": [
                 {"tensor": operators[0]["inputs"][0]["tensor"], "type": "int8", "shape": [1, 49, 10, 1], "constant": false},
                 {"tensor": operators[0]["inputs"][1]["tensor"], "type": "int8", "shape": [64, 10, 4, 1], "constant": true},
@@ -849,6 +850,111 @@ fn without_in_place_copies_the_states() {
     let (_, json) = check_json(LANGUAGE_MODEL, &["--without-in-place"]);
     assert_eq!(json["memory"]["copied_state_bytes"], 0);
     assert!(json["memory"]["context_bytes"].as_u64().unwrap() > 9936);
+}
+
+#[test]
+fn a_fused_composite_names_its_operation_and_without_fusion_inlines_it() {
+    let model = repo(LANGUAGE_MODEL);
+    let model = model.to_str().unwrap();
+    const ATTENTION: &str = "odml.scaled_dot_product_attention";
+
+    // The two attentions of the model are two operators of 121.
+    let (status, stdout, stderr) = nanoglia(&["check", model]);
+    assert_eq!((status, stderr.as_str()), (0, ""));
+    let fused_lines: Vec<&str> = stdout
+        .lines()
+        .filter(|line| line.contains(&format!("STABLEHLO_COMPOSITE v1 fused {ATTENTION} ")))
+        .collect();
+    assert_eq!(fused_lines.len(), 2, "{stdout}");
+    assert!(fused_lines[0].contains("rust/attention_f32"), "{stdout}");
+    assert!(!stdout.contains("without fusion"), "{stdout}");
+    assert!(stdout.contains("RUNS: 121 of 121 operators"), "{stdout}");
+
+    let (status, json) = check_json(LANGUAGE_MODEL, &[]);
+    assert_eq!(status, 0);
+    assert_eq!(json["without_fusion"], false);
+    let operators = json["operators"].as_array().unwrap();
+    assert_eq!(operators.len(), 121);
+    let fused: Vec<&Value> = operators
+        .iter()
+        .filter(|operator| operator["fused_composite"] != Value::Null)
+        .collect();
+    assert_eq!(fused.len(), 2);
+    for operator in fused {
+        assert_eq!(operator["name"], "STABLEHLO_COMPOSITE");
+        assert_eq!(operator["fused_composite"], ATTENTION);
+        assert_eq!(operator["composite"], Value::Null);
+        assert_eq!(operator["kernel"], "rust/attention_f32");
+    }
+    assert_eq!(json["memory"]["context_bytes"], 9936);
+
+    // Without fusion, the operators of the decomposition replace them.
+    let (status, stdout, stderr) = nanoglia(&["check", model, "--without-fusion"]);
+    assert_eq!((status, stderr.as_str()), (0, ""));
+    assert!(stdout.contains("; without fusion\n"), "{stdout}");
+    assert!(!stdout.contains(" fused "), "{stdout}");
+    assert!(stdout.contains(&format!(" in {ATTENTION} ")), "{stdout}");
+    assert!(stdout.contains("RUNS: 157 of 157 operators"), "{stdout}");
+    assert!(
+        stdout.contains("  execution context      21008  "),
+        "{stdout}"
+    );
+
+    let (status, json) = check_json(LANGUAGE_MODEL, &["--without-fusion"]);
+    assert_eq!(status, 0);
+    assert_eq!(json["without_fusion"], true);
+    let operators = json["operators"].as_array().unwrap();
+    assert_eq!(operators.len(), 157);
+    assert!(
+        operators
+            .iter()
+            .all(|operator| operator["fused_composite"] == Value::Null)
+    );
+    assert!(
+        operators
+            .iter()
+            .any(|operator| operator["composite"] == ATTENTION)
+    );
+    assert_eq!(json["memory"]["context_bytes"], 21008);
+
+    // The option takes no value.
+    let (status, _, stderr) = nanoglia(&["check", model, "--without-fusion=yes"]);
+    assert_eq!(status, 2);
+    assert!(stderr.contains("takes no value"), "{stderr}");
+}
+
+#[test]
+fn a_fused_composite_in_an_inlined_composite_shows_both_names() {
+    // The golden case holds two attentions in the decomposition of `odml.attention_block`, which
+    // loading inlines: each attention is fused.
+    const NESTED: &str = "testdata/ops/composite_sdpa_nested_f32/model.tflite";
+    let model = repo(NESTED);
+    let (status, stdout, stderr) = nanoglia(&["check", model.to_str().unwrap()]);
+    assert_eq!((status, stderr.as_str()), (0, ""));
+    let rows = stdout
+        .lines()
+        .filter(|line| {
+            line.contains(
+                "STABLEHLO_COMPOSITE v1 fused odml.scaled_dot_product_attention in \
+                 odml.attention_block ",
+            )
+        })
+        .count();
+    assert_eq!(rows, 2, "{stdout}");
+
+    let (status, json) = check_json(NESTED, &[]);
+    assert_eq!(status, 0);
+    for operator in json["operators"].as_array().unwrap() {
+        assert_eq!(
+            operator["fused_composite"],
+            "odml.scaled_dot_product_attention"
+        );
+        assert_eq!(operator["composite"], "odml.attention_block");
+    }
+
+    // Without fusion, the attentions are inlined: no operator is fused.
+    let (_, stdout, _) = nanoglia(&["check", model.to_str().unwrap(), "--without-fusion"]);
+    assert!(!stdout.contains(" fused "), "{stdout}");
 }
 
 #[test]

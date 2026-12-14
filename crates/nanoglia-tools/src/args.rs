@@ -32,6 +32,9 @@ Options:
       --without-in-place
                          Merge no in-place pair of kernels, as a firmware that
                          loads the model with LoadOptions::without_in_place
+      --without-fusion   Fuse no composite operator: replace each one by the
+                         operators of its decomposition, as a firmware that
+                         loads the model with LoadOptions::without_fusion
       --json             Print one JSON document instead of the table
   -h, --help             Print this help
   -V, --version          Print the version
@@ -137,6 +140,8 @@ pub struct Check {
     pub states: Option<States>,
     /// Whether the memory planner merges no in-place pair.
     pub without_in_place: bool,
+    /// Whether loading fuses no composite operator.
+    pub without_fusion: bool,
 }
 
 /// What the command line asks for.
@@ -174,6 +179,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
     let mut signature = None;
     let mut states = None;
     let mut without_in_place = false;
+    let mut without_fusion = false;
     while let Some(arg) = args.next() {
         let Some(text) = arg.to_str() else {
             // Only a path may hold bytes that are not UTF-8.
@@ -192,6 +198,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
         };
         match name {
             "-h" | "--help" | "-V" | "--version" | "--json" | "--without-in-place"
+            | "--without-fusion"
                 if inline.is_some() =>
             {
                 return Err(format!("`{name}` takes no value"));
@@ -200,6 +207,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
             "-V" | "--version" => return Ok(Command::Version),
             "--json" => json = true,
             "--without-in-place" => without_in_place = true,
+            "--without-fusion" => without_fusion = true,
             "--states" => states = Some(States::parse(&value(name)?)?),
             "--backends" => backends = Backends::parse(&value(name)?)?,
             "--ram" => ram = Some(parse_size(&value(name)?)?),
@@ -219,6 +227,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
             signature,
             states,
             without_in_place,
+            without_fusion,
         })),
         (Some("check"), None) => Err("`check` needs the path of a model".to_owned()),
         (Some(other), _) => Err(format!("unknown command `{other}` (expected `check`)")),
@@ -277,6 +286,7 @@ mod tests {
                 signature: None,
                 states: None,
                 without_in_place: false,
+                without_fusion: false,
             }))
         );
         let Ok(Command::Check(check)) = parse_str(&[
@@ -288,6 +298,7 @@ mod tests {
             "--json",
             "--signature=decode",
             "--without-in-place",
+            "--without-fusion",
             "--states",
             "auto",
         ]) else {
@@ -298,6 +309,7 @@ mod tests {
         assert_eq!(check.ram, Some(65536));
         assert!(check.json);
         assert!(check.without_in_place);
+        assert!(check.without_fusion);
         assert_eq!(check.states, Some(States::Auto));
     }
 
@@ -338,6 +350,7 @@ mod tests {
             &["check", "a.tflite", "--signature"],
             &["check", "a.tflite", "--states"],
             &["check", "a.tflite", "--without-in-place=yes"],
+            &["check", "a.tflite", "--without-fusion=yes"],
         ] {
             assert!(parse_str(bad).is_err(), "{bad:?}");
         }

@@ -159,12 +159,85 @@ with what was refused and a link to the
 [conditions](../reference/supported-operators.md#composite-operators).
 The operators of an inlined composite are listed in its place, each
 with the name of the composite: `MUL v1 in odml.rms_norm`. A composite
-that loading fuses is one line, `STABLEHLO_COMPOSITE v1`, with its fused
-kernel ([Fused composites](../reference/supported-operators.md#fused-composites)). When the
+that loading fuses is one line, `STABLEHLO_COMPOSITE v1 fused
+odml.scaled_dot_product_attention`, with its fused kernel
+([Fused composites](../reference/supported-operators.md#fused-composites),
+[below](#fused-composites)). A fused composite inside an inlined composite
+also shows the name of the outer one: `STABLEHLO_COMPOSITE v1 fused
+odml.scaled_dot_product_attention in odml.attention_block`. When the
 model cannot be walked at all, the table is replaced by the reason: not
 a TFLite model, a truncated file, or several subgraphs and not exactly
 one signature to select one. [Errors](../reference/errors.md#checking-modelreportcheck-check_in-check_with-check_with_options)
 lists them.
+
+### Fused composites
+
+Loading runs a composite operator that it recognizes as one operator with
+a fused kernel, so the check lists one line for it, with the name of the
+composite after `fused`. `--without-fusion` passes
+`LoadOptions::without_fusion`: every composite is inlined, and the check
+lists the operators of its decomposition, each with the name of the
+composite. Run both on the language model, which has two attention
+composites:
+
+```sh
+cargo run -p nanoglia-tools -- check testdata/language-model/model.tflite
+```
+
+```text
+model: testdata/language-model/model.tflite (130792 bytes)
+signature decode (checked): subgraph 0, inputs tokens, input_pos, kv_cache_k_0, kv_cache_v_0, kv_cache_k_1, kv_cache_v_1, mask; outputs logits, kv_cache_k_0, kv_cache_v_0, kv_cache_k_1, kv_cache_v_1
+checked with: backends cmsis-nn, kernels; features float, int16, all-ops
+[...]
+ 44  DYNAMIC_UPDATE_SLICE v1                                         float32[1,32,2,8] float32[1,1,2,8] int32[4]                             float32[1,32,2,8]  rust/dynamic_update_slice
+ 45  STABLEHLO_COMPOSITE v1 fused odml.scaled_dot_product_attention  float32[1,1,4,8] float32[1,32,2,8] float32[1,32,2,8] float32[1,1,1,32]  float32[1,1,4,8]   rust/attention_f32
+ 46  RESHAPE v1                                                      float32[1,1,4,8] +1 const                                               float32[1,1,32]    rust/reshape
+[...]
+
+RUNS: 121 of 121 operators have a kernel.
+
+memory (bytes):
+  graph block            20592  of which prepared kernel parameters 12720
+  execution context       9936  activations 9776 + scratch 160
+  one arena for both     30543  MemoryRequirements::arena_bytes(1)
+  model                 130792  borrowed where it is stored, never copied
+[...]
+```
+
+```sh
+cargo run -p nanoglia-tools -- check testdata/language-model/model.tflite --without-fusion
+```
+
+```text
+model: testdata/language-model/model.tflite (130792 bytes)
+signature decode (checked): subgraph 0, inputs tokens, input_pos, kv_cache_k_0, kv_cache_v_0, kv_cache_k_1, kv_cache_v_1, mask; outputs logits, kv_cache_k_0, kv_cache_v_0, kv_cache_k_1, kv_cache_v_1
+checked with: backends cmsis-nn, kernels; features float, int16, all-ops; without fusion
+[...]
+ 44  DYNAMIC_UPDATE_SLICE v1                               float32[1,32,2,8] float32[1,1,2,8] int32[4]  float32[1,32,2,8]    rust/dynamic_update_slice
+ 45  TRANSPOSE v1 in odml.scaled_dot_product_attention     float32[1,32,2,8] +1 const                   float32[1,2,32,8]    rust/transpose
+ 46  TRANSPOSE v1 in odml.scaled_dot_product_attention     float32[1,32,2,8] +1 const                   float32[1,2,32,8]    rust/transpose
+[...]
+ 63  RESHAPE v1 in odml.scaled_dot_product_attention       float32[4,1,8] +1 const                      float32[1,1,4,8]     rust/reshape
+ 64  RESHAPE v1                                            float32[1,1,4,8] +1 const                    float32[1,1,32]      rust/reshape
+[...]
+
+RUNS: 157 of 157 operators have a kernel.
+
+memory (bytes):
+  graph block            24880  of which prepared kernel parameters 14576
+  execution context      21008  activations 20912 + scratch 96
+  one arena for both     45903  MemoryRequirements::arena_bytes(1)
+  model                 130792  borrowed where it is stored, never copied
+[...]
+```
+
+(The language model of `testdata/language-model`, on a Linux aarch64
+computer, 2026-12-14, on top of commit `ead2ced` with the change that
+added the option.) Each of the two attention composites is one operator
+with fusion, and 19 operators without. The model has 121 operators, then
+157, and its execution context needs 9936 bytes, then 21008. In `--json`,
+`fused_composite` names the composite of each fused operator, and
+`without_fusion` is `true` with the option.
 
 ### Models with signatures
 

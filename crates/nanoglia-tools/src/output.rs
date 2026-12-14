@@ -139,9 +139,11 @@ fn operator_text(op: &Operator) -> String {
     } else {
         format!("{} v{}", op.name, op.version)
     };
-    match &op.composite {
-        Some(composite) => format!("{text} in {composite}"),
-        None => text,
+    match (&op.composite, &op.fused_composite) {
+        (Some(composite), Some(fused)) => format!("{text} fused {fused} in {composite}"),
+        (Some(composite), None) => format!("{text} in {composite}"),
+        (None, Some(fused)) => format!("{text} fused {fused}"),
+        (None, None) => text,
     }
 }
 
@@ -229,7 +231,7 @@ pub fn text(outcome: &Outcome<'_>) -> String {
     }
     let _ = writeln!(
         out,
-        "checked with: backends {}; features {}{}",
+        "checked with: backends {}; features {}{}{}",
         args.backends.names().join(", "),
         if enabled.is_empty() {
             "none".to_owned()
@@ -238,6 +240,11 @@ pub fn text(outcome: &Outcome<'_>) -> String {
         },
         if args.without_in_place {
             "; without in-place pairs"
+        } else {
+            ""
+        },
+        if args.without_fusion {
+            "; without fusion"
         } else {
             ""
         },
@@ -453,8 +460,8 @@ fn operator_json(op: &Operator) -> String {
     let kernel = op.kernel.as_ref().ok();
     format!(
         "{{\"index\": {}, \"opcode\": {}, \"name\": {}, \"custom\": {}, \"version\": {}, \
-         \"subgraph\": {}, \"composite\": {}, \"inputs\": {}, \"outputs\": {}, \
-         \"kernel\": {}, \"backend\": {}, \"persistent_bytes\": {}, \"scratch_bytes\": {}, \
+         \"subgraph\": {}, \"composite\": {}, \"fused_composite\": {}, \"inputs\": {}, \
+         \"outputs\": {}, \"kernel\": {}, \"backend\": {}, \"persistent_bytes\": {}, \"scratch_bytes\": {}, \
          \"error\": {}}}",
         op.index,
         op.opcode,
@@ -463,6 +470,7 @@ fn operator_json(op: &Operator) -> String {
         op.version,
         op.subgraph,
         option(op.composite.as_deref().map(string)),
+        option(op.fused_composite.as_deref().map(string)),
         array(op.inputs.iter().map(slot_json)),
         array(op.outputs.iter().map(slot_json)),
         option(kernel.map(|kernel| string(kernel.name))),
@@ -570,6 +578,7 @@ pub fn json(outcome: &Outcome<'_>) -> String {
         false,
     );
     field("without_in_place", args.without_in_place.to_string(), false);
+    field("without_fusion", args.without_fusion.to_string(), false);
     field("pointer_bits", usize::BITS.to_string(), false);
     field("passes", outcome.passes().to_string(), false);
     field("runs", outcome.runs().to_string(), false);

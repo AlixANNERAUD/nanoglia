@@ -321,8 +321,9 @@ or, for a composite that loading fuses, one operator with a fused kernel
 ([Fused composites](supported-operators.md#fused-composites)). A fused
 composite counts as one operator, and its decomposition adds no tensor
 and no instance. The sizes of such a model thus depend on the backends
-and features of the registry, and on `LoadOptions::without_fusion()`.
-Each call of a decomposition is an instance with tensors of its own, so
+and features of the registry, and on `LoadOptions::without_fusion()` (in C,
+`forbid_fusion` in `nanoglia_load_options`; `nanoglia check` has the
+option `--without-fusion`). Each call of a decomposition is an instance with tensors of its own, so
 items 1 to 3 and 7 count the operators and tensors of the inlined graph,
 and items 4 and 5 let an `Observer` find the code and the tensors of each
 operator. A model without composite operator has neither table: its
