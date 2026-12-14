@@ -5,8 +5,8 @@ use core::alloc::Layout;
 use core::ptr::NonNull;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use nanoglia::core::allocator_api2::alloc::{AllocError, Allocator, Global};
-use nanoglia::core::backend::{Backend, EvalCtx, Kernel, KernelPlan};
-use nanoglia::core::{OpDesc, Result};
+use nanoglia::core::backend::{Backend, EvalCtx, FnKernel, Kernel, KernelPlan};
+use nanoglia::core::{Detail, ErrorCode, OpDesc, Result};
 use nanoglia::{Arena, Encoding, Graph, MemoryRequirements, ModelReport, Registry, Target};
 use std::sync::Mutex;
 
@@ -555,4 +555,63 @@ fn the_parameters_are_zeroed_over_the_working_memory() {
         .unwrap();
         assert!(graph.graph_bytes() > 0);
     }
+}
+
+/// How many times `GROWING` planned.
+static GROWING_PLANS: AtomicUsize = AtomicUsize::new(0);
+
+/// A kernel that breaks the contract of `plan`: the first plan, which sizes the graph block, asks
+/// for 16 bytes of parameters, and the next ones ask for more than the whole block.
+static GROWING: FnKernel = FnKernel {
+    name: "test/growing",
+    plan: |_| {
+        let persistent = match GROWING_PLANS.fetch_add(1, Ordering::SeqCst) {
+            0 => 16,
+            _ => 1 << 20,
+        };
+        Ok(KernelPlan::new(persistent, 0))
+    },
+    prepare: |_, _| panic!("prepared past the parameters that the block holds"),
+    eval: |_| Ok(()),
+};
+
+/// A backend that lends `GROWING` for operator 0 and the default kernels for the others.
+struct Growing;
+
+impl Backend for Growing {
+    fn name(&self) -> &'static str {
+        "test"
+    }
+
+    fn select<'s>(&'s self, op: &OpDesc<'_, '_>) -> Option<&'s dyn Kernel> {
+        if op.index == 0 {
+            return Some(&GROWING);
+        }
+        Registry::default()
+            .backends()
+            .iter()
+            .find_map(|backend| backend.select(op))
+    }
+}
+
+// The bytes after the prepared parameters can belong to the working memory, which loading does
+// not zero there: a kernel must not get them, even when the block is long enough.
+#[test]
+fn a_kernel_that_plans_more_parameters_when_it_prepares_is_refused() {
+    let model = mlperf("kws_ref_model");
+    let backends: [&dyn Backend; 1] = [&Growing];
+    let registry = Registry::new(&backends);
+    let error = Graph::load_with(
+        &registry,
+        &[model.bytes()],
+        Encoding::Autodetect,
+        Target::Auto,
+        Global,
+    )
+    .unwrap_err();
+    assert_eq!(
+        (error.code, error.detail),
+        (ErrorCode::Unknown, Detail::None)
+    );
+    assert!(GROWING_PLANS.load(Ordering::SeqCst) > 1);
 }
