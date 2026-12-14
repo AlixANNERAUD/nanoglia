@@ -20,7 +20,8 @@ description: >-
 #
 # Use `timeout-minutes` on the step that uses this action: a composite action cannot set it. The
 # script has its own limit (see tools/install-system-packages.sh), shorter than the 20 minutes of
-# the step, so that the save step still runs.
+# the step: the install step then ends by itself and writes the outputs that the save step reads.
+# A step that GitHub stops writes no output, and nothing is saved.
 runs:
   using: composite
   steps:
@@ -59,7 +60,11 @@ runs:
         status=0
         "$GITHUB_WORKSPACE/tools/install-system-packages.sh" || status=$?
         count=$(find "$APT_ARCHIVES_DIRECTORY" -maxdepth 1 -name '*.deb' | wc -l)
-        echo "In the directory now: $count .deb files, $(du -ch "$APT_ARCHIVES_DIRECTORY"/*.deb | tail -n 1 | cut -f1)"
+        size=0
+        if [ "$count" -gt 0 ]; then
+          size=$(du -ch "$APT_ARCHIVES_DIRECTORY"/*.deb | tail -n 1 | cut -f1)
+        fi
+        echo "In the directory now: $count .deb files, $size"
         echo "files=$count" >> "$GITHUB_OUTPUT"
         echo "status=$status" >> "$GITHUB_OUTPUT"
         exit "$status"

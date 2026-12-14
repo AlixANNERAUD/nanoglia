@@ -14,7 +14,8 @@
 # 3. The script ends by itself after TIME_LIMIT_SECONDS (default 1020), counted from its start.
 #    The installation stops, but apt has moved each complete download to the directory of item 2.
 #    The caller can save these files, so that the next run goes on from them. The limit is below
-#    the 20 minutes of the CI step, which leaves time for the save. Each wait of `apt-get update`
+#    the 20 minutes of the CI step: the script ends before GitHub stops the step, so the step
+#    still writes the outputs that the save step reads. Each wait of `apt-get update`
 #    counts in the limit, and the installation always gets at least 60 s.
 #
 # Usage: [APT_ARCHIVES_DIRECTORY=<directory>] [TIME_LIMIT_SECONDS=<seconds>] \
