@@ -1,0 +1,68 @@
+{
+  "model": "testdata/ops/composite_sdpa_prefill_f32/model.tflite",
+  "inputs": [
+    {
+      "name": "query",
+      "dtype": "float32",
+      "shape": [
+        1,
+        4,
+        4,
+        13
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    },
+    {
+      "name": "key_0",
+      "dtype": "float32",
+      "shape": [
+        1,
+        11,
+        2,
+        13
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    },
+    {
+      "name": "value_0",
+      "dtype": "float32",
+      "shape": [
+        1,
+        11,
+        2,
+        13
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    },
+    {
+      "name": "mask",
+      "dtype": "float32",
+      "shape": [
+        1,
+        1,
+        4,
+        11
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    }
+  ],
+  "outputs": [
+    {
+      "name": "output",
+      "dtype": "float32",
+      "shape": [
+        1,
+        4,
+        4,
+        13
+      ],
+      "scale": 0.0,
+      "zero_point": 0
+    }
+  ],
+  "tolerance": 0
+}

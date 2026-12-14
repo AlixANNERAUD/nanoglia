@@ -215,14 +215,44 @@ library's `sinf` and `cosf`; nanoglia ports glibc 2.41's. `sin_f32` and `cos_f32
 values, multiples of pi / 2, and values around 120). `sin_large_f32` and `cos_large_f32` take values
 of random sign whose magnitude goes from 1 to 1e38, with the largest `float32`.
 
-`STABLEHLO_COMPOSITE` has one case, `composite_rms_norm_f32`: two calls of one
-`odml.rms_norm` decomposition (`MUL`, `MEAN`, `ADD`, `RSQRT`, `MUL`, `MUL` over
-the last axis), whose weight is a constant of the entry subgraph. LiteRT runs
-the decomposition subgraph for each call; nanoglia inlines it at load. The
-model has a signature `serving_default` for its entry subgraph, as the
-converters write it: nanoglia loads a model of several subgraphs only through
-a signature. LiteRT refuses a composite operator without
-`composite_attributes`, so the oracle writes an empty FlexBuffers map.
+`STABLEHLO_COMPOSITE` has four cases. LiteRT runs the decomposition subgraph for
+each call; nanoglia inlines it at load. Each model has a signature
+`serving_default` for its entry subgraph, as the converters write it: nanoglia
+loads a model of several subgraphs only through a signature. LiteRT refuses a
+composite operator without `composite_attributes`; its reference kernel does not
+read them.
+
+- `composite_rms_norm_f32`: two calls of one `odml.rms_norm` decomposition
+  (`MUL`, `MEAN`, `ADD`, `RSQRT`, `MUL`, `MUL` over the last axis), whose weight
+  is a constant of the entry subgraph. The oracle writes the attribute
+  `epsilon`.
+- `composite_sdpa_decode_gqa_f32`, `composite_sdpa_prefill_f32` and
+  `composite_sdpa_all_masked_f32`: `odml.scaled_dot_product_attention`
+  composites with the decomposition that litert-torch writes (19 operators:
+  `TRANSPOSE`, `RESHAPE` and `BROADCAST_TO` for the repetition of the key and
+  value heads, `MUL` of the query and of the key by `sqrt(scale)`, `TRANSPOSE`,
+  `BATCH_MATMUL`, `ADD` of the mask, `SOFTMAX`, `BATCH_MATMUL`, `RESHAPE`). The
+  oracle writes the attribute `scale`, `1 / sqrt(head size)` as a float32. The
+  query is `[1, query length, heads, head size]`, the key and the value are
+  `[1, 11, 2, head size]`, the mask is `[1, 1, query length, 11]` and is added
+  to the scores `[heads, query length, 11]`. Four query heads share two key and
+  value heads. The key length 11 is not a multiple of 8.
+  - Decode (query length 1, head size 8): two calls that share one decomposition
+    subgraph and one mask, each with its own key and value. The mask hides the
+    keys 8 to 10 and the key 3 (`-inf`), and gives the keys 1 and 6 a bias of
+    -0.75.
+  - Prefill (query length 4, head size 13): one call, a mask that lets each query
+    see one more key than the previous one, with the same hidden key and biases.
+    The model has two `TRANSPOSE` operators that the decode decomposition does
+    not have (the query before its `MUL`, the output after the last `RESHAPE`).
+    With one query, the converter writes `RESHAPE` instead. No export of a
+    prefill decomposition was available, so these two operators come from the
+    source of litert-torch, not from an observed model
+    (`sdpa_decomposition` in `tools/oracle/generate.py`).
+  - All masked (decode, head size 8): every key is masked with `-inf`. LiteRT's
+    `ADD` clamps `-inf` to the lowest float32, so `SOFTMAX` sees equal scores and
+    the output is the mean of the values over the keys, not NaN. The oracle
+    checks this.
 
 Not covered: int8 `CONCATENATION` with different input and output
 quantization, which the reference kernel rejects (as TensorFlow Lite Micro does).
