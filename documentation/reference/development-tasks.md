@@ -29,7 +29,22 @@ at once.
 The C cross compilers come from Debian/Ubuntu packages declared in
 `[bootstrap.packages]`: `gcc-arm-none-eabi`, `libnewlib-arm-none-eabi`,
 `gcc-riscv64-unknown-elf`, `picolibc-riscv64-unknown-elf` (`test-emulated` also uses `arm-none-eabi-objdump`, from `gcc-arm-none-eabi`). Install them
-with `mise bootstrap packages apply`. `mise.toml` sets `CC_<target>`,
+with `mise bootstrap packages apply`. CI uses the action
+`.github/actions/install-system-packages`, because the Ubuntu mirror of the GitHub runners is
+sometimes slow. The action restores a cache of the downloaded `.deb` files (about 745 MB). Its key
+has the runner image version and a hash of `[bootstrap.packages]`. It runs
+`tools/install-system-packages.sh`, which makes apt keep and read the files in the cache directory
+(`Dir::Cache::Archives`), gives `apt-get update` 300 s for each try and three tries, and then runs
+the same `mise bootstrap packages apply`. The script ends after 1020 s (`TIME_LIMIT_SECONDS`), and
+each job step that uses the action has a limit of 20 minutes. After a success, the action saves
+the cache with the exact key. After a failure or the time limit, it saves the files that apt
+already downloaded under a key with `partial`, and the next run goes on from them. The command
+`apt-get update` runs also after a cache hit, because the package lists of the runner image do not
+match the cached files. Jobs that start at the same time, before any job saves the cache, all download
+the packages. The cache of the repository holds 10 GB at most, and GitHub deletes the entries that
+nobody used for the longest time first. A push to `main` saves more than 10 GB of build caches
+(`jdx/mr-boxington-action`), which deletes older entries, the `.deb` files included. The next run
+then downloads the packages again and saves them again. `mise.toml` sets `CC_<target>`,
 `AR_<target>` and `CFLAGS_<target>` for `thumbv6m-none-eabi`,
 `thumbv7em-none-eabihf` and `riscv32imc-unknown-none-elf`; only the C
 headers of newlib and picolibc are used, nothing links a C library.

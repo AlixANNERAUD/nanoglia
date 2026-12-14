@@ -130,7 +130,10 @@ jobs:
       - uses: jdx/mise-action@v5
       # C toolchains declared in `[bootstrap.packages]` of mise.toml.
       - name: Install system packages
-        run: sudo apt-get update && mise bootstrap packages apply --yes
+        uses: ./.github/actions/install-system-packages
+        # The action restores and saves a cache of the .deb files, and limits `apt-get update`; this
+        # time limit bounds all of it.
+        timeout-minutes: 20
       - uses: jdx/mr-boxington-action@v1
         with:
           cache-key-suffix: cross-${{ matrix.task }}
@@ -148,7 +151,10 @@ jobs:
       - uses: jdx/mise-action@v5
       # C toolchains declared in `[bootstrap.packages]` of mise.toml, for the Cortex-M4F builds.
       - name: Install system packages
-        run: sudo apt-get update && mise bootstrap packages apply --yes
+        uses: ./.github/actions/install-system-packages
+        # The action restores and saves a cache of the .deb files, and limits `apt-get update`; this
+        # time limit bounds all of it.
+        timeout-minutes: 20
       - uses: jdx/mr-boxington-action@v1
         with:
           cache-key-suffix: op-features
@@ -168,7 +174,10 @@ jobs:
       # The C toolchains of `[bootstrap.packages]`: CMSIS-NN, and arm-none-eabi-objdump to find the
       # DSP instructions whose execution the run checks.
       - name: Install system packages
-        run: sudo apt-get update && mise bootstrap packages apply --yes
+        uses: ./.github/actions/install-system-packages
+        # The action restores and saves a cache of the .deb files, and limits `apt-get update`; this
+        # time limit bounds all of it.
+        timeout-minutes: 20
       - uses: jdx/mr-boxington-action@v1
         with:
           cache-key-suffix: emulated
@@ -188,7 +197,10 @@ jobs:
       - uses: jdx/mise-action@v5
       # The C toolchain of `[bootstrap.packages]`, for CMSIS-NN and arm-none-eabi-size.
       - name: Install system packages
-        run: sudo apt-get update && mise bootstrap packages apply --yes
+        uses: ./.github/actions/install-system-packages
+        # The action restores and saves a cache of the .deb files, and limits `apt-get update`; this
+        # time limit bounds all of it.
+        timeout-minutes: 20
       - uses: jdx/mr-boxington-action@v1
         with:
           cache-key-suffix: hardware
@@ -246,7 +258,10 @@ jobs:
           submodules: recursive
       - uses: jdx/mise-action@v5
       - name: Install system packages
-        run: sudo apt-get update && mise bootstrap packages apply --yes
+        uses: ./.github/actions/install-system-packages
+        # The action restores and saves a cache of the .deb files, and limits `apt-get update`; this
+        # time limit bounds all of it.
+        timeout-minutes: 20
       - uses: jdx/mr-boxington-action@v1
         with:
           cache-key-suffix: msrv
