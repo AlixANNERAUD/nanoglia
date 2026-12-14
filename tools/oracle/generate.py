@@ -2356,26 +2356,32 @@ def sdpa_decomposition(b: ModelBuilder, q_len, heads, kv_heads, kv_len, head_siz
     (grouped-query attention); a query of `heads` heads attends the key and the value over
     `kv_len` positions.
 
-    The operators, their order, their operands, their options and their constants are those of
-    the two decompositions in `testdata/language-model/model.tflite` (litert-torch 0.11, query
-    length 1; read with `nanoglia check --states auto` and the flatbuffer schema): the key and
-    value get a TRANSPOSE `[0, 2, 1, 3]`, a RESHAPE to `[1, kv_heads, 1, kv_len, head_size]`
-    and a BROADCAST_TO to `[1, kv_heads, groups, kv_len, head_size]`; q and k are multiplied
-    by the scalar constant `sqrt(scale)`, in that order and with that operand order; k gets a
-    TRANSPOSE `[0, 1, 3, 2]`; q, k and v are reshaped to three dimensions for BATCH_MATMUL; the
-    scores `[heads, q_len, kv_len]` plus the mask make four dimensions; SOFTMAX; BATCH_MATMUL;
-    RESHAPE. Constants are shared as there: one permutation, one shape for the key and the
-    value.
+    The operators, their order, their operands, their options, their constants and the order of
+    their tensors are those of two decompositions that litert-torch 0.10.0 wrote (the version
+    that `tools/llm-export` pins), on x86_64 Linux:
 
-    For `q_len > 1` the decomposition differs from the model in two operators, derived from
-    the source of litert-torch 0.11 (`scaled_dot_product_attention_with_hlfb`: `q.transpose(1,
-    2)` first and `y.transpose(1, 2)` last). With one query the converter turns these two
-    TRANSPOSE operators into RESHAPE operators, which is what the model has. With more queries
-    they stay: a TRANSPOSE `[0, 2, 1, 3]` of the query before its MUL, and a TRANSPOSE `[0, 2,
-    1, 3]` of the output of the second BATCH_MATMUL after its RESHAPE to `[1, heads, q_len,
-    head_size]`. No export of such a decomposition was available (litert-torch has no wheel for
-    every machine): the order of the operators around the two TRANSPOSE operators follows the
-    source, not an observed model.
+    - Decode (query length 1): 19 operators, the decomposition of subgraph 2 of
+      `testdata/language-model/model.tflite` (read with `nanoglia check --states auto` and the
+      flatbuffer schema). The key and value get a TRANSPOSE `[0, 2, 1, 3]`, a RESHAPE to `[1,
+      kv_heads, 1, kv_len, head_size]` and a BROADCAST_TO to `[1, kv_heads, groups, kv_len,
+      head_size]`; q and k are multiplied by the scalar constant `sqrt(scale)` (tensor first,
+      constant second); k gets a TRANSPOSE `[0, 1, 3, 2]`; q, k and v are reshaped to three
+      dimensions for BATCH_MATMUL; the scores `[heads, q_len, kv_len]` plus the mask make four
+      dimensions; SOFTMAX; BATCH_MATMUL; RESHAPE. With one query the converter writes no TRANSPOSE
+      of the query and none of the output.
+    - Prefill (query length 5, 4 heads, 2 key/value heads, head size 8, key length 32, the
+      configuration of `testdata/language-model` plus `prefill_seq_len=[5]`): 21 operators, read
+      from an export that is not committed. The order of the 19 operators above changes in two
+      places. The query gets a MUL by `sqrt(scale)` and then a TRANSPOSE `[0, 2, 1, 3]` to `[1,
+      heads, q_len, head_size]` (the MUL comes first), before the MUL of the key. The RESHAPE
+      that ends the decode decomposition gives `[1, heads, q_len, head_size]` and is followed by
+      a TRANSPOSE `[0, 2, 1, 3]` of the output.
+
+    Constants are shared as in both exports: one permutation `[0, 2, 1, 3]` for the key, the
+    value, the query and the output, one shape for the key and the value, and one scalar for
+    the two MUL operators. Each call of the composite in a converted model has a subgraph of its
+    own; `sdpa_case` with `calls=2` shares one subgraph between two calls instead, which is a
+    valid graph that covers the sharing of a subgraph.
     """
     index = b.add_subgraph("odml.scaled_dot_product_attention.impl")
     groups = heads // kv_heads
@@ -2388,24 +2394,31 @@ def sdpa_decomposition(b: ModelBuilder, q_len, heads, kv_heads, kv_len, head_siz
     def constant(name, values):
         return b.add_tensor(name, np.int32, [len(values)], data=np.array(values, np.int32))
 
-    # sqrt(scale) in float32, as litert-torch writes it: scale is a float32 attribute.
+    # The constants are created in the order of the two exports. The prefill export has the
+    # permutation first; the decode export has it after the shapes.
+    heads_first = constant("perm_heads_first", [0, 2, 1, 3]) if prefill else None
+    # sqrt(scale) in float32: the value of the constant in the model of `testdata/language-model`
+    # (bytes `f0 37 18 3f` for head size 8). For another head size it is computed here as the
+    # float32 square root of the float32 scale.
     root_scale = np.float32(np.sqrt(sdpa_scale(head_size)))
     scale = b.add_tensor("sqrt_scale", np.float32, [], data=np.array(root_scale, np.float32))
-    swap_axes = constant("perm_swap_axes", [0, 1, 3, 2])
-    heads_first = constant("perm_heads_first", [0, 2, 1, 3])
-    grouped_shape = constant("grouped_shape", [1, kv_heads, 1, kv_len, head_size])
-    repeated_shape = constant("repeated_shape", [1, kv_heads, groups, kv_len, head_size])
-    wide_shape = constant("wide_shape", [1, heads, kv_len, head_size])
-    q_batch_shape = constant("q_batch_shape", [heads, q_len, head_size])
-    k_batch_shape = constant("k_batch_shape", [heads, head_size, kv_len])
-    v_batch_shape = constant("v_batch_shape", [heads, kv_len, head_size])
-    scores_shape = constant("scores_shape", [heads, q_len, kv_len])
     context_shape = constant(
         "context_shape", [1, heads, q_len, head_size] if prefill else [1, q_len, heads, head_size])
+    v_batch_shape = constant("v_batch_shape", [heads, kv_len, head_size])
+    scores_shape = constant("scores_shape", [heads, q_len, kv_len])
+    k_batch_shape = constant("k_batch_shape", [heads, head_size, kv_len])
+    q_batch_shape = constant("q_batch_shape", [heads, q_len, head_size])
+    swap_axes = constant("perm_swap_axes", [0, 1, 3, 2])
+    wide_shape = constant("wide_shape", [1, heads, kv_len, head_size])
+    grouped_shape = constant("grouped_shape", [1, kv_heads, 1, kv_len, head_size])
+    if not prefill:
+        heads_first = constant("perm_heads_first", [0, 2, 1, 3])
+    repeated_shape = constant("repeated_shape", [1, kv_heads, groups, kv_len, head_size])
 
     def act(name, shape):
         return add_act(b, name, FLOAT, shape)
 
+    query_shape = [1, q_len, heads, head_size]
     k_heads_first = act("k_heads_first", [1, kv_heads, kv_len, head_size])
     v_heads_first = act("v_heads_first", [1, kv_heads, kv_len, head_size])
     k_grouped = act("k_grouped", [1, kv_heads, 1, kv_len, head_size])
@@ -2413,8 +2426,8 @@ def sdpa_decomposition(b: ModelBuilder, q_len, heads, kv_heads, kv_len, head_siz
     k_wide = act("k_wide", [1, heads, kv_len, head_size])
     v_grouped = act("v_grouped", [1, kv_heads, 1, kv_len, head_size])
     v_repeated = act("v_repeated", [1, kv_heads, groups, kv_len, head_size])
-    q_scaled = act("q_scaled", [1, heads, q_len, head_size] if prefill
-                   else [1, q_len, heads, head_size])
+    q_scaled = act("q_scaled", query_shape)
+    q_heads_first = act("q_heads_first", [1, heads, q_len, head_size]) if prefill else None
     k_scaled = act("k_scaled", [1, heads, kv_len, head_size])
     k_transposed = act("k_transposed", [1, heads, head_size, kv_len])
     q_batch = act("q_batch", [heads, q_len, head_size])
@@ -2425,8 +2438,8 @@ def sdpa_decomposition(b: ModelBuilder, q_len, heads, kv_heads, kv_len, head_siz
     probabilities_batch = act("probabilities_batch", [heads, q_len, kv_len])
     v_batch = act("v_batch", [heads, kv_len, head_size])
     context = act("context", [heads, q_len, head_size])
-    out = act("output", [1, q_len, heads, head_size])
-    context_wide = act("context_heads_first", [1, heads, q_len, head_size]) if prefill else out
+    context_wide = act("context_heads_first", [1, heads, q_len, head_size]) if prefill else None
+    out = act("output", query_shape)
 
     def transpose(x, perm, y):
         b.add_operator(Op.TRANSPOSE, [x, perm], [y])
@@ -2444,15 +2457,13 @@ def sdpa_decomposition(b: ModelBuilder, q_len, heads, kv_heads, kv_len, head_siz
     reshape(k_repeated, wide_shape, k_wide)
     reshape(v_heads_first, grouped_shape, v_grouped)
     broadcast(v_grouped, repeated_shape, v_repeated)
+    b.add_operator(Op.MUL, [q, scale], [q_scaled], schema.MulOptionsT())
     if prefill:
-        q_heads_first = act("q_heads_first", [1, heads, q_len, head_size])
-        transpose(q, heads_first, q_heads_first)
-        b.add_operator(Op.MUL, [q_heads_first, scale], [q_scaled], schema.MulOptionsT())
-    else:
-        b.add_operator(Op.MUL, [q, scale], [q_scaled], schema.MulOptionsT())
+        transpose(q_scaled, heads_first, q_heads_first)
+    q_matrix = q_heads_first if prefill else q_scaled
     b.add_operator(Op.MUL, [k_wide, scale], [k_scaled], schema.MulOptionsT())
     transpose(k_scaled, swap_axes, k_transposed)
-    reshape(q_scaled, q_batch_shape, q_batch)
+    reshape(q_matrix, q_batch_shape, q_batch)
     reshape(k_transposed, k_batch_shape, k_batch)
     b.add_operator(Op.BATCH_MATMUL, [q_batch, k_batch], [scores], schema.BatchMatMulOptionsT())
     b.add_operator(Op.ADD, [scores, mask], [masked], schema.AddOptionsT())
@@ -2461,9 +2472,11 @@ def sdpa_decomposition(b: ModelBuilder, q_len, heads, kv_heads, kv_len, head_siz
     reshape(v_repeated, v_batch_shape, v_batch)
     b.add_operator(Op.BATCH_MATMUL, [probabilities_batch, v_batch], [context],
                    schema.BatchMatMulOptionsT())
-    reshape(context, context_shape, context_wide)
     if prefill:
+        reshape(context, context_shape, context_wide)
         transpose(context_wide, heads_first, out)
+    else:
+        reshape(context, context_shape, out)
     b.set_io([q, k, v, mask], [out])
     return index
 
@@ -2489,8 +2502,11 @@ def sdpa_mask(q_len, kv_len, visible):
 def sdpa_case(name, q_len, heads, kv_heads, kv_len, head_size, mask, calls=1):
     """A model of `calls` chained `odml.scaled_dot_product_attention` composites that share
     one decomposition subgraph and one mask. Each call has its own key and value inputs and
-    takes the output of the previous call as its query. Compared bit for bit: nanoglia runs
-    the same float32 kernels in the same order."""
+    takes the output of the previous call as its query. litert-torch writes one decomposition
+    subgraph for each call; with `calls > 1` the case covers the sharing of a subgraph by
+    several calls. The composite has `version` 0 and the attribute `scale`, as litert-torch
+    writes them. Compared bit for bit: nanoglia runs the same float32 kernels in the same
+    order."""
     rng = rng_for(name)
     b = ModelBuilder()
     q = add_act(b, "query", FLOAT, [1, q_len, heads, head_size])
@@ -2499,7 +2515,7 @@ def sdpa_case(name, q_len, heads, kv_heads, kv_len, head_size, mask, calls=1):
               for i in range(calls)]
     m = add_act(b, "mask", FLOAT, [1, 1, q_len, kv_len])
     options = composite_options("odml.scaled_dot_product_attention", 1,
-                                {"scale": float(sdpa_scale(head_size))})
+                                {"scale": float(sdpa_scale(head_size))}, version=0)
     x = q
     for i, (k, v) in enumerate(caches):
         y = add_act(b, f"attention_{i}" if i < calls - 1 else "output", FLOAT,
@@ -2517,17 +2533,19 @@ def sdpa_case(name, q_len, heads, kv_heads, kv_len, head_size, mask, calls=1):
 
 
 def sdpa_cases():
-    """`odml.scaled_dot_product_attention` composites, with the decomposition litert-torch
-    writes (see `sdpa_decomposition`). Key length 11 is not a multiple of 8: the remainder loops
-    of a kernel run."""
-    # Decode: one query of 4 heads over a key and a value of 2 heads, two calls of one
-    # decomposition. The mask hides the positions not yet written and a position before them.
+    """`odml.scaled_dot_product_attention` composites, with the decompositions litert-torch
+    0.10.0 writes (see `sdpa_decomposition`): 19 operators for decode, 21 for prefill. Key
+    length 11 is not a multiple of 8: the remainder loops of a kernel run."""
+    # Decode: one query of 4 heads over a key and a value of 2 heads, two calls that share one
+    # decomposition subgraph. The mask hides the positions not yet written and a position
+    # before them.
     sdpa_case("composite_sdpa_decode_gqa_f32", 1, 4, 2, 11, 8,
               lambda: sdpa_mask(1, 11, 8), calls=2)
-    # Prefill: four queries of a head size that is not a multiple of 8; the first sees 8 keys, each
-    # next one more.
-    sdpa_case("composite_sdpa_prefill_f32", 4, 4, 2, 11, 13,
-              lambda: sdpa_mask(4, 11, 8))
+    # Prefill: five queries (a length that is neither the 4 heads nor the 2 key and value heads)
+    # and a head size that is not a multiple of 8; the first sees 7 keys, each next one more,
+    # and the last sees all 11.
+    sdpa_case("composite_sdpa_prefill_f32", 5, 4, 2, 11, 13,
+              lambda: sdpa_mask(5, 11, 7))
     # Decode with every key masked. LiteRT clamps -inf to the lowest float32 in ADD, so
     # SOFTMAX sees equal scores: the row is uniform, the output the mean of the values, not NaN.
     model, inputs = sdpa_case("composite_sdpa_all_masked_f32", 1, 4, 2, 11, 8,

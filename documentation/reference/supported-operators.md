@@ -79,11 +79,19 @@ the subgraph when it loads the model, recursively, and runs them with
 the kernels of the table below. The result is the same as LiteRT's: the
 same operators in the same order. No kernel is selected by the name of
 the composite, and the attributes of the operator are not read (the
-reference kernel does not read them either). The golden cases
-`composite_rms_norm_f32` and `composite_sdpa_decode_gqa_f32`,
-`composite_sdpa_prefill_f32` and `composite_sdpa_all_masked_f32` pin this
-result against LiteRT, with the decompositions that litert-torch writes
-([Test data](../../testdata/README.md)).
+reference kernel does not read them either). These golden cases pin this
+result against LiteRT ([Test data](../../testdata/README.md)):
+
+- `composite_rms_norm_f32`;
+- `composite_sdpa_decode_gqa_f32`;
+- `composite_sdpa_prefill_f32`;
+- `composite_sdpa_all_masked_f32`.
+
+The three `odml.scaled_dot_product_attention` cases use the decompositions
+that litert-torch 0.10.0 writes. The decode decomposition (19 operators) is
+the one in `testdata/language-model`. The prefill decomposition (21
+operators) is observed in an export of the same configuration with a prefill
+length of 5, which is not committed.
 
 Each call is a separate instance: the tensors of the decomposition get
 new indices in the graph, after those of the entry subgraph (the memory

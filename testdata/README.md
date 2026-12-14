@@ -228,31 +228,43 @@ read them.
   `epsilon`.
 - `composite_sdpa_decode_gqa_f32`, `composite_sdpa_prefill_f32` and
   `composite_sdpa_all_masked_f32`: `odml.scaled_dot_product_attention`
-  composites with the decomposition that litert-torch writes (19 operators:
-  `TRANSPOSE`, `RESHAPE` and `BROADCAST_TO` for the repetition of the key and
-  value heads, `MUL` of the query and of the key by `sqrt(scale)`, `TRANSPOSE`,
-  `BATCH_MATMUL`, `ADD` of the mask, `SOFTMAX`, `BATCH_MATMUL`, `RESHAPE`). The
-  oracle writes the attribute `scale`, `1 / sqrt(head size)` as a float32. The
-  query is `[1, query length, heads, head size]`, the key and the value are
-  `[1, 11, 2, head size]`, the mask is `[1, 1, query length, 11]` and is added
-  to the scores `[heads, query length, 11]`. Four query heads share two key and
-  value heads. The key length 11 is not a multiple of 8.
-  - Decode (query length 1, head size 8): two calls that share one decomposition
-    subgraph and one mask, each with its own key and value. The mask hides the
-    keys 8 to 10 and the key 3 (`-inf`), and gives the keys 1 and 6 a bias of
-    -0.75.
-  - Prefill (query length 4, head size 13): one call, a mask that lets each query
-    see one more key than the previous one, with the same hidden key and biases.
-    The model has two `TRANSPOSE` operators that the decode decomposition does
-    not have (the query before its `MUL`, the output after the last `RESHAPE`).
-    With one query, the converter writes `RESHAPE` instead. No export of a
-    prefill decomposition was available, so these two operators come from the
-    source of litert-torch, not from an observed model
+  composites. The composite has `version` 0 and the attribute `scale`, `1 / sqrt(head size)`
+  as a float32, as litert-torch 0.10.0 (the version that `tools/llm-export` pins) writes them.
+  The oracle writes the decompositions that litert-torch 0.10.0 wrote in the two exports
+  below, made on x86_64 Linux; the constant `sqrt(scale)` is the float32 square root of the float32 scale
+  (`f037183f` for head size 8, the bytes in `testdata/language-model`; the oracle computes
+  it for head size 13). A matcher reads this constant from the model, not from the attribute.
+  - The decode decomposition has 19 operators: `TRANSPOSE`, `RESHAPE` and `BROADCAST_TO`
+    for the repetition of the key and value heads, `MUL` of the query and of the key by
+    `sqrt(scale)`, `TRANSPOSE` of the key, `RESHAPE` of the query and of the key,
+    `BATCH_MATMUL`, `ADD` of the mask, `SOFTMAX`, `RESHAPE`, `RESHAPE`, `BATCH_MATMUL`,
+    `RESHAPE`. It is observed in `testdata/language-model` (subgraph 2).
+  - The prefill decomposition has 21 operators. It is observed in an export with
+    litert-torch 0.10.0 of the configuration of `testdata/language-model` with a prefill
+    length of 5. That model is not committed. Two operators are added to the decode
+    decomposition: a `TRANSPOSE` `[0, 2, 1, 3]` of the query, after its `MUL` and before the
+    `MUL` of the key, and a `TRANSPOSE` `[0, 2, 1, 3]` of the output, after the last
+    `RESHAPE`. The last `RESHAPE` gives `[1, heads, query length, head size]`.
+  - The oracle writes the operators, their operands, their options, their constants and
+    the order of the tensors of these observed decompositions
     (`sdpa_decomposition` in `tools/oracle/generate.py`).
-  - All masked (decode, head size 8): every key is masked with `-inf`. LiteRT's
-    `ADD` clamps `-inf` to the lowest float32, so `SOFTMAX` sees equal scores and
-    the output is the mean of the values over the keys, not NaN. The oracle
-    checks this.
+  - The query is `[1, query length, heads, head size]`, the key and the value are
+    `[1, 11, 2, head size]`, the mask is `[1, 1, query length, 11]` and is added to the
+    scores `[heads, query length, 11]`. Four query heads share two key and value heads. The
+    key length 11 is not a multiple of 8.
+  - `composite_sdpa_decode_gqa_f32` (query length 1, head size 8, decode decomposition): two
+    calls that share one decomposition subgraph and one mask, each with its own key and
+    value. The case covers the sharing of a subgraph by two calls. The converter writes one
+    decomposition subgraph for each call; `testdata/language-model` covers that. The mask
+    hides the keys 8 to 10 and the key 3 (`-inf`), and gives the keys 1 and 6 a bias of
+    -0.75.
+  - `composite_sdpa_prefill_f32` (query length 5, head size 13, prefill decomposition): one
+    call, a mask that lets each query see one more key than the previous one (the first sees
+    7 keys, the last sees 11), with the same hidden key and biases.
+  - `composite_sdpa_all_masked_f32` (query length 1, head size 8, decode decomposition):
+    every key is masked with `-inf`. LiteRT's `ADD` clamps `-inf` to the lowest float32, so
+    `SOFTMAX` sees equal scores and the output is the mean of the values over the keys, not
+    NaN. The oracle checks this.
 
 Not covered: int8 `CONCATENATION` with different input and output
 quantization, which the reference kernel rejects (as TensorFlow Lite Micro does).
