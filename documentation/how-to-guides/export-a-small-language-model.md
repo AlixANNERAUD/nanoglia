@@ -40,7 +40,11 @@ properties:
 - The normalizations and the attention are `STABLEHLO_COMPOSITE`
   operators (`odml.rms_norm`, `odml.scaled_dot_product_attention`).
   nanoglia replaces each one by the operators of its decomposition
-  when it loads the model.
+  when it loads the model, except an attention that it fuses: with the
+  features `op-stablehlo-composite` and `float`, it runs with the
+  kernel `rust/attention_f32`
+  ([Fused composites](../reference/supported-operators.md#fused-composites)),
+  which needs less memory.
 
 The inputs and outputs of `decode` are:
 
@@ -148,7 +152,7 @@ The row of stories260K comes from an x86_64 Linux computer on
 | Model | Model file | Graph block | Execution context | One arena for both |
 | --- | --- | --- | --- | --- |
 | stories260K, 5 layers, cache of 128 | 506768 | 77280 | 279776 | 357071 |
-| `testdata/language-model`, 2 layers, cache of 32 | 130792 | 24880 | 21008 | 45903 |
+| `testdata/language-model`, 2 layers, cache of 32 | 130792 | 20592 | 9936 | 30543 |
 
 The row of `testdata/language-model` comes from `nanoglia check` on an
 aarch64 Linux computer on 2026-12-13, with the tree of commit `5d40c8c`, with the kernels of `DYNAMIC_UPDATE_SLICE`, `RESHAPE`, `SQUEEZE`
@@ -158,15 +162,19 @@ that change the execution context took 23024 bytes and one arena 53039
 bytes. The graph block and the arena of this row were run again on
 2026-12-14, on the same computer, with the change that made the planner's
 working memory share its bytes with the prepared parameters (on top of commit
-`3b1405e`): the graph block went from 30000 to 24880 bytes. The row of
+`3b1405e`): the graph block went from 30000 to 24880 bytes. The row was
+run again on 2026-12-14, on the same computer, with the change that fuses
+the two attention composites (on top of commit `acbd6b8`): the graph
+block went from 24880 to 20592 bytes, the execution context from 21008
+to 9936 bytes and one arena from 45903 to 30543 bytes. The row of
 stories260K comes from a build before these changes and has not been
 measured again. With the four caches
 declared as states (`nanoglia check testdata/language-model/model.tflite
---states auto`, on the same computer on 2026-12-13, on top of commit
-`49a287d` with the change that added `--states`), the execution context
-stays at 21008 bytes and the check reports 8192 bytes of states with
-nothing copied after an inference. The graph block grows to 24928 bytes
-(it holds the table of the states; the check of 2026-12-14, on top of commit `3b1405e` with that change) and one arena to 45951. The planner does not merge a
+--states auto`, on the same computer on 2026-12-14, on top of commit
+`acbd6b8` with the fusion), the execution context
+stays at 9936 bytes and the check reports 8192 bytes of states with
+nothing copied after an inference. The graph block grows to 20640 bytes
+(it holds the table of the states) and one arena to 30591. The planner does not merge a
 pinned input, so pinned caches would still be copied by
 `DYNAMIC_UPDATE_SLICE`; the caches of step 4 are states, which the planner
 does merge.
@@ -271,8 +279,8 @@ In a firmware, load into an `Arena` instead of `Global` (see
 [Size the memory](size-memory.md)), and size it with the same options:
 `MemoryRequirements::compute_with_options` with the same states. The
 memory of the caches is in the execution context. For
-`testdata/language-model`, the context takes 21008 bytes with the four
-caches as states in place, the same as without any option, and 29152
+`testdata/language-model`, the context takes 9936 bytes with the four
+caches as states in place, the same as without any option, and 17952
 bytes with the caches pinned
 ([Memory](../reference/memory.md#states) gives the figures, with the
 machine, the date and the commit).
@@ -286,7 +294,7 @@ application retries a step, it can load with `without_in_place()`
 (`LoadOptions::without_in_place`): every state is then in copy mode, the
 model writes the new cache into a buffer of its own, and `compute` copies
 it into the state only when the step succeeds. The context is larger:
-29280 bytes for `testdata/language-model`, and the end of each step
+17952 bytes for `testdata/language-model`, and the end of each step
 copies 8192 bytes ([Memory](../reference/memory.md#states)). From C, set
 `states`, `state_count` and `forbid_in_place` in `nanoglia_load_options`
 ([Use nanoglia from C](use-from-c.md)).

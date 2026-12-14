@@ -59,6 +59,8 @@ def expected_kernel(name: str) -> str | None:
     if not name.startswith("ops/"):
         return None
     case = name.removeprefix("ops/")
+    if case.startswith("composite_sdpa_"):
+        return "rust/attention_f32"
     if case.startswith("fully_connected_hybrid_"):
         return "rust/fully_connected_hybrid"
     if case.startswith("embedding_lookup_hybrid_"):

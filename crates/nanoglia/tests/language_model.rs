@@ -12,6 +12,9 @@
 //! - as pinned inputs: after each step, the test copies only the row that the step wrote from
 //!   each cache output into the cache input, as an application can.
 //!
+//! Loading runs each attention composite with the fused kernel `rust/attention_f32`. The test
+//! runs the states in place once more with every composite inlined (`without_fusion()`).
+//!
 //! The test finds the caches by the names of the inputs and outputs, and the cache length from
 //! the `mask` input: it does not read `model.json`.
 //!
@@ -36,7 +39,12 @@ enum Caches {
     StatesCopied,
     /// Pinned inputs: the application copies the new rows.
     Pinned,
+    /// States in place, and every composite inlined (`without_fusion()`).
+    StatesInlined,
 }
+
+/// The name of the fused attention kernel.
+const ATTENTION: &str = "rust/attention_f32";
 
 fn read_json(path: &Path) -> Value {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -82,6 +90,7 @@ fn options<'o>(caches: Caches, pairs: &'o [StatePair], pinned: &'o [usize]) -> L
         Caches::States => LoadOptions::new().with_states(pairs),
         Caches::StatesCopied => LoadOptions::new().with_states(pairs).without_in_place(),
         Caches::Pinned => LoadOptions::new().with_pinned_inputs(pinned),
+        Caches::StatesInlined => LoadOptions::new().with_states(pairs).without_fusion(),
     }
 }
 
@@ -101,8 +110,19 @@ fn run(caches: Caches) {
         // Every cache is a state, in place unless the test asks for copies.
         assert_eq!(graph.states().count(), pairs.len());
         for state in graph.states() {
-            assert_eq!(state.in_place, caches == Caches::States, "{state:?}");
+            assert_eq!(state.in_place, caches != Caches::StatesCopied, "{state:?}");
         }
+    }
+    let fused = (0..graph.operator_count())
+        .filter(|&i| graph.kernel_name(i) == Some(ATTENTION))
+        .count();
+    if caches == Caches::StatesInlined {
+        assert_eq!(fused, 0);
+    } else if cfg!(all(feature = "op-stablehlo-composite", feature = "float"))
+        && std::env::var_os("NANOGLIA_LANGUAGE_MODEL_DIR").is_none()
+    {
+        // One attention composite in each of the two layers.
+        assert_eq!(fused, 2);
     }
     let input = |name: &str| graph.input_index(name).unwrap();
     let logits_output = graph.output_index("logits").unwrap();
@@ -186,6 +206,11 @@ fn greedy_decoding_with_pinned_caches_matches_litert() {
     run(Caches::Pinned);
 }
 
+#[test]
+fn greedy_decoding_with_the_attention_inlined_matches_litert() {
+    run(Caches::StatesInlined);
+}
+
 /// What `ModelReport` reports for the model under `options`.
 fn breakdown(model: &[u8], options: LoadOptions<'_>) -> MemoryBreakdown {
     ModelReport::check_with_options(
@@ -211,10 +236,11 @@ fn the_caches_as_states_take_no_copy_and_no_more_memory_than_plain_inputs() {
     let pinned: Vec<usize> = pairs.iter().map(|pair| pair.input).collect();
     let memory = |caches| breakdown(model.bytes(), options(caches, &pairs, &pinned));
     let plain = breakdown(model.bytes(), LoadOptions::new());
-    let (in_place, copied, pinned_memory) = (
+    let (in_place, copied, pinned_memory, inlined) = (
         memory(Caches::States),
         memory(Caches::StatesCopied),
         memory(Caches::Pinned),
+        memory(Caches::StatesInlined),
     );
     println!("| Options | Context | `state_bytes` | `copied_state_bytes` |");
     for (name, memory) in [
@@ -222,6 +248,7 @@ fn the_caches_as_states_take_no_copy_and_no_more_memory_than_plain_inputs() {
         ("caches pinned", pinned_memory),
         ("caches as states", in_place),
         ("caches as states, without_in_place()", copied),
+        ("caches as states, without_fusion()", inlined),
     ] {
         println!(
             "| {name} | {} | {} | {} |",
@@ -240,4 +267,7 @@ fn the_caches_as_states_take_no_copy_and_no_more_memory_than_plain_inputs() {
     assert!(copied.context_bytes > in_place.context_bytes);
     assert_eq!(pinned_memory.state_bytes, 0);
     assert!(pinned_memory.context_bytes > plain.context_bytes);
+    // The inlined attention holds its temporaries in the context.
+    assert_eq!(inlined.state_bytes, in_place.state_bytes);
+    assert!(inlined.context_bytes > in_place.context_bytes);
 }

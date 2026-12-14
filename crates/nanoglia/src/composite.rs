@@ -6,11 +6,11 @@
 //! the fused kernel come from the constants of the decomposition, not from the attributes of the
 //! composite.
 
-// Only the unit tests use the attention matcher: it is not in `MATCHERS`, and loading does not
-// fuse the attention.
-#[cfg(all(test, feature = "op-stablehlo-composite"))]
+// The attention matcher serves a `float32` kernel only: a build without `float` (an int8
+// firmware) links no matcher.
+#[cfg(all(feature = "op-stablehlo-composite", feature = "float"))]
 mod attention;
-#[cfg(all(test, feature = "op-stablehlo-composite"))]
+#[cfg(all(feature = "op-stablehlo-composite", feature = "float"))]
 mod decomposition;
 
 use nanoglia_core::{BuiltinOp, FusedComposite, OpCode};
@@ -21,8 +21,11 @@ use nanoglia_tflite::SubGraph;
 type Matcher = for<'a, 'm> fn(&'a SubGraph<'m>) -> Option<FusedComposite>;
 
 /// The matchers of this build, tried in order. Each fused operation has the Cargo feature of
-/// its operator: a build without it has no matcher for it.
+/// its operator, and the type features of its kernel: a build without them has no matcher for
+/// it.
 const MATCHERS: &[Matcher] = &[
+    #[cfg(all(feature = "op-stablehlo-composite", feature = "float"))]
+    attention::recognize,
     #[cfg(test)]
     recognize_for_tests,
 ];

@@ -41,8 +41,13 @@ list of features itself.
 A `STABLEHLO_COMPOSITE` operator is not in the list: loading replaces
 it by the operators of its decomposition, and the check shows them in
 its place, as `MUL v1 in odml.rms_norm`. Name the features of these
-operators. A model does not need the feature `op-stablehlo-composite`: it only
-adds fused kernels, which loading does not select.
+operators. A model runs without the feature `op-stablehlo-composite`: it
+adds the fused kernels of some composites
+([Fused composites](../reference/supported-operators.md#fused-composites)).
+With it (and `float`), `nanoglia check` lists an attention composite as
+one `STABLEHLO_COMPOSITE` operator with the kernel `rust/attention_f32`,
+and the operators of its decomposition do not run: their features are
+needed only by the other operators of the model.
 
 ## 2. Name their features
 

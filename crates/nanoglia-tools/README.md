@@ -62,18 +62,18 @@ signature decode (checked): subgraph 0, inputs tokens, input_pos, kv_cache_k_0, 
 checked with: backends cmsis-nn, kernels; features float, int16, all-ops
 [...]
 
-RUNS: 157 of 157 operators have a kernel.
+RUNS: 121 of 121 operators have a kernel.
 
 memory (bytes):
-  graph block            24928  of which prepared kernel parameters 14576
-  execution context      21008  activations 20912 + scratch 96
+  graph block            20640  of which prepared kernel parameters 12720
+  execution context       9936  activations 9776 + scratch 160
   states in context       8192  4 states, all in place, 0 bytes copied after each inference
-  one arena for both     45951  MemoryRequirements::arena_bytes(1)
+  one arena for both     30591  MemoryRequirements::arena_bytes(1)
   model                 130792  borrowed where it is stored, never copied
 [...]
 ```
 
-(The language model of `testdata/language-model`, on a Linux aarch64 computer, 2026-12-13, on top of commit `49a287d` with the change that added the option; the graph block and the arena run again on 2026-12-14, on top of commit `3b1405e` with the change that made the planner's working memory share its bytes with the prepared parameters; the lines cut here and the closing notes are in the guide.) The caches are updated in place: 8192 bytes of states, nothing copied, and the context has the size it has without states. With `--without-in-place`, the context is 29280 bytes and each inference copies 8192 bytes. `ModelReport` gives the bytes of the states, not a mode for each state, so the line says "all in place" or "all copied" only when the two sums decide it.
+(The language model of `testdata/language-model`, on a Linux aarch64 computer, 2026-12-13, on top of commit `49a287d` with the change that added the option; run again on 2026-12-14, on top of commit `acbd6b8` with the change that fuses its two attention composites; the lines cut here and the closing notes are in the guide.) The caches are updated in place: 8192 bytes of states, nothing copied, and the context has the size it has without states. With `--without-in-place`, the context is 17952 bytes and each inference copies 8192 bytes. `ModelReport` gives the bytes of the states, not a mode for each state, so the line says "all in place" or "all copied" only when the two sums decide it.
 
 ## What is checked, and with what
 

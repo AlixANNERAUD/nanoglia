@@ -1,6 +1,7 @@
-//! Composite operators and fused kernels: the two ways to inline every composite operator,
-//! `LoadOptions::without_fusion` and a registry that selects no fused kernel, on the golden cases
-//! of `odml.scaled_dot_product_attention` (`testdata/ops/composite_sdpa_*`).
+//! Composite operators and fused kernels: loading runs each `odml.scaled_dot_product_attention`
+//! composite of the golden cases (`testdata/ops/composite_sdpa_*`) and of the language model
+//! (`testdata/language-model`) with the fused kernel `rust/attention_f32`, and inlines them with
+//! `LoadOptions::without_fusion` or with a registry that selects no fused kernel.
 #![cfg(all(feature = "kernels", feature = "float"))]
 
 use nanoglia::core::allocator_api2::alloc::Global;
@@ -11,12 +12,18 @@ mod common;
 
 use common::{Aligned, InlineOnly, repo_root};
 
-/// The attention cases, and the operators of their decompositions: 19 for one query position,
-/// 21 for several. The decode case calls its decomposition twice.
-const CASES: [(&str, usize); 3] = [
-    ("composite_sdpa_decode_gqa_f32", 2 * 19),
-    ("composite_sdpa_prefill_f32", 21),
-    ("composite_sdpa_all_masked_f32", 19),
+/// The attention cases, their composite operators and the operators of their decompositions: 19
+/// for one query position, 21 for several. The decode case calls its decomposition twice. The
+/// nested case calls it twice in the decomposition of another composite, which is inlined.
+const CASES: [(&str, usize, usize); 8] = [
+    ("composite_sdpa_decode_gqa_f32", 2, 2 * 19),
+    ("composite_sdpa_prefill_f32", 1, 21),
+    ("composite_sdpa_all_masked_f32", 1, 19),
+    ("composite_sdpa_batched_f32", 1, 21),
+    ("composite_sdpa_multi_head_f32", 1, 21),
+    ("composite_sdpa_nested_f32", 2, 2 * 19),
+    ("composite_sdpa_other_constants_f32", 1, 19),
+    ("composite_sdpa_vector_mask_f32", 1, 21),
 ];
 
 /// The name of the fused attention kernel.
@@ -31,13 +38,14 @@ struct Case {
 
 fn case(name: &str) -> Case {
     let dir = repo_root().join("testdata/ops").join(name);
+    let model = Aligned::read(&dir.join("model.tflite"));
     let inputs = (0..)
         .map(|i| dir.join(format!("input_{i}.bin")))
         .take_while(|path| path.exists())
         .map(|path| std::fs::read(path).unwrap())
         .collect();
     Case {
-        model: Aligned::read(&dir.join("model.tflite")),
+        model,
         inputs,
         output: std::fs::read(dir.join("output_0.bin")).unwrap(),
     }
@@ -122,7 +130,7 @@ fn without_fusion_every_composite_is_inlined() {
         (&default, LoadOptions::new().without_fusion()),
         (&inline_only, LoadOptions::new()),
     ];
-    for (name, inlined) in CASES {
+    for (name, _, inlined) in CASES {
         let case = case(name);
         for (registry, options) in ways {
             let graph = load(registry, &case, options);
@@ -132,4 +140,68 @@ fn without_fusion_every_composite_is_inlined() {
             assert_sizes_agree(registry, &case, options, &graph);
         }
     }
+}
+
+#[cfg(feature = "op-stablehlo-composite")]
+#[test]
+fn each_attention_composite_runs_one_fused_kernel() {
+    let registry = Registry::default();
+    for (name, composites, _) in CASES {
+        let case = case(name);
+        let graph = load(&registry, &case, LoadOptions::new());
+        assert_eq!(graph.operator_count(), composites, "{name}");
+        assert!(
+            kernels(&graph).iter().all(|&kernel| kernel == ATTENTION),
+            "{name}"
+        );
+        assert_eq!(run(&graph, &case), case.output, "{name}");
+        assert_sizes_agree(&registry, &case, LoadOptions::new(), &graph);
+    }
+}
+
+#[cfg(feature = "op-stablehlo-composite")]
+#[test]
+fn the_language_model_fuses_its_two_attentions_and_needs_less_memory() {
+    let model = Aligned::read(&repo_root().join("testdata/language-model/model.tflite"));
+    let case = Case {
+        model,
+        inputs: vec![],
+        output: vec![],
+    };
+    let inline_only = InlineOnly(Registry::default());
+    let backends: [&dyn Backend; 1] = [&inline_only];
+    let inline_only = Registry::new(&backends);
+    let default = Registry::default();
+    let fused = load(&default, &case, LoadOptions::new());
+    let attentions = kernels(&fused).iter().filter(|&&k| k == ATTENTION).count();
+    assert_eq!(attentions, 2);
+    assert_sizes_agree(&default, &case, LoadOptions::new(), &fused);
+    // Each decomposition has 19 operators.
+    let ways = [
+        (&default, LoadOptions::new().without_fusion()),
+        (&inline_only, LoadOptions::new()),
+    ];
+    for (registry, options) in ways {
+        let inlined = load(registry, &case, options);
+        assert_eq!(inlined.operator_count(), fused.operator_count() + 2 * 18);
+        assert!(!kernels(&inlined).contains(&ATTENTION));
+        assert_sizes_agree(registry, &case, options, &inlined);
+        let (fused, inlined) = (fused.memory_requirements(), inlined.memory_requirements());
+        assert!(fused.context_bytes < inlined.context_bytes);
+        assert!(fused.graph_bytes < inlined.graph_bytes);
+    }
+}
+
+#[test]
+fn a_decomposition_that_the_matcher_refuses_is_inlined() {
+    // The MUL of the key after its TRANSPOSE: the same operators, one step in another place.
+    let case = case("composite_attention_unrecognized_f32");
+    let registry = Registry::default();
+    let inlined = load(&registry, &case, LoadOptions::new().without_fusion());
+    let graph = load(&registry, &case, LoadOptions::new());
+    assert_eq!(graph.operator_count(), 19);
+    assert_eq!(kernels(&graph), kernels(&inlined));
+    assert!(!kernels(&graph).contains(&ATTENTION));
+    assert_eq!(run(&graph, &case), case.output);
+    assert_sizes_agree(&registry, &case, LoadOptions::new(), &graph);
 }

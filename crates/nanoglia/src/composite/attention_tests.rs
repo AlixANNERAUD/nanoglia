@@ -1,6 +1,7 @@
 //! Unit tests of the attention matcher, on decompositions built in memory: the template of
 //! `tools/oracle/generate.py` (`sdpa_decomposition`, the operators that litert-torch writes), and
-//! changes of it that the fused kernel does not compute the same way.
+//! changes of it that the fused kernel does not compute the same way, or that loading refuses
+//! when it inlines the decomposition.
 
 use super::*;
 use nanoglia_core::Quantization;
@@ -15,6 +16,10 @@ struct Fake {
     outputs: Vec<i32>,
     tensors: Vec<TensorDesc<'static>>,
     nodes: Vec<Node<'static>>,
+    /// The tensors marked variable.
+    variables: Vec<i32>,
+    /// The tensors that cannot be read, as a misaligned constant of a model.
+    unreadable: Vec<i32>,
 }
 
 impl Decomposition<'static> for Fake {
@@ -38,7 +43,12 @@ impl Decomposition<'static> for Fake {
     }
 
     fn tensor_desc(&self, t: usize) -> Option<(TensorDesc<'static>, bool)> {
-        self.tensors.get(t).map(|&desc| (desc, false))
+        let raw = i32::try_from(t).ok()?;
+        if self.unreadable.contains(&raw) {
+            return None;
+        }
+        let desc = *self.tensors.get(t)?;
+        Some((desc, self.variables.contains(&raw)))
     }
 }
 
@@ -110,6 +120,12 @@ impl Fake {
 /// The tensors of [`template`] that the tests change.
 struct Tensors {
     query: i32,
+    mask: i32,
+    scale: i32,
+    heads_first: i32,
+    shape: i32,
+    repeated_shape: i32,
+    key_repeated: i32,
     key_wide: i32,
     value_heads: i32,
     value_grouped: i32,
@@ -122,6 +138,7 @@ struct Tensors {
     key_batch: i32,
     scores: i32,
     masked: i32,
+    context: i32,
 }
 
 /// The decomposition of `sdpa_decomposition` in `tools/oracle/generate.py` for `batches`,
@@ -210,6 +227,12 @@ fn template(sizes: [i32; 6], mask: &[i32]) -> (Fake, Tensors) {
     f.outputs = vec![output];
     let tensors = Tensors {
         query,
+        mask: mask_input,
+        scale,
+        heads_first,
+        shape,
+        repeated_shape,
+        key_repeated,
         key_wide,
         value_heads,
         value_grouped,
@@ -222,6 +245,7 @@ fn template(sizes: [i32; 6], mask: &[i32]) -> (Fake, Tensors) {
         key_batch,
         scores,
         masked,
+        context,
     };
     (f, tensors)
 }
@@ -337,6 +361,21 @@ fn a_wrong_shape_is_refused() {
 }
 
 #[test]
+fn a_tensor_that_loading_refuses_for_its_size_is_refused() {
+    // Scores `[1, 32768, 32767]` take 4294836224 bytes, below `u32::MAX`; `[1, 32768, 32768]`
+    // take 2^32 bytes, which loading refuses for the inlined decomposition.
+    assert!(accepted(&template([1, 32768, 1, 1, 32767, 1], &[32767]).0));
+    assert!(!accepted(&template([1, 32768, 1, 1, 32768, 1], &[32768]).0));
+    // The same limit for the query and the context roles, and for the repeated key and value.
+    assert!(!accepted(&template([1, 32768, 1, 1, 1, 32768], &[1]).0));
+    assert!(!accepted(&template([1, 1, 1, 1, 32768, 32768], &[32768]).0));
+    // The repeated key and value, made by `BROADCAST_TO`, are larger than the key and value
+    // inputs: two key heads of `[16384, 16384]` fit, eight repeated heads do not.
+    assert!(!accepted(&template([1, 1, 8, 2, 16384, 16384], &[16384]).0));
+    assert!(accepted(&template([1, 1, 2, 2, 16384, 16384], &[16384]).0));
+}
+
+#[test]
 fn a_missing_multiplication_is_refused() {
     // Without the MUL of the key, the TRANSPOSE reads the repeated key.
     assert!(refused(decode(), |f, t| {
@@ -375,6 +414,128 @@ fn a_multiplication_in_another_place_is_refused() {
     assert!(refused(prefill(), |f, t| {
         let heads = t.query_heads.unwrap();
         multiply_after_transpose(f, t.query, t.query_scaled, heads, &[1, 4, 5, 13]);
+    }));
+}
+
+#[test]
+fn a_scale_that_is_not_a_scalar_constant_is_refused() {
+    // An activation that no operator makes.
+    assert!(refused(decode(), |f, t| f.tensors[t.scale as usize].data = None));
+    // Two values.
+    assert!(refused(decode(), |f, t| {
+        let pair = [SCALE, SCALE]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        let pair = f.add_tensor(DataType::F32, &[2], Some(pair));
+        f.producer(t.key_scaled).inputs[1] = pair;
+    }));
+    // An integer.
+    assert!(refused(decode(), |f, t| {
+        let one = f.ints(&[1]);
+        f.producer(t.query_scaled).inputs[1] = one;
+    }));
+    // One value in four dimensions is a scalar, in five it is not.
+    assert!(still_accepted(decode(), |f, t| f.set_dims(t.scale, &[1, 1, 1, 1])));
+    assert!(refused(decode(), |f, t| f.set_dims(t.scale, &[1, 1, 1, 1, 1])));
+}
+
+#[test]
+fn other_options_and_operand_orders_are_refused() {
+    let relu = OpOptions::Elementwise {
+        activation: Activation::Relu,
+    };
+    for made in [|t: &Tensors| t.query_scaled, |t: &Tensors| t.masked] {
+        assert!(refused(decode(), |f, t| f.producer(made(t)).options = relu));
+        assert!(refused(decode(), |f, t| f
+            .producer(made(t))
+            .inputs
+            .swap(0, 1)));
+    }
+    // The operands of each BATCH_MATMUL in the other order.
+    for made in [|t: &Tensors| t.scores, |t: &Tensors| t.context] {
+        assert!(refused(decode(), |f, t| f
+            .producer(made(t))
+            .inputs
+            .swap(0, 1)));
+    }
+    assert!(refused(decode(), |f, t| {
+        if let OpOptions::BatchMatMul { adj_y, .. } = &mut f.producer(t.scores).options {
+            *adj_y = true;
+        }
+    }));
+    // The first TRANSPOSE of the key with the permutation of the second one.
+    assert!(refused(decode(), |f, _| {
+        let swap = f.ints(&SWAP_LAST);
+        f.nodes[0].inputs[1] = swap;
+    }));
+    // The right permutation as a `[2, 2]` tensor: the kernel of TRANSPOSE wants a vector.
+    assert!(refused(decode(), |f, t| f.set_dims(t.heads_first, &[2, 2])));
+}
+
+#[test]
+fn a_broadcast_must_repeat_each_key_head_for_its_group() {
+    // The shape as an `int64` vector, which the kernel of BROADCAST_TO accepts too.
+    let longs = |f: &mut Fake, values: [i64; 5]| {
+        let bytes = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        f.add_tensor(DataType::I64, &[5], Some(bytes))
+    };
+    assert!(still_accepted(decode(), |f, t| {
+        let shape = longs(f, [1, 2, 2, 11, 8]);
+        f.producer(t.key_repeated).inputs[1] = shape;
+    }));
+    assert!(refused(decode(), |f, t| {
+        let shape = longs(f, [1, 2, 2, 11, 9]);
+        f.producer(t.key_repeated).inputs[1] = shape;
+    }));
+    // A shape constant that does not give the shape of the output.
+    assert!(refused(decode(), |f, t| {
+        let shape = f.ints(&[1, 2, 2, 11, 9]);
+        f.producer(t.value_repeated).inputs[1] = shape;
+    }));
+    // The right values in a `[1, 5]` tensor: the kernel wants a vector.
+    assert!(refused(decode(), |f, t| f.set_dims(t.repeated_shape, &[1, 5])));
+    // Each key head once instead of twice: a group count of 1 for 4 query heads over 2 key
+    // heads.
+    assert!(refused(decode(), |f, t| {
+        let shape = f.ints(&[1, 2, 1, 11, 8]);
+        f.producer(t.key_repeated).inputs[1] = shape;
+        f.set_dims(t.key_repeated, &[1, 2, 1, 11, 8]);
+    }));
+}
+
+#[test]
+fn an_extra_operator_or_a_second_reader_is_refused() {
+    // TANH between ADD and SOFTMAX, as a soft cap of the scores.
+    assert!(refused(decode(), |f, t| {
+        let capped = f.act(&[1, 4, 1, 11]);
+        let softmax = f
+            .nodes
+            .iter()
+            .position(|n| n.inputs[0] == t.masked)
+            .unwrap();
+        f.nodes[softmax].inputs[0] = capped;
+        let tanh = Node {
+            code: OpCode::Builtin(BuiltinOp::TANH),
+            options: OpOptions::None,
+            inputs: [t.masked, -1],
+            input_count: 1,
+            output: capped,
+        };
+        f.nodes.insert(softmax, tanh);
+    }));
+    // A second TRANSPOSE of the key: its result is read by nothing.
+    assert!(refused(decode(), |f, _| {
+        let mut node = f.nodes[0];
+        node.output = f.act(&[1, 2, 11, 8]);
+        f.nodes.push(node);
+    }));
+    // The mask read twice.
+    assert!(refused(decode(), |f, t| {
+        let mut node = *f.producer(t.masked);
+        node.inputs = [t.mask, t.mask];
+        node.output = f.act(&[1, 1, 1, 11]);
+        f.nodes.push(node);
     }));
 }
 
@@ -455,4 +616,52 @@ fn other_parameters_operands_and_constants_are_refused() {
     let (query, key, mask) = (query.unwrap(), key.unwrap(), Dims::new(&[11]).unwrap());
     let shapes = Shapes::new(&query, &key, &key, &mask, &query).unwrap();
     assert!(shapes.dims(Role::Mask).is_none());
+}
+
+#[test]
+fn what_inlining_refuses_is_refused() {
+    // Loading refuses an operator that reads a variable tensor: a scale, a permutation, a
+    // shape of RESHAPE or of BROADCAST_TO marked variable.
+    for constant in [
+        |t: &Tensors| t.scale,
+        |t: &Tensors| t.heads_first,
+        |t: &Tensors| t.shape,
+        |t: &Tensors| t.repeated_shape,
+    ] {
+        assert!(refused(decode(), |f, t| f.variables.push(constant(t))));
+    }
+    // An activation marked variable.
+    assert!(refused(decode(), |f, t| f.variables.push(t.key_wide)));
+    // A tensor that cannot be read (a misaligned constant), even one that no operator reads:
+    // loading checks every tensor of an instance.
+    assert!(refused(decode(), |f, t| f.unreadable.push(t.scale)));
+    assert!(refused(decode(), |f, _| {
+        let unused = f.ints(&[7]);
+        f.unreadable.push(unused);
+    }));
+}
+
+#[test]
+fn other_types_and_parameters_are_refused() {
+    assert!(refused(decode(), |f, t| f.tensors[t.query as usize]
+        .dtype = DataType::I8));
+    assert!(refused(decode(), |f, t| f.tensors[t.masked as usize]
+        .dtype = DataType::I32));
+    // Quantization parameters on an activation or on the scale.
+    static HALF: [u8; 4] = [0, 0, 0, 0x3f];
+    let quantized = Quantization {
+        scale: LeSlice::new(&HALF),
+        zero_point: LeSlice::EMPTY,
+        axis: 0,
+    };
+    assert!(refused(decode(), |f, t| f.tensors[t.key_wide as usize]
+        .quant = quantized));
+    assert!(refused(decode(), |f, t| f.tensors[t.scale as usize]
+        .quant = quantized));
+    // A fifth input, or a second output.
+    assert!(refused(decode(), |f, _| {
+        let extra = f.act(&[1]);
+        f.inputs.push(extra);
+    }));
+    assert!(refused(decode(), |f, t| f.outputs.push(t.scores)));
 }

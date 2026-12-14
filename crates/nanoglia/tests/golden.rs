@@ -17,6 +17,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 static ESP_NN_OPERATORS: AtomicUsize = AtomicUsize::new(0);
 /// The number of cases run a second time without in-place pairs.
 static IN_PLACE_RERUNS: AtomicUsize = AtomicUsize::new(0);
+/// The number of cases run a second time without fused kernels.
+static FUSION_RERUNS: AtomicUsize = AtomicUsize::new(0);
 
 struct Case {
     dir: PathBuf,
@@ -114,11 +116,16 @@ fn max_diff(dtype: &str, actual: &[u8], expected: &[u8]) -> f64 {
 
 /// The kernel that must run the operator of the per-op case `name`, for the cases whose kernel is
 /// not otherwise pinned down: the int16 cases of operators with a CMSIS-NN kernel, so that the
-/// golden data checks CMSIS-NN rather than a fallback, the int16 activations, and the hybrid
+/// golden data checks CMSIS-NN rather than a fallback, the int16 activations, the hybrid
 /// `FULLY_CONNECTED` cases (float32 activations, int8 weights) and `EMBEDDING_LOOKUP` cases (int8
-/// or uint8 table, float32 output), which only one kernel runs each.
+/// or uint8 table, float32 output), which only one kernel runs each, and the composites of
+/// attention, which loading fuses (features `op-stablehlo-composite` and `float`).
 fn expected_kernel(name: &str) -> Option<&'static str> {
     let case = name.strip_prefix("ops/")?;
+    let fusion = cfg!(all(feature = "op-stablehlo-composite", feature = "float"));
+    if case.starts_with("composite_sdpa_") && fusion {
+        return Some("rust/attention_f32");
+    }
     if case.starts_with("fully_connected_hybrid_") {
         return Some("rust/fully_connected_hybrid");
     }
@@ -146,6 +153,10 @@ fn expected_kernel(name: &str) -> Option<&'static str> {
 /// The kernels that run in place when the memory planner merges their input and output: the
 /// kernels of `RESHAPE`, `SQUEEZE`, `EXPAND_DIMS` and `DYNAMIC_UPDATE_SLICE`.
 const IN_PLACE_KERNELS: &[&str] = &["rust/reshape", "rust/dynamic_update_slice"];
+
+/// The fused kernels of composite operators: a case that runs one runs again with every
+/// composite inlined (`LoadOptions::without_fusion`).
+const FUSED_KERNELS: &[&str] = &["rust/attention_f32"];
 
 /// Loads the model of `case` with `options`.
 fn load<'m>(model: &'m Aligned, options: LoadOptions<'_>) -> Result<Graph<'m, Global>, String> {
@@ -183,9 +194,16 @@ fn model_of(case: &Case) -> Aligned {
     Aligned::read(&repo_root().join(case.json["model"].as_str().unwrap()))
 }
 
-/// Runs `case` and returns the bytes of its outputs, after the comparison with the expected ones,
-/// and whether one of its kernels runs in place (`IN_PLACE_KERNELS`).
-fn run(name: &str, case: &Case) -> Result<(Vec<Vec<u8>>, bool), String> {
+/// What the default run of a case gives: the bytes of its outputs, and whether one of its kernels
+/// runs in place (`IN_PLACE_KERNELS`) or is a fused kernel (`FUSED_KERNELS`).
+struct Run {
+    outputs: Vec<Vec<u8>>,
+    in_place: bool,
+    fused: bool,
+}
+
+/// Runs `case` and returns what it gives, after the comparison with the expected outputs.
+fn run(name: &str, case: &Case) -> Result<Run, String> {
     let model = model_of(case);
     let graph = load(&model, LoadOptions::new())?;
     if let Some(expected) = expected_kernel(name) {
@@ -204,11 +222,11 @@ fn run(name: &str, case: &Case) -> Result<(Vec<Vec<u8>>, bool), String> {
         })
         .count();
     ESP_NN_OPERATORS.fetch_add(esp_nn, Ordering::Relaxed);
-    let in_place = (0..graph.operator_count()).any(|i| {
-        graph
-            .kernel_name(i)
-            .is_some_and(|n| IN_PLACE_KERNELS.contains(&n))
-    });
+    let runs = |kernels: &[&str]| {
+        (0..graph.operator_count())
+            .any(|i| graph.kernel_name(i).is_some_and(|n| kernels.contains(&n)))
+    };
+    let (in_place, fused) = (runs(IN_PLACE_KERNELS), runs(FUSED_KERNELS));
     let tolerance = case.json["tolerance"].as_f64().unwrap_or(0.0);
 
     let outputs = compute(&graph, case)?;
@@ -229,7 +247,11 @@ fn run(name: &str, case: &Case) -> Result<(Vec<Vec<u8>>, bool), String> {
             ));
         }
     }
-    Ok((outputs, in_place))
+    Ok(Run {
+        outputs,
+        in_place,
+        fused,
+    })
 }
 
 /// Runs `case` again with the memory planner merging no pair of input and output, and checks that
@@ -241,12 +263,32 @@ fn run(name: &str, case: &Case) -> Result<(Vec<Vec<u8>>, bool), String> {
 /// run again.
 fn check_without_in_place(case: &Case, outputs: &[Vec<u8>]) -> Result<(), String> {
     IN_PLACE_RERUNS.fetch_add(1, Ordering::Relaxed);
+    let options = LoadOptions::new().without_in_place();
+    check_rerun(case, outputs, options, "without in place")
+}
+
+/// Runs `case` again with every composite operator inlined, and checks that the outputs have the
+/// same bytes as `outputs`, those of the run with the fused kernels: the decomposition and the
+/// fused kernel are both bit-exact with the expected outputs.
+fn check_without_fusion(case: &Case, outputs: &[Vec<u8>]) -> Result<(), String> {
+    FUSION_RERUNS.fetch_add(1, Ordering::Relaxed);
+    let options = LoadOptions::new().without_fusion();
+    check_rerun(case, outputs, options, "without fusion")
+}
+
+/// Runs `case` loaded with `options`, and checks that the outputs have the bytes of `outputs`.
+fn check_rerun(
+    case: &Case,
+    outputs: &[Vec<u8>],
+    options: LoadOptions<'_>,
+    rerun: &str,
+) -> Result<(), String> {
     let model = model_of(case);
-    let graph = load(&model, LoadOptions::new().without_in_place())?;
-    let separate = compute(&graph, case).map_err(|e| format!("without in place: {e}"))?;
-    for (i, (merged, separate)) in outputs.iter().zip(&separate).enumerate() {
-        if merged != separate {
-            return Err(format!("output {i}: differs without in place"));
+    let graph = load(&model, options)?;
+    let again = compute(&graph, case).map_err(|e| format!("{rerun}: {e}"))?;
+    for (i, (first, again)) in outputs.iter().zip(&again).enumerate() {
+        if first != again {
+            return Err(format!("output {i}: differs {rerun}"));
         }
     }
     Ok(())
@@ -300,10 +342,17 @@ fn golden_cases() {
             .find(|(n, _)| *n == name)
             .map(|(_, r)| r.as_str());
         let result = run(&name, case);
-        // A case that fails the comparison with LiteRT has no merged outputs to compare: it stays
-        // pending, and the default run decides.
-        if let Ok((outputs, true)) = &result {
-            if let Err(e) = check_without_in_place(case, outputs) {
+        // A case that fails the comparison with LiteRT has no outputs to compare with another run:
+        // it stays pending, and the default run decides.
+        if let Ok(run) = &result {
+            let mut rerun = Ok(());
+            if run.in_place {
+                rerun = check_without_in_place(case, &run.outputs);
+            }
+            if run.fused && rerun.is_ok() {
+                rerun = check_without_fusion(case, &run.outputs);
+            }
+            if let Err(e) = rerun {
                 println!("FAIL     {name}: {e}");
                 failures.push(name);
                 continue;
@@ -340,6 +389,11 @@ fn golden_cases() {
         // A renamed kernel would empty `IN_PLACE_KERNELS` silently.
         let reruns = IN_PLACE_RERUNS.load(Ordering::Relaxed);
         assert!(reruns > 0, "no case ran again without in-place pairs");
+        // And `FUSED_KERNELS` too.
+        if cfg!(all(feature = "op-stablehlo-composite", feature = "float")) {
+            let reruns = FUSION_RERUNS.load(Ordering::Relaxed);
+            assert!(reruns > 0, "no case ran again without fusion");
+        }
     }
     // ESP-NN has no single-rounding mode: the backend then claims nothing.
     if cfg!(feature = "esp-nn") && !cfg!(feature = "single-rounding") {

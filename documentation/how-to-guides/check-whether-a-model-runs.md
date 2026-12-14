@@ -158,7 +158,9 @@ outputs), or a `STABLEHLO_COMPOSITE` operator that cannot be inlined,
 with what was refused and a link to the
 [conditions](../reference/supported-operators.md#composite-operators).
 The operators of an inlined composite are listed in its place, each
-with the name of the composite: `MUL v1 in odml.rms_norm`. When the
+with the name of the composite: `MUL v1 in odml.rms_norm`. A composite
+that loading fuses is one line, `STABLEHLO_COMPOSITE v1`, with its fused
+kernel ([Fused composites](../reference/supported-operators.md#fused-composites)). When the
 model cannot be walked at all, the table is replaced by the reason: not
 a TFLite model, a truncated file, or several subgraphs and not exactly
 one signature to select one. [Errors](../reference/errors.md#checking-modelreportcheck-check_in-check_with-check_with_options)
@@ -213,10 +215,10 @@ cargo run -p nanoglia-tools -- check testdata/language-model/model.tflite --stat
 
 The outputs below come from a Linux aarch64 computer on 2026-12-13, with
 the change that added `--states` (on top of commit `49a287d`), on the
-language model of `testdata/language-model/`. The sizes of the graph
-block and of the arena were run again on 2026-12-14 with the change that
-made the planner's working memory share its bytes with the prepared
-parameters (on top of commit `3b1405e`).
+language model of `testdata/language-model/`. They were run again on
+2026-12-14 with the change that fuses its two attention composites (on
+top of commit `acbd6b8`): each runs as one `STABLEHLO_COMPOSITE`
+operator with the kernel `rust/attention_f32`.
 
 ```text
 model: testdata/language-model/model.tflite (130792 bytes)
@@ -224,13 +226,13 @@ signature decode (checked): subgraph 0, inputs tokens, input_pos, kv_cache_k_0, 
 checked with: backends cmsis-nn, kernels; features float, int16, all-ops
 [...]
 
-RUNS: 157 of 157 operators have a kernel.
+RUNS: 121 of 121 operators have a kernel.
 
 memory (bytes):
-  graph block            24928  of which prepared kernel parameters 14576
-  execution context      21008  activations 20912 + scratch 96
+  graph block            20640  of which prepared kernel parameters 12720
+  execution context       9936  activations 9776 + scratch 160
   states in context       8192  4 states, all in place, 0 bytes copied after each inference
-  one arena for both     45951  MemoryRequirements::arena_bytes(1)
+  one arena for both     30591  MemoryRequirements::arena_bytes(1)
   model                 130792  borrowed where it is stored, never copied
 [...]
 ```
@@ -238,7 +240,7 @@ memory (bytes):
 The line "states in context" is part of the execution context. It gives the
 bytes of the state buffers, and the bytes that the end of each inference
 copies into them. The four caches of the model are updated in place by
-`DYNAMIC_UPDATE_SLICE`: the context keeps its size of 21008 bytes without
+`DYNAMIC_UPDATE_SLICE`: the context keeps its size of 9936 bytes without
 states, and nothing is copied. The check reports the sizes of the states,
 not a mode for each state: it writes "all in place" or "all copied" when
 the two sums decide it, and only the byte counts otherwise.
@@ -274,13 +276,13 @@ signature decode (checked): subgraph 0, inputs tokens, input_pos, kv_cache_k_0, 
 checked with: backends cmsis-nn, kernels; features float, int16, all-ops; without in-place pairs
 [...]
 
-RUNS: 157 of 157 operators have a kernel.
+RUNS: 121 of 121 operators have a kernel.
 
 memory (bytes):
-  graph block            24928  of which prepared kernel parameters 14576
-  execution context      29280  activations 29184 + scratch 96
+  graph block            20640  of which prepared kernel parameters 12720
+  execution context      17952  activations 17792 + scratch 160
   states in context       8192  4 states, all copied, 8192 bytes copied after each inference
-  one arena for both     54223  MemoryRequirements::arena_bytes(1)
+  one arena for both     38607  MemoryRequirements::arena_bytes(1)
   model                 130792  borrowed where it is stored, never copied
 [...]
 ```

@@ -770,7 +770,7 @@ fn states_are_paired_by_name_and_held_in_place() {
     assert_eq!((status, stderr.as_str()), (0, ""));
     assert!(!stdout.contains("states in context"), "{stdout}");
     assert!(
-        stdout.contains("  execution context      21008  "),
+        stdout.contains("  execution context       9936  "),
         "{stdout}"
     );
     let (_, json) = check_json(LANGUAGE_MODEL, &[]);
@@ -788,10 +788,10 @@ fn states_are_paired_by_name_and_held_in_place() {
         "  states in context       8192  4 states, all in place, 0 bytes copied after each inference"
     );
     assert!(
-        stdout.contains("  execution context      21008  "),
+        stdout.contains("  execution context       9936  "),
         "{stdout}"
     );
-    assert!(stdout.contains("RUNS: 157 of 157 operators have a kernel."));
+    assert!(stdout.contains("RUNS: 121 of 121 operators have a kernel."));
 
     // One name, in the form with an equal sign too.
     let (status, stdout, _) = nanoglia(&["check", model, "--states=kv_cache_k_0"]);
@@ -818,7 +818,7 @@ fn states_are_paired_by_name_and_held_in_place() {
     assert_eq!(json["states"][0]["output_index"], 1);
     assert_eq!(json["memory"]["state_bytes"], 8192);
     assert_eq!(json["memory"]["copied_state_bytes"], 0);
-    assert_eq!(json["memory"]["context_bytes"], 21008);
+    assert_eq!(json["memory"]["context_bytes"], 9936);
 }
 
 #[test]
@@ -834,7 +834,7 @@ fn without_in_place_copies_the_states() {
         "  states in context       8192  4 states, all copied, 8192 bytes copied after each inference"
     );
     assert!(
-        stdout.contains("  execution context      29280  "),
+        stdout.contains("  execution context      17952  "),
         "{stdout}"
     );
 
@@ -843,12 +843,12 @@ fn without_in_place_copies_the_states() {
     assert_eq!(json["without_in_place"], true);
     assert_eq!(json["memory"]["state_bytes"], 8192);
     assert_eq!(json["memory"]["copied_state_bytes"], 8192);
-    assert_eq!(json["memory"]["context_bytes"], 29280);
+    assert_eq!(json["memory"]["context_bytes"], 17952);
 
     // Without states, the option only changes the other in-place pairs: nothing is copied.
     let (_, json) = check_json(LANGUAGE_MODEL, &["--without-in-place"]);
     assert_eq!(json["memory"]["copied_state_bytes"], 0);
-    assert!(json["memory"]["context_bytes"].as_u64().unwrap() > 21008);
+    assert!(json["memory"]["context_bytes"].as_u64().unwrap() > 9936);
 }
 
 #[test]
