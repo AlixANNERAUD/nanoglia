@@ -502,6 +502,14 @@ impl<'m, A: Allocator> Graph<'m, A> {
             Ok(())
         })?;
 
+        // The working memory is not needed any more: the parameters take its bytes, and
+        // `Kernel::prepare` expects them zeroed.
+        let dirty = sizing.working_size.min(sizing.persist_total);
+        memory
+            .get_mut(sizing.persist_start..sizing.persist_start + dirty)
+            .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?
+            .fill(0);
+
         // Kernels: prepare their parameters and fill the operator, I/O and segment tables.
         let mut persist_offset = sizing.persist_start;
         let mut io_next = 0usize;
@@ -1334,13 +1342,15 @@ impl MemoryRequirements {
 #[non_exhaustive]
 pub struct MemoryBreakdown {
     /// Bytes of the graph block ([`Graph::graph_bytes`]): the operator table, the tensor
-    /// locations, the memory plan and [`Self::persistent_bytes`].
+    /// locations and the other tables, then the larger of [`Self::persistent_bytes`] and the
+    /// working memory of the memory planner (loading uses both in turn, in the same bytes).
     pub graph_bytes: usize,
     /// Bytes of each execution context ([`Graph::context_bytes`]): [`Self::activation_bytes`]
     /// plus [`Self::scratch_bytes`].
     pub context_bytes: usize,
     /// Part of the graph block: the prepared parameters of the kernels, each rounded up to
-    /// [`ALIGN`] bytes.
+    /// [`ALIGN`] bytes. The working memory of the memory planner lies in the same bytes: it
+    /// adds nothing to the graph block unless it is larger.
     pub persistent_bytes: usize,
     /// Part of each context: the activation tensors, as the memory planner packs them.
     pub activation_bytes: usize,
@@ -1400,7 +1410,7 @@ pub(crate) fn measure(
         context_bytes: activation_bytes
             .checked_add(scratch_bytes)
             .ok_or_else(overflow)?,
-        persistent_bytes: sizing.block_size - sizing.persist_start,
+        persistent_bytes: sizing.persist_total,
         activation_bytes,
         scratch_bytes,
         state_bytes: planned.state_bytes,
@@ -1572,7 +1582,12 @@ impl WorkingSections {
 /// graph block.
 pub(crate) struct Sizing<'k> {
     sections: BlockSections<'k>,
+    /// Start of the tail of the block, where the working memory and the prepared parameters lie.
     persist_start: usize,
+    /// Bytes of the prepared parameters, each rounded up to [`ALIGN`] bytes.
+    persist_total: usize,
+    /// Bytes of the working memory of the planner.
+    working_size: usize,
     block_size: usize,
     scratch_size: usize,
     /// The size of the inlined graph.
@@ -1623,11 +1638,21 @@ impl Sizing<'_> {
         let instances = Section::new(&mut layout, if tables { counts.instances } else { 0 })?;
         let segments = Section::new(&mut layout, if tables { counts.segments } else { 0 })?;
         let states = Section::new(&mut layout, opened.states)?;
-        let working = WorkingSections::new(&mut layout, counts.tensors)?;
         let persist_start =
             align_up(layout.size()).ok_or_else(|| Error::out_of_memory(usize::MAX))?;
+        // The working memory of the planner shares its bytes with the prepared parameters: loading
+        // reads it for the last time before it prepares the first kernel (the graph keeps none
+        // of it), then zeroes the bytes that the parameters take. The tail of the block holds
+        // the larger of the two.
+        let mut tail_layout = Layout::from_size_align(persist_start, ALIGN)
+            .map_err(|_| Error::out_of_memory(persist_start))?;
+        let working = WorkingSections::new(&mut tail_layout, counts.tensors)?;
+        let working_size = tail_layout.size() - persist_start;
+        let tail_size = align_up(working_size)
+            .ok_or_else(|| Error::out_of_memory(usize::MAX))?
+            .max(persist_total);
         let block_size = persist_start
-            .checked_add(persist_total)
+            .checked_add(tail_size)
             .ok_or_else(|| Error::out_of_memory(usize::MAX))?;
         Ok(Self {
             sections: BlockSections {
@@ -1640,6 +1665,8 @@ impl Sizing<'_> {
                 working,
             },
             persist_start,
+            persist_total,
+            working_size,
             block_size,
             scratch_size,
             counts,

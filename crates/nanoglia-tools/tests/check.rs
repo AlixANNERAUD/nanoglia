@@ -130,7 +130,7 @@ fn a_supported_model_passes() {
     if usize::BITS == 64 {
         assert_eq!(
             (bytes("graph_bytes"), bytes("context_bytes")),
-            (7712, 16160)
+            (7008, 16160)
         );
     }
 }
