@@ -269,8 +269,8 @@ read them.
     every key is masked with `-inf`. LiteRT's `ADD` clamps `-inf` to the lowest float32, so
     `SOFTMAX` sees equal scores and the output is the mean of the values over the keys, not
     NaN. The oracle checks this.
-  - The next cases have forms that the export of a language model does not write. Each has
-    the decode or the prefill decomposition, with these changes:
+  - The six cases below have the decode or the prefill decomposition, changed into a form
+    that the export of a language model does not write.
   - `composite_sdpa_batched_f32` (two batches, query length 3, head size 8, prefill
     decomposition): every shape has 2 in its first axis, and the scores are `[8, 3, 11]`. The
     mask `[3, 11]` has rank 2 and is shared by the batches and the heads.
