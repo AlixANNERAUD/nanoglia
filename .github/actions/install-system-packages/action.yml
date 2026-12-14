@@ -1,0 +1,66 @@
+name: Install system packages
+description: >-
+  Installs the C toolchains of `[bootstrap.packages]` in mise.toml, with a cache of the downloaded
+  .deb files.
+
+# Workaround (issue #26): the Ubuntu mirror of the GitHub runners (azure.archive.ubuntu.com) is
+# sometimes very slow. On 2026-12-14, the download of one 71 MB package took 16 minutes. The four
+# packages and their dependencies are about 751 MB, and five jobs of each run install them.
+# This action keeps the downloaded .deb files in the cache of GitHub Actions, so that most jobs do
+# not download them. `tools/install-system-packages.sh` makes apt keep and read the files in the
+# cache directory, and still installs with `mise bootstrap packages apply`.
+# Remove this action, and use `mise bootstrap packages apply` again, when the mirror is fast.
+#
+# The cache is restored and saved in separate steps. The files are saved as soon as the
+# installation ends, so a later failure of the job does not lose them.
+#
+# `apt-get update` always runs, with or without cache. `apt-get install` needs package lists that
+# match the versions of the cached files, and the lists of the runner image are not tied to them.
+#
+# Use `timeout-minutes` on the step that uses this action: a composite action cannot set it.
+runs:
+  using: composite
+  steps:
+    # The key has the image version: the dependencies that the image already has change with it.
+    # The hash covers the `[bootstrap.packages]` table only, not the rest of mise.toml.
+    - name: Compute the cache key
+      id: key
+      shell: bash
+      run: |
+        packages=$(awk '/^\[/ { in_table = ($0 == "[bootstrap.packages]") } in_table' mise.toml)
+        hash=$(printf '%s\n' "$packages" | sha256sum | cut -c1-16)
+        prefix="apt-archives-${RUNNER_OS}-${RUNNER_ARCH}-${ImageOS:-unknown}-${ImageVersion:-unknown}-"
+        echo "directory=/var/cache/nanoglia-apt-archives" >> "$GITHUB_OUTPUT"
+        echo "key=${prefix}${hash}" >> "$GITHUB_OUTPUT"
+        echo "restore-key=${prefix}" >> "$GITHUB_OUTPUT"
+    # The runner user must own the directory: the cache restores and saves the files as this user.
+    # apt, which runs as root, reads and writes the files in it.
+    - name: Create the directory of the .deb files
+      shell: bash
+      run: sudo install -d -o "$(id -u)" -g "$(id -g)" -m 755 '${{ steps.key.outputs.directory }}'
+    - name: Restore the .deb files
+      id: restore
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.key.outputs.directory }}/*.deb
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: ${{ steps.key.outputs.restore-key }}
+    - name: Install the packages
+      id: install
+      shell: bash
+      env:
+        APT_ARCHIVES_DIRECTORY: ${{ steps.key.outputs.directory }}
+      run: |
+        echo "Restored from the cache: $(find "$APT_ARCHIVES_DIRECTORY" -maxdepth 1 -name '*.deb' | wc -l) .deb files"
+        "$GITHUB_WORKSPACE/tools/install-system-packages.sh"
+        count=$(find "$APT_ARCHIVES_DIRECTORY" -maxdepth 1 -name '*.deb' | wc -l)
+        echo "In the directory now: $count .deb files, $(du -sh "$APT_ARCHIVES_DIRECTORY" | cut -f1)"
+        echo "files=$count" >> "$GITHUB_OUTPUT"
+    # Save only after a miss. A partial match (restore-keys) saves a new entry with the new files.
+    # With no .deb file, the save step fails: this happens when the image has all the packages.
+    - name: Save the .deb files
+      if: steps.restore.outputs.cache-hit != 'true' && steps.install.outputs.files != '0'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ steps.key.outputs.directory }}/*.deb
+        key: ${{ steps.key.outputs.key }}

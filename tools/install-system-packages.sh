@@ -1,11 +1,36 @@
 #!/usr/bin/env bash
 # Installs the C toolchains of `[bootstrap.packages]` in mise.toml on a CI runner.
 #
-# Workaround (issue #26): `apt-get update` sometimes stops in the middle of a download from the
-# Ubuntu mirror of the GitHub runners and never ends. On 2026-12-14, five jobs waited from 15
-# minutes to two hours. Each try has a time limit of 300 s, and the script tries three times.
-# Remove the loop when these stops no longer occur.
+# Workarounds (issue #26) for the Ubuntu mirror of the GitHub runners, which is sometimes slow:
+#
+# 1. `apt-get update` sometimes stops in the middle of a download and never ends. On 2026-12-14,
+#    five jobs waited from 15 minutes to two hours. Each try has a time limit of 300 s, and the
+#    script tries three times. Remove the loop when these stops no longer occur.
+# 2. The packages are about 751 MB, and one download took 16 minutes. If APT_ARCHIVES_DIRECTORY
+#    is set, apt keeps the downloaded .deb files in this directory and reads them from it, so that
+#    the caller can cache it (see .github/actions/install-system-packages). The directory is not
+#    /var/cache/apt/archives, because the runner image may delete the files of that one after
+#    each installation (`docker-clean` in /etc/apt/apt.conf.d). Remove this when the mirror is fast.
+#
+# Usage: [APT_ARCHIVES_DIRECTORY=<directory>] tools/install-system-packages.sh
 set -euo pipefail
+
+if [ -n "${APT_ARCHIVES_DIRECTORY:-}" ]; then
+  sudo install -d -m 755 "$APT_ARCHIVES_DIRECTORY"
+  # apt downloads in `partial` as the user `_apt`, and moves a complete file one level up.
+  if id _apt > /dev/null 2>&1; then
+    sudo install -d -o _apt -g root -m 700 "$APT_ARCHIVES_DIRECTORY/partial"
+  fi
+  # `Binary::apt::...` overrides the setting of `docker-clean` for the `apt` command.
+  sudo tee /etc/apt/apt.conf.d/99nanoglia-archives > /dev/null << CONFIGURATION
+Dir::Cache::Archives "$APT_ARCHIVES_DIRECTORY";
+APT::Keep-Downloaded-Packages "true";
+Binary::apt::APT::Keep-Downloaded-Packages "true";
+CONFIGURATION
+  # Show what the runner image does, for the log.
+  ls /etc/apt/apt.conf.d
+  apt-config dump | grep -E '^(Dir::Cache::Archives|APT::Keep-Downloaded-Packages|Binary::apt::APT::Keep-Downloaded-Packages) ' || true
+fi
 
 for attempt in 1 2 3; do
   # -k 10: kill apt-get if it does not stop 10 s after SIGTERM.
