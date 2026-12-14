@@ -5,7 +5,10 @@ use core::alloc::Layout;
 use core::ptr::NonNull;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use nanoglia::core::allocator_api2::alloc::{AllocError, Allocator, Global};
-use nanoglia::{Arena, Encoding, Graph, MemoryRequirements, ModelReport, Target};
+use nanoglia::core::backend::{Backend, EvalCtx, Kernel, KernelPlan};
+use nanoglia::core::{OpDesc, Result};
+use nanoglia::{Arena, Encoding, Graph, MemoryRequirements, ModelReport, Registry, Target};
+use std::sync::Mutex;
 
 mod common;
 mod signature_models;
@@ -290,8 +293,8 @@ fn working_bytes(model: &common::Aligned) -> usize {
 }
 
 // The graph block does not hold the working memory of the planner and the prepared parameters
-// side by side: they share their bytes. The sizes before the change are those of the table of
-// `documentation/reference/memory.md`, for a 64-bit target.
+// side by side: they share their bytes. The sizes before the change were measured on a 64-bit
+// target at commit `3b1405e`.
 #[cfg(target_pointer_width = "64")]
 #[test]
 fn the_graph_block_is_smaller_by_the_working_memory() {
@@ -464,4 +467,84 @@ fn invalid_owned_model_releases_its_allocation() {
     let model = Block::new_zeroed(32, &counting).unwrap();
     assert!(OwnedGraph::load_in(model, Encoding::Autodetect, Target::Cpu, &counting).is_err());
     assert_eq!(counting.live_bytes.load(Ordering::SeqCst), 0);
+}
+
+/// A default kernel that checks, before it prepares, that its parameter region is zeroed, as the
+/// contract of `Kernel::prepare` says.
+struct ZeroChecked(&'static dyn Kernel);
+
+impl Kernel for ZeroChecked {
+    fn name(&self) -> &'static str {
+        self.0.name()
+    }
+
+    fn plan(&self, op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
+        self.0.plan(op)
+    }
+
+    fn prepare(&self, op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {
+        assert!(
+            persist.iter().all(|&byte| byte == 0),
+            "operator {}: the parameters of {} are not zeroed",
+            op.index,
+            self.0.name()
+        );
+        self.0.prepare(op, persist)
+    }
+
+    fn eval(&self, ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
+        self.0.eval(ctx)
+    }
+}
+
+/// A backend that lends the kernels of the default registry, each wrapped in `ZeroChecked`. It
+/// lends the same wrapper each time for one kernel, as loading selects twice.
+#[derive(Default)]
+struct ZeroChecking {
+    kernels: Mutex<Vec<(usize, &'static ZeroChecked)>>,
+}
+
+impl Backend for ZeroChecking {
+    fn name(&self) -> &'static str {
+        "test"
+    }
+
+    fn select<'s>(&'s self, op: &OpDesc<'_, '_>) -> Option<&'s dyn Kernel> {
+        let inner = Registry::default()
+            .backends()
+            .iter()
+            .find_map(|backend| backend.select(op))?;
+        let key = inner as *const dyn Kernel as *const () as usize;
+        let mut kernels = self.kernels.lock().unwrap();
+        if let Some(&(_, kernel)) = kernels.iter().find(|(known, _)| *known == key) {
+            return Some(kernel);
+        }
+        let kernel: &'static ZeroChecked = Box::leak(Box::new(ZeroChecked(inner)));
+        kernels.push((key, kernel));
+        Some(kernel)
+    }
+}
+
+// The parameters of the first operator start on the intervals of the planner, which the planner
+// wrote: loading must zero these bytes before it prepares a kernel.
+#[test]
+fn the_parameters_are_zeroed_over_the_working_memory() {
+    let backend = ZeroChecking::default();
+    let backends: [&dyn Backend; 1] = [&backend];
+    let registry = Registry::new(&backends);
+    let mut models: Vec<_> = MLPERF.iter().map(|name| mlperf(name)).collect();
+    models.push(common::Aligned::read(
+        &common::repo_root().join("testdata/language-model/model.tflite"),
+    ));
+    for model in &models {
+        let graph = Graph::load_with(
+            &registry,
+            &[model.bytes()],
+            Encoding::Autodetect,
+            Target::Auto,
+            Global,
+        )
+        .unwrap();
+        assert!(graph.graph_bytes() > 0);
+    }
 }

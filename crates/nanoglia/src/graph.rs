@@ -534,8 +534,12 @@ impl<'m, A: Allocator> Graph<'m, A> {
                 return Err(Error::new(ErrorCode::Unknown, Detail::None));
             }
             let persist_len = plan.persistent;
+            // The parameters stay in the bytes that the first pass sized and that were zeroed:
+            // the block can be longer, when the working memory was the larger of the two.
+            let persist_end = sizing.persist_start + sizing.persist_total;
             let region = persist_offset
                 .checked_add(persist_len)
+                .filter(|&end| end <= persist_end)
                 .and_then(|end| memory.get_mut(persist_offset..end))
                 .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?;
             kernel.prepare(&desc, region)?;
