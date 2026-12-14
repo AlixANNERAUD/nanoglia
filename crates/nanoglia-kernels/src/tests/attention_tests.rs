@@ -357,6 +357,10 @@ fn matches_with_other_constants() {
 }
 
 #[test]
+#[cfg_attr(
+    target_family = "wasm",
+    ignore = "WebAssembly does not keep the payload of a product of two NaNs"
+)]
 fn matches_when_a_nan_meets_a_nan_in_a_product() {
     // One constant is NaN, with another payload than the NaN inputs it multiplies: the payload
     // of the output tells the order of the operands of the product. Only the tensor of that

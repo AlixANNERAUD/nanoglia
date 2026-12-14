@@ -11,8 +11,10 @@
 //!
 //! The output is bit-exact with the decomposition: each row runs the same `f32` operations on the
 //! same values in the same order, with the same operand order. The tests also compare the payloads
-//! of NaN values, on the targets that run the tests (the host and `wasm32-wasip1`): Rust does not
-//! guarantee these payloads on other targets. The order mirrors the kernels of the decomposition:
+//! of NaN values on the targets that run them (the host and `wasm32-wasip1`). Rust does not
+//! guarantee these payloads, and WebAssembly does not keep the payload of a product of two NaNs:
+//! the test of the operand order with two NaNs runs on the host only. The order mirrors the
+//! kernels of the decomposition:
 //!
 //! 1. The query is multiplied by `query_scale` and clamped to `[f32::MIN, f32::MAX]` (`MUL`,
 //!    `elementwise.rs`: the tensor first, the constant second).
