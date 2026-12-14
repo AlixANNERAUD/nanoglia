@@ -79,7 +79,11 @@ the subgraph when it loads the model, recursively, and runs them with
 the kernels of the table below. The result is the same as LiteRT's: the
 same operators in the same order. No kernel is selected by the name of
 the composite, and the attributes of the operator are not read (the
-reference kernel does not read them either).
+reference kernel does not read them either). The golden cases
+`composite_rms_norm_f32` and `composite_sdpa_decode_gqa_f32`,
+`composite_sdpa_prefill_f32` and `composite_sdpa_all_masked_f32` pin this
+result against LiteRT, with the decompositions that litert-torch writes
+([Test data](../../testdata/README.md)).
 
 Each call is a separate instance: the tensors of the decomposition get
 new indices in the graph, after those of the entry subgraph (the memory
