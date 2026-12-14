@@ -24,6 +24,8 @@
 mod activation;
 #[cfg(any(feature = "op-arg-max", feature = "op-arg-min"))]
 mod arg_min_max;
+#[cfg(feature = "op-stablehlo-composite")]
+mod attention;
 #[cfg(feature = "op-batch-matmul")]
 mod batch_matmul;
 #[cfg(feature = "op-broadcast-to")]
@@ -301,6 +303,10 @@ impl RustKernels {
             "op-average-pool-2d" AVERAGE_POOL_2D, "op-max-pool-2d" MAX_POOL_2D => kernels!(
                 #[cfg(feature = "float")]
                 pool::POOL_F32
+            );
+            "op-stablehlo-composite" STABLEHLO_COMPOSITE => kernels!(
+                #[cfg(feature = "float")]
+                attention::ATTENTION_F32
             );
             "op-softmax" SOFTMAX => kernels!(
                 #[cfg(feature = "float")]

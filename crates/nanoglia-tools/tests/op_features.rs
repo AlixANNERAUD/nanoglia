@@ -103,6 +103,10 @@ const FEATURES: &[(&str, bool)] = &[
         cfg!(feature = "op-squared-difference"),
     ),
     ("op-squeeze", cfg!(feature = "op-squeeze")),
+    (
+        "op-stablehlo-composite",
+        cfg!(feature = "op-stablehlo-composite"),
+    ),
     ("op-strided-slice", cfg!(feature = "op-strided-slice")),
     ("op-sub", cfg!(feature = "op-sub")),
     ("op-sum", cfg!(feature = "op-sum")),

@@ -72,9 +72,11 @@ cases, see `testdata/README.md`).
   on the absence of one. `crates/nanoglia-tools/tests/op_features.rs` fails until all of this
   agrees, and `mise run op-features` builds each feature alone. A build with
   `default-features = false` must name `all-ops` or its operators, or no model loads. One
-  exception: `STABLEHLO_COMPOSITE` has no feature (`BuiltinOp::feature` returns `None`). Loading
-  inlines it in all builds and runs the operators of its decomposition, which need their own
-  features; `nanoglia check` lists them.
+  exception: `STABLEHLO_COMPOSITE` has the feature `op-stablehlo-composite`, but the feature does
+  not control inlining. Loading inlines the decomposition in all builds and runs the operators of
+  the decomposition, which need their own features; `nanoglia check` lists them. The feature gates
+  only the fused kernels of composites (`rust/attention_f32` in `nanoglia-kernels`), which a
+  backend runs only for `OpOptions::FusedComposite`.
 
 ## Testing
 

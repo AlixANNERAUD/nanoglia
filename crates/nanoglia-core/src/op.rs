@@ -166,8 +166,11 @@ impl BuiltinOp {
     /// operator no bundled backend has a kernel for.
     ///
     /// Every such feature is on by default (feature `all-ops`); a firmware that turns the default
-    /// features off enables those of the operators of its models. A backend only declares the
-    /// features of the operators it has kernels for; the `nanoglia` crate declares them all.
+    /// features off enables those of the operators of its models. One exception:
+    /// `STABLEHLO_COMPOSITE` runs without its feature, because loading inlines its
+    /// decomposition. Its feature only adds the fused kernels of composites. A backend only
+    /// declares the features of the operators it has kernels for; the `nanoglia` crate declares
+    /// them all.
     ///
     /// ```
     /// use nanoglia_core::BuiltinOp;
@@ -243,6 +246,7 @@ impl BuiltinOp {
             Self::SQRT => "op-sqrt",
             Self::SQUARED_DIFFERENCE => "op-squared-difference",
             Self::SQUEEZE => "op-squeeze",
+            Self::STABLEHLO_COMPOSITE => "op-stablehlo-composite",
             Self::STRIDED_SLICE => "op-strided-slice",
             Self::SUB => "op-sub",
             Self::SUM => "op-sum",
@@ -454,6 +458,49 @@ impl<'a> CompositeOptions<'a> {
     }
 }
 
+/// A composite operation that a backend may run with one fused kernel instead of the operators
+/// of its decomposition. A loader may pass it only after it verifies that the decomposition is
+/// the one the kernel computes, and it takes the options of the kernel from the constants of the
+/// decomposition. The loader of this version never passes it: it inlines every composite.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum FusedComposite {
+    /// `odml.scaled_dot_product_attention`: attention of a query over keys and values, with an
+    /// additive mask ([`AttentionOptions`]).
+    ScaledDotProductAttention(AttentionOptions),
+}
+
+/// Options of the fused attention kernel.
+///
+/// The model multiplies the query and the key by two constants, then computes the scores, adds
+/// the mask, applies a softmax and multiplies the result by the values. The constants are the
+/// square root of the attention scale. The kernel multiplies by each constant, as the
+/// decomposition does, because one multiplication by the attention scale rounds differently.
+/// The options cannot describe a decomposition without one of the two multiplications: a scale
+/// of 1 is not the same, because the multiplication clamps infinities.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct AttentionOptions {
+    /// The constant that multiplies the query (`f32`, the exact value of the model).
+    pub query_scale: f32,
+    /// The constant that multiplies the key (`f32`, the exact value of the model).
+    pub key_scale: f32,
+    /// The inverse temperature of the softmax.
+    pub softmax_beta: f32,
+}
+
+impl AttentionOptions {
+    /// Options with these values. The struct is `#[non_exhaustive]`, so that fields can be
+    /// added.
+    pub const fn new(query_scale: f32, key_scale: f32, softmax_beta: f32) -> Self {
+        Self {
+            query_scale,
+            key_scale,
+            softmax_beta,
+        }
+    }
+}
+
 /// Options decoded from the model for the operators nanoglia knows.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 #[non_exhaustive]
@@ -573,6 +620,16 @@ pub enum OpOptions<'a> {
     },
     /// `STABLEHLO_COMPOSITE`, from `builtin_options_2`.
     Composite(CompositeOptions<'a>),
+    /// A `STABLEHLO_COMPOSITE` for which a loader verifies that the decomposition is one of the
+    /// [`FusedComposite`] operations. The operator then has the inputs and outputs of the
+    /// composite, and a backend may run the whole operation with one kernel. The loader of this
+    /// version never produces it.
+    FusedComposite {
+        /// The options of the composite operator in the model.
+        composite: CompositeOptions<'a>,
+        /// The verified operation, with the options of its kernel.
+        kind: FusedComposite,
+    },
     /// Raw options of a custom operator.
     Custom(&'a [u8]),
 }
@@ -676,7 +733,7 @@ mod tests {
                 assert_eq!(f, expected, "{feature}");
             }
         }
-        assert_eq!(count, 72);
+        assert_eq!(count, 73);
         assert_eq!(BuiltinOp(-1).feature(), None);
         assert_eq!(BuiltinOp(210).feature(), None);
     }

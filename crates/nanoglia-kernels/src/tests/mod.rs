@@ -14,6 +14,7 @@ use std::vec;
 use std::vec::Vec;
 
 mod arg_min_max_tests;
+mod attention_tests;
 mod binary_tests;
 mod broadcast_to_tests;
 mod dynamic_update_slice_tests;
