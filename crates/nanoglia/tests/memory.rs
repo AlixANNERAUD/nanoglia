@@ -5,7 +5,7 @@ use core::alloc::Layout;
 use core::ptr::NonNull;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use nanoglia::core::allocator_api2::alloc::{AllocError, Allocator, Global};
-use nanoglia::{Arena, Encoding, Graph, MemoryRequirements, Target};
+use nanoglia::{Arena, Encoding, Graph, MemoryRequirements, ModelReport, Target};
 
 mod common;
 mod signature_models;
@@ -14,6 +14,7 @@ mod signature_models;
 struct Counting {
     allocations: AtomicUsize,
     live_bytes: AtomicUsize,
+    largest_allocation: AtomicUsize,
 }
 
 // SAFETY: forwards to the global allocator.
@@ -21,6 +22,8 @@ unsafe impl Allocator for Counting {
     fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
         self.allocations.fetch_add(1, Ordering::SeqCst);
         self.live_bytes.fetch_add(layout.size(), Ordering::SeqCst);
+        self.largest_allocation
+            .fetch_max(layout.size(), Ordering::SeqCst);
         Global.allocate(layout)
     }
 
@@ -271,6 +274,111 @@ fn requirements_only_borrow_working_memory() {
     .unwrap();
     assert_eq!(counting.allocations.load(Ordering::SeqCst), 1);
     assert_eq!(counting.live_bytes.load(Ordering::SeqCst), 0);
+}
+
+/// The bytes that `MemoryRequirements::compute_in` takes for the working memory of the planner.
+fn working_bytes(model: &common::Aligned) -> usize {
+    let counting = Counting::default();
+    MemoryRequirements::compute_in(
+        &[model.bytes()],
+        Encoding::Autodetect,
+        Target::Auto,
+        &counting,
+    )
+    .unwrap();
+    counting.largest_allocation.load(Ordering::SeqCst)
+}
+
+// The graph block does not hold the working memory of the planner and the prepared parameters
+// side by side: they share their bytes. The sizes before the change are those of the table of
+// `documentation/reference/memory.md`, for a 64-bit target.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn the_graph_block_is_smaller_by_the_working_memory() {
+    let before = [
+        ("kws_ref_model", 7712),
+        ("vww_96_int8", 29520),
+        ("pretrainedResnet_quant", 6192),
+        ("ad01_int8", 16288),
+    ];
+    for (name, before) in before {
+        let model = mlperf(name);
+        let working = working_bytes(&model);
+        let graph =
+            Graph::load_in(&[model.bytes()], Encoding::Autodetect, Target::Auto, Global).unwrap();
+        // The parameters are larger than the working memory of these models, so the working
+        // memory takes no bytes of its own.
+        // The saving is the working memory, up to the rounding of the start of the tail.
+        let saved = before - graph.graph_bytes();
+        assert!(
+            saved.abs_diff(working) < 16,
+            "{name}: saved {saved}, working {working}"
+        );
+    }
+}
+
+/// Loads `model` into a buffer of exactly the reported size of the graph block. `None` for a
+/// model that does not load with the default options. Otherwise whether the working memory of
+/// the planner is larger than the prepared parameters.
+fn load_into_the_reported_size(model: &common::Aligned) -> Option<bool> {
+    let report = ModelReport::check_in(
+        &[model.bytes()],
+        Encoding::Autodetect,
+        Target::Auto,
+        Global,
+        |_| {},
+    );
+    let memory = report.ok()?.memory.ok()?;
+    let needs = MemoryRequirements::compute_in(
+        &[model.bytes()],
+        Encoding::Autodetect,
+        Target::Auto,
+        Global,
+    )
+    .unwrap();
+    assert_eq!(needs, memory.requirements());
+    // The size of the graph block, in a buffer that is aligned.
+    let size = needs.graph_bytes;
+    let mut buffer = vec![0u8; size + 16];
+    let offset = buffer.as_ptr().align_offset(16);
+    let arena = Arena::new(&mut buffer[offset..offset + size]);
+    let graph =
+        Graph::load_in(&[model.bytes()], Encoding::Autodetect, Target::Auto, &arena).unwrap();
+    assert_eq!(arena.used(), size);
+    assert_eq!(graph.graph_bytes(), size);
+    // The block holds the larger of the working memory and the prepared parameters.
+    let working = working_bytes(model);
+    assert!(size >= working);
+    Some(working > memory.persistent_bytes)
+}
+
+#[test]
+fn a_buffer_of_the_reported_size_holds_the_graph() {
+    let mut models = vec![
+        mlperf("kws_ref_model"),
+        mlperf("vww_96_int8"),
+        mlperf("pretrainedResnet_quant"),
+        mlperf("ad01_int8"),
+        common::Aligned::read(&common::repo_root().join("testdata/language-model/model.tflite")),
+    ];
+    // The single-operator models have few parameters: the working memory is the larger.
+    let operators = common::repo_root().join("testdata/ops");
+    let mut cases: Vec<_> = std::fs::read_dir(operators)
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("model.tflite"))
+        .collect();
+    cases.sort();
+    models.extend(cases.iter().map(|path| common::Aligned::read(path)));
+
+    let (mut loaded, mut working_larger) = (0, 0);
+    for model in &models {
+        if let Some(larger) = load_into_the_reported_size(model) {
+            loaded += 1;
+            working_larger += usize::from(larger);
+        }
+    }
+    assert!(loaded > 400, "{loaded} models loaded");
+    assert!(working_larger > 0, "no model has more working memory");
 }
 
 #[test]
