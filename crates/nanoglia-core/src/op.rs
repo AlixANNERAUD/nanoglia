@@ -166,7 +166,9 @@ impl BuiltinOp {
     /// operator no bundled backend has a kernel for.
     ///
     /// Every such feature is on by default (feature `all-ops`); a firmware that turns the default
-    /// features off enables those of the operators of its models. A backend only declares the
+    /// features off enables those of the operators of its models. One exception:
+    /// `STABLEHLO_COMPOSITE` runs without its feature, because loading inlines its
+    /// decomposition; its feature only adds the fused kernels of composites. A backend only declares the
     /// features of the operators it has kernels for; the `nanoglia` crate declares them all.
     ///
     /// ```
@@ -456,8 +458,9 @@ impl<'a> CompositeOptions<'a> {
 }
 
 /// A composite operation that a backend may run with one fused kernel instead of the operators
-/// of its decomposition. The loader verifies that the decomposition is the one the kernel
-/// computes, and takes the options of the kernel from the constants of the decomposition.
+/// of its decomposition. A loader may pass it only after it verifies that the decomposition is
+/// the one the kernel computes, and it takes the options of the kernel from the constants of the
+/// decomposition. The loader of this version never passes it: it inlines every composite.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum FusedComposite {
@@ -472,6 +475,8 @@ pub enum FusedComposite {
 /// the mask, applies a softmax and multiplies the result by the values. The constants are the
 /// square root of the attention scale. The kernel multiplies by each constant, as the
 /// decomposition does, because one multiplication by the attention scale rounds differently.
+/// The options cannot describe a decomposition without one of the two multiplications: a scale
+/// of 1 is not the same, because the multiplication clamps infinities.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct AttentionOptions {
@@ -484,8 +489,8 @@ pub struct AttentionOptions {
 }
 
 impl AttentionOptions {
-    /// Options with these values, for the loader: the struct is `#[non_exhaustive]`, so that
-    /// fields can be added.
+    /// Options with these values. The struct is `#[non_exhaustive]`, so that fields can be
+    /// added.
     pub const fn new(query_scale: f32, key_scale: f32, softmax_beta: f32) -> Self {
         Self {
             query_scale,
@@ -614,8 +619,8 @@ pub enum OpOptions<'a> {
     },
     /// `STABLEHLO_COMPOSITE`, from `builtin_options_2`.
     Composite(CompositeOptions<'a>),
-    /// A `STABLEHLO_COMPOSITE` whose decomposition the loader verified as one of the
-    /// [`FusedComposite`] operations. The operator then has the inputs and outputs of the
+    /// A `STABLEHLO_COMPOSITE` whose decomposition is one of the [`FusedComposite`] operations,
+    /// as a loader verified. The loader of this version never produces it. The operator then has the inputs and outputs of the
     /// composite, and a backend may run the whole operation with one kernel.
     FusedComposite {
         /// The options of the composite operator in the model.

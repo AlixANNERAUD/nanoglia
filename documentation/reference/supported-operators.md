@@ -38,7 +38,10 @@ Which kernels exist also depends on the Cargo features
   `PADV2` (`BuiltinOp::feature()`; the list is in
   [Operator features](features.md#operator-features)). They are all on
   by default (`all-ops`). Without the feature of an operator, none of
-  the three backends claims it, whatever its types;
+  the three backends claims it, whatever its types. One exception:
+  `op-stablehlo-composite` holds only the fused kernels of composites,
+  and loading inlines a composite without it
+  ([Composite operators](#composite-operators));
 - kernels marked *float* also need feature `float`, kernels marked
   *int16* feature `int16` (the Feature column of the tables below).
 
@@ -79,7 +82,10 @@ the subgraph when it loads the model, recursively, and runs them with
 the kernels of the table below. The result is the same as LiteRT's: the
 same operators in the same order. No kernel is selected by the name of
 the composite, and the attributes of the operator are not read (the
-reference kernel does not read them either). These golden cases pin this
+reference kernel does not read them either). `nanoglia-kernels` has a
+fused kernel for `odml.scaled_dot_product_attention`,
+`rust/attention_f32` (feature `op-stablehlo-composite`), but loading does
+not select it: it inlines every composite. These golden cases pin this
 result against LiteRT ([Test data](../../testdata/README.md)):
 
 - `composite_rms_norm_f32`;

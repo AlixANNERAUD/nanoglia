@@ -10,8 +10,9 @@
 //! `(head_size + key_length) * 4` bytes of scratch memory.
 //!
 //! The output is bit-exact with the decomposition: each row runs the same `f32` operations on the
-//! same values in the same order, with the same operand order, so that even the payload of a NaN
-//! is the same. The order mirrors the kernels of the decomposition:
+//! same values in the same order, with the same operand order. The tests also compare the payloads
+//! of NaN values, on the host targets only: Rust does not guarantee these payloads. The order
+//! mirrors the kernels of the decomposition:
 //!
 //! 1. The query is multiplied by `query_scale` and clamped to `[f32::MIN, f32::MAX]` (`MUL`,
 //!    `elementwise.rs`: the tensor first, the constant second).
@@ -29,8 +30,13 @@
 //! The test of this kernel runs the decomposition with the kernels of the other modules and
 //! compares the bytes.
 //!
+//! The kernel scales each key again for each query position. For decoding (one query position)
+//! this is the work of the decomposition; for a longer query it is that work times the query
+//! length.
+//!
 //! The kernel claims an operator only with [`OpOptions::FusedComposite`] and the attention
-//! variant: the loader verifies the decomposition and takes the constants from it. Inputs:
+//! variant, which a loader passes after it verifies the decomposition. The loader of this
+//! version never passes it. Inputs:
 //! `[query, key, value, mask]`. The query and the output are `[batch, query_length, query_heads,
 //! head_size]`, the key and the value `[batch, key_length, key_heads, head_size]` with
 //! `query_heads` a multiple of `key_heads`, and the mask has rank 1 to 4 and broadcasts to

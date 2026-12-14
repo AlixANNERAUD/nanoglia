@@ -401,8 +401,8 @@ fn eval_refuses_buffers_that_are_too_small() {
     let persist: &[u8] = persist;
     let [q, k, v, mask] = case.inputs(1, 1.0);
     let (q, k, v, mask): (&[u8], &[u8], &[u8], &[u8]) = (buf(&q), buf(&k), buf(&v), buf(&mask));
-    let eval = |inputs: &[&[u8]], scratch: usize| {
-        let mut outputs: Vec<&mut [u8]> = vec![zeroed(2 * 2 * 4 * 4)];
+    let eval_into = |inputs: &[&[u8]], scratch: usize, output: usize| {
+        let mut outputs: Vec<&mut [u8]> = vec![zeroed(output)];
         let mut ctx = EvalCtx {
             inputs,
             outputs: &mut outputs,
@@ -412,7 +412,9 @@ fn eval_refuses_buffers_that_are_too_small() {
         };
         ATTENTION_F32.eval(&mut ctx)
     };
+    let eval = |inputs: &[&[u8]], scratch: usize| eval_into(inputs, scratch, 2 * 2 * 4 * 4);
     assert!(eval(&[q, k, v, mask], plan.scratch).is_ok());
+    assert!(eval_into(&[q, k, v, mask], plan.scratch, 2 * 2 * 4 * 4 - 4).is_err());
     assert!(eval(&[q, k, v, mask], plan.scratch - 4).is_err());
     assert!(eval(&[q, k, &v[..8], mask], plan.scratch).is_err());
     assert!(eval(&[q, k, v], plan.scratch).is_err());
