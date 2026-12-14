@@ -215,7 +215,7 @@ library's `sinf` and `cosf`; nanoglia ports glibc 2.41's. `sin_f32` and `cos_f32
 values, multiples of pi / 2, and values around 120). `sin_large_f32` and `cos_large_f32` take values
 of random sign whose magnitude goes from 1 to 1e38, with the largest `float32`.
 
-`STABLEHLO_COMPOSITE` has four cases. LiteRT runs the decomposition subgraph for
+`STABLEHLO_COMPOSITE` has ten cases. LiteRT runs the decomposition subgraph for
 each call; nanoglia inlines it at load. Each model has a signature
 `serving_default` for its entry subgraph, as the converters write it: nanoglia
 loads a model of several subgraphs only through a signature. LiteRT refuses a
@@ -226,8 +226,11 @@ read them.
   (`MUL`, `MEAN`, `ADD`, `RSQRT`, `MUL`, `MUL` over the last axis), whose weight
   is a constant of the entry subgraph. The oracle writes the attribute
   `epsilon`.
-- `composite_sdpa_decode_gqa_f32`, `composite_sdpa_prefill_f32` and
-  `composite_sdpa_all_masked_f32`: `odml.scaled_dot_product_attention`
+- `composite_sdpa_decode_gqa_f32`, `composite_sdpa_prefill_f32`,
+  `composite_sdpa_all_masked_f32`, `composite_sdpa_batched_f32`,
+  `composite_sdpa_multi_head_f32`, `composite_sdpa_nested_f32`,
+  `composite_sdpa_other_constants_f32`, `composite_sdpa_vector_mask_f32` and
+  `composite_attention_unrecognized_f32`: `odml.scaled_dot_product_attention`
   composites. The composite has `version` 0 and the attribute `scale`, `1 / sqrt(head size)`
   as a float32, as litert-torch 0.10.0 (the version that `tools/llm-export` pins) writes them.
   The oracle writes the structure of two decompositions that litert-torch 0.10.0 wrote:
@@ -266,6 +269,26 @@ read them.
     every key is masked with `-inf`. LiteRT's `ADD` clamps `-inf` to the lowest float32, so
     `SOFTMAX` sees equal scores and the output is the mean of the values over the keys, not
     NaN. The oracle checks this.
+  - The next cases have forms that the export of a language model does not write. Each has
+    the decode or the prefill decomposition, with these changes:
+  - `composite_sdpa_batched_f32` (two batches, query length 3, head size 8, prefill
+    decomposition): every shape has 2 in its first axis, and the scores are `[8, 3, 11]`. The
+    mask `[3, 11]` has rank 2 and is shared by the batches and the heads.
+  - `composite_sdpa_multi_head_f32` (query length 5, head size 8, prefill decomposition): four
+    key and value heads, as many as the query heads. `BROADCAST_TO` repeats each head once.
+  - `composite_sdpa_nested_f32` (query length 1, head size 8, decode decomposition): the two
+    calls of `composite_sdpa_decode_gqa_f32` are in the decomposition (subgraph 1) of a
+    composite `odml.attention_block` of the entry subgraph. The attention decomposition is
+    subgraph 2.
+  - `composite_sdpa_other_constants_f32` (query length 1, head size 8, decode decomposition):
+    the shape of `BROADCAST_TO` is an int64 constant, `sqrt(scale)` has the shape `[1]`, and
+    the mask `[4, 1, 11]` has rank 3: head `h` sees the first `7 + h` keys.
+  - `composite_sdpa_vector_mask_f32` (query length 5, head size 13, prefill decomposition):
+    the mask `[11]` has rank 1 and is shared by every query and head.
+  - `composite_attention_unrecognized_f32` (query length 1, head size 8, decode
+    decomposition): the `MUL` of the key by `sqrt(scale)` comes after its `TRANSPOSE`
+    `[0, 1, 3, 2]`. The values are the same, but the dataflow is not the one that
+    litert-torch writes.
 
 Not covered: int8 `CONCATENATION` with different input and output
 quantization, which the reference kernel rejects (as TensorFlow Lite Micro does).
