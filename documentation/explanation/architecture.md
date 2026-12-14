@@ -71,9 +71,9 @@ these steps (`crates/nanoglia/src/graph.rs`):
    and in step 6), so a backend must answer the same way each time. The
    kernel's `plan` reports how many bytes of persistent parameters and of
    scratch memory it needs, and can declare an in-place pair: an output
-   that may take the memory of an input. The sum of the
-   parameters, the tables and the planner's working memory gives the
-   size of the graph block; the largest scratch gives the size of the
+   that may take the memory of an input. The tables, then the larger of
+   the parameters and the planner's working memory (they share their
+   bytes), give the size of the graph block; the largest scratch gives the size of the
    scratch area.
 3. **Allocate the graph block**: the only allocation of the graph.
 4. **Plan the activations.** nanoglia computes, for each activation

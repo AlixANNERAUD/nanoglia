@@ -8,7 +8,10 @@ command-line tool on your computer, then the same check from Rust.
 
 The outputs below come from a Linux aarch64 computer on 2026-11-10, with
 the change that added the tool (on top of commit `136ee56`), on the
-MLPerf Tiny keyword spotting model of `testdata/mlperf-tiny/`.
+MLPerf Tiny keyword spotting model of `testdata/mlperf-tiny/`. The lines
+of the memory section were run again on 2026-12-14 with the change that
+made the planner's working memory share its bytes with the prepared
+parameters (on top of commit `3b1405e`).
 
 ## 1. Run the check
 
@@ -55,9 +58,9 @@ checked with: backends cmsis-nn, kernels; features float, int16, all-ops
 RUNS: 13 of 13 operators have a kernel.
 
 memory (bytes):
-  graph block             7712  of which prepared kernel parameters 5984
+  graph block             7008  of which prepared kernel parameters 5984
   execution context      16160  activations 16000 + scratch 160
-  one arena for both     23887  MemoryRequirements::arena_bytes(1)
+  one arena for both     23183  MemoryRequirements::arena_bytes(1)
   model                  53936  borrowed where it is stored, never copied
 
 Kernel selection does not depend on the target: a firmware built with these backends and
@@ -92,8 +95,8 @@ the output says what the check used; make it match:
   ```
 
   The int8 convolutions, pooling, fully-connected, softmax, `ADD` and
-  `MUL` then show `esp-nn/...` kernels, and the graph block grows (13664
-  bytes instead of 7712 for keyword spotting), since each of these
+  `MUL` then show `esp-nn/...` kernels, and the graph block grows (12960
+  bytes instead of 7008 for keyword spotting), since each of these
   operators also keeps the parameters of its CMSIS-NN fallback
   ([Memory](../reference/memory.md#mlperf-tiny-footprints)).
 
@@ -210,7 +213,10 @@ cargo run -p nanoglia-tools -- check testdata/language-model/model.tflite --stat
 
 The outputs below come from a Linux aarch64 computer on 2026-12-13, with
 the change that added `--states` (on top of commit `49a287d`), on the
-language model of `testdata/language-model/`.
+language model of `testdata/language-model/`. The sizes of the graph
+block and of the arena were run again on 2026-12-14 with the change that
+made the planner's working memory share its bytes with the prepared
+parameters (on top of commit `3b1405e`).
 
 ```text
 model: testdata/language-model/model.tflite (130792 bytes)
@@ -221,10 +227,10 @@ checked with: backends cmsis-nn, kernels; features float, int16, all-ops
 RUNS: 157 of 157 operators have a kernel.
 
 memory (bytes):
-  graph block            30048  of which prepared kernel parameters 14576
+  graph block            24928  of which prepared kernel parameters 14576
   execution context      21008  activations 20912 + scratch 96
   states in context       8192  4 states, all in place, 0 bytes copied after each inference
-  one arena for both     51071  MemoryRequirements::arena_bytes(1)
+  one arena for both     45951  MemoryRequirements::arena_bytes(1)
   model                 130792  borrowed where it is stored, never copied
 [...]
 ```
@@ -271,10 +277,10 @@ checked with: backends cmsis-nn, kernels; features float, int16, all-ops; withou
 RUNS: 157 of 157 operators have a kernel.
 
 memory (bytes):
-  graph block            30048  of which prepared kernel parameters 14576
+  graph block            24928  of which prepared kernel parameters 14576
   execution context      29280  activations 29184 + scratch 96
   states in context       8192  4 states, all copied, 8192 bytes copied after each inference
-  one arena for both     59343  MemoryRequirements::arena_bytes(1)
+  one arena for both     54223  MemoryRequirements::arena_bytes(1)
   model                 130792  borrowed where it is stored, never copied
 [...]
 ```
@@ -296,13 +302,13 @@ cargo run -p nanoglia-tools -- check testdata/mlperf-tiny/kws_ref_model.tflite -
 ```
 
 ```text
-DOES NOT FIT: every operator has a kernel, but the graph and one execution context need 23887 bytes, 7503 more than the budget of 16384.
+DOES NOT FIT: every operator has a kernel, but the graph and one execution context need 23183 bytes, 6799 more than the budget of 16384.
 
 memory (bytes):
-  graph block             7712  of which prepared kernel parameters 5984
+  graph block             7008  of which prepared kernel parameters 5984
   execution context      16160  activations 16000 + scratch 160
-  one arena for both     23887  MemoryRequirements::arena_bytes(1)
-  RAM budget             16384  7503 bytes short
+  one arena for both     23183  MemoryRequirements::arena_bytes(1)
+  RAM budget             16384  6799 bytes short
   model                  53936  borrowed where it is stored, never copied
 ```
 
@@ -376,7 +382,7 @@ fn model_runs() {
  1 DEPTHWISE_CONV_2D: cmsis-nn/depthwise_conv2d_s8
 [...]
 12 SOFTMAX: cmsis-nn/softmax_s8
-MemoryBreakdown { graph_bytes: 7712, context_bytes: 16160, persistent_bytes: 5984, activation_bytes: 16000, scratch_bytes: 160 }
+MemoryBreakdown { graph_bytes: 7008, context_bytes: 16160, persistent_bytes: 5984, activation_bytes: 16000, scratch_bytes: 160, state_bytes: 0, copied_state_bytes: 0 }
 ```
 
 The closure receives an `OperatorReport` per operator: `index()`,
@@ -407,8 +413,8 @@ operator on targets without atomic compare-and-swap (Cortex-M0+,
 It does not tell:
 
 - **The sizes on the device.** The graph block holds pointers, so a
-  32-bit target needs a little less than a 64-bit computer (7616 bytes
-  instead of 7712 for keyword spotting). The scratch size is the one of
+  32-bit target needs a little less than a 64-bit computer (6912 bytes
+  instead of 7008 for keyword spotting). The scratch size is the one of
   the code the computer runs, CMSIS-NN's portable C and ESP-NN's ANSI C:
   the Arm DSP and Helium paths of CMSIS-NN and ESP-NN's ESP32-S3 kernels
   may ask for another one. Leave a margin on a tight `--ram` budget and

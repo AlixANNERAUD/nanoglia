@@ -74,7 +74,7 @@ golden input step by step.
 $ cmake -S crates/nanoglia-c -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
 $ build/nanoglia_keyword_spotting testdata/mlperf-tiny/kws_ref_model.tflite \
       testdata/mlperf-tiny/golden/kws_ref_model/sample_0/input_0.bin
-graph 7712 bytes, context 16160 bytes, buffer 24335 of 32768 bytes
+graph 7008 bytes, context 16160 bytes, buffer 23967 of 32768 bytes
 13 steps: class 9, probability 0.992
 ```
 
@@ -192,10 +192,12 @@ if (nanoglia_memory_requirements(model, sizeof model, memory, sizeof memory, &ne
 a buffer of exactly `memory_bytes` bytes at all 16 alignments, and check
 that one byte less fails when the buffer starts one byte past a 16-byte
 boundary. It is the `arena_bytes(1)` of the Rust API plus the size of the
-handle: 448 bytes on a 64-bit host (Linux aarch64), 224 bytes on
-`thumbv7em-none-eabihf` (both measured on 2026-11-04 at commit `2c08c67`). For the
-keyword-spotting model on that host, `memory_bytes` is 24335 bytes
-(`graph_bytes` 7712, `context_bytes` 16160); the sizes of the other
+handle: 784 bytes on a 64-bit host (Linux aarch64; `memory_bytes` of the
+example above minus `arena_bytes(1)`, 2026-12-14, on top of commit `3b1405e` with the change that made the planner's working memory share its bytes with the prepared parameters), 224 bytes on
+`thumbv7em-none-eabihf` (measured on 2026-11-04 at commit `2c08c67`, not measured
+again). For the
+keyword-spotting model on the 64-bit host, `memory_bytes` is 23967 bytes
+(`graph_bytes` 7008, `context_bytes` 16160); the sizes of the other
 models and on 32-bit targets are in [Memory](../reference/memory.md#mlperf-tiny-footprints).
 As in Rust, compute them for your target and features, or print them on
 the device: CMSIS-NN may ask for other scratch sizes with the DSP

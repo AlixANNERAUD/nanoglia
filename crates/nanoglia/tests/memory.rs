@@ -5,7 +5,10 @@ use core::alloc::Layout;
 use core::ptr::NonNull;
 use core::sync::atomic::{AtomicUsize, Ordering};
 use nanoglia::core::allocator_api2::alloc::{AllocError, Allocator, Global};
-use nanoglia::{Arena, Encoding, Graph, MemoryRequirements, Target};
+use nanoglia::core::backend::{Backend, EvalCtx, FnKernel, Kernel, KernelPlan};
+use nanoglia::core::{Detail, ErrorCode, OpDesc, Result};
+use nanoglia::{Arena, Encoding, Graph, MemoryRequirements, ModelReport, Registry, Target};
+use std::sync::Mutex;
 
 mod common;
 mod signature_models;
@@ -14,6 +17,7 @@ mod signature_models;
 struct Counting {
     allocations: AtomicUsize,
     live_bytes: AtomicUsize,
+    largest_allocation: AtomicUsize,
 }
 
 // SAFETY: forwards to the global allocator.
@@ -21,6 +25,8 @@ unsafe impl Allocator for Counting {
     fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
         self.allocations.fetch_add(1, Ordering::SeqCst);
         self.live_bytes.fetch_add(layout.size(), Ordering::SeqCst);
+        self.largest_allocation
+            .fetch_max(layout.size(), Ordering::SeqCst);
         Global.allocate(layout)
     }
 
@@ -273,6 +279,116 @@ fn requirements_only_borrow_working_memory() {
     assert_eq!(counting.live_bytes.load(Ordering::SeqCst), 0);
 }
 
+/// The bytes that `MemoryRequirements::compute_in` takes for the working memory of the planner.
+fn working_bytes(model: &common::Aligned) -> usize {
+    let counting = Counting::default();
+    MemoryRequirements::compute_in(
+        &[model.bytes()],
+        Encoding::Autodetect,
+        Target::Auto,
+        &counting,
+    )
+    .unwrap();
+    counting.largest_allocation.load(Ordering::SeqCst)
+}
+
+// The graph block does not hold the working memory of the planner and the prepared parameters
+// side by side: they share their bytes. The sizes before the change were measured on a 64-bit
+// target at commit `3b1405e`.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn the_graph_block_is_smaller_by_the_working_memory() {
+    let before = [
+        ("kws_ref_model", 7712),
+        ("vww_96_int8", 29520),
+        ("pretrainedResnet_quant", 6192),
+        ("ad01_int8", 16288),
+    ];
+    for (name, before) in before {
+        let model = mlperf(name);
+        let working = working_bytes(&model);
+        let graph =
+            Graph::load_in(&[model.bytes()], Encoding::Autodetect, Target::Auto, Global).unwrap();
+        // The parameters are larger than the working memory of these models, so the working
+        // memory takes no bytes of its own.
+        // The saving is the working memory, up to the rounding of the start of the tail.
+        let saved = before - graph.graph_bytes();
+        assert!(
+            saved.abs_diff(working) < 16,
+            "{name}: saved {saved}, working {working}"
+        );
+    }
+}
+
+/// Loads `model` into a buffer of exactly the reported size of the graph block. `None` for a
+/// model that does not load with the default options. Otherwise whether the working memory of
+/// the planner is larger than the prepared parameters.
+fn load_into_the_reported_size(model: &common::Aligned) -> Option<bool> {
+    let report = ModelReport::check_in(
+        &[model.bytes()],
+        Encoding::Autodetect,
+        Target::Auto,
+        Global,
+        |_| {},
+    );
+    let memory = report.ok()?.memory.ok()?;
+    let needs = MemoryRequirements::compute_in(
+        &[model.bytes()],
+        Encoding::Autodetect,
+        Target::Auto,
+        Global,
+    )
+    .unwrap();
+    assert_eq!(needs, memory.requirements());
+    // The size of the graph block, in a buffer that is aligned.
+    let size = needs.graph_bytes;
+    let mut buffer = vec![0u8; size + 16];
+    let offset = buffer.as_ptr().align_offset(16);
+    let arena = Arena::new(&mut buffer[offset..offset + size]);
+    let graph =
+        Graph::load_in(&[model.bytes()], Encoding::Autodetect, Target::Auto, &arena).unwrap();
+    assert_eq!(arena.used(), size);
+    assert_eq!(graph.graph_bytes(), size);
+    // The block holds the larger of the working memory and the prepared parameters.
+    let working = working_bytes(model);
+    assert!(size >= working);
+    Some(working > memory.persistent_bytes)
+}
+
+#[test]
+fn a_buffer_of_the_reported_size_holds_the_graph() {
+    let mut models = vec![
+        mlperf("kws_ref_model"),
+        mlperf("vww_96_int8"),
+        mlperf("pretrainedResnet_quant"),
+        mlperf("ad01_int8"),
+        common::Aligned::read(&common::repo_root().join("testdata/language-model/model.tflite")),
+    ];
+    // The single-operator models have few parameters: the working memory is the larger.
+    let operators = common::repo_root().join("testdata/ops");
+    let mut cases: Vec<_> = std::fs::read_dir(operators)
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("model.tflite"))
+        .collect();
+    cases.sort();
+    models.extend(cases.iter().map(|path| common::Aligned::read(path)));
+
+    let (mut loaded, mut working_larger) = (0, 0);
+    for model in &models {
+        if let Some(larger) = load_into_the_reported_size(model) {
+            loaded += 1;
+            working_larger += usize::from(larger);
+        }
+    }
+    // A build without some operator features loads fewer models (314 in the int8-only build).
+    assert!(
+        loaded > models.len() / 2,
+        "{loaded} of {} models loaded",
+        models.len()
+    );
+    assert!(working_larger > 0, "no model has more working memory");
+}
+
 #[test]
 fn arena_of_the_required_size_is_enough_at_any_alignment() {
     for name in MLPERF {
@@ -356,4 +472,146 @@ fn invalid_owned_model_releases_its_allocation() {
     let model = Block::new_zeroed(32, &counting).unwrap();
     assert!(OwnedGraph::load_in(model, Encoding::Autodetect, Target::Cpu, &counting).is_err());
     assert_eq!(counting.live_bytes.load(Ordering::SeqCst), 0);
+}
+
+/// A default kernel that checks, before it prepares, that its parameter region is zeroed, as the
+/// contract of `Kernel::prepare` says.
+struct ZeroChecked(&'static dyn Kernel);
+
+impl Kernel for ZeroChecked {
+    fn name(&self) -> &'static str {
+        self.0.name()
+    }
+
+    fn plan(&self, op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
+        self.0.plan(op)
+    }
+
+    fn prepare(&self, op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {
+        assert!(
+            persist.iter().all(|&byte| byte == 0),
+            "operator {}: the parameters of {} are not zeroed",
+            op.index,
+            self.0.name()
+        );
+        self.0.prepare(op, persist)
+    }
+
+    fn eval(&self, ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
+        self.0.eval(ctx)
+    }
+}
+
+/// A backend that lends the kernels of the default registry, each wrapped in `ZeroChecked`. It
+/// lends the same wrapper each time for one kernel, as loading selects twice.
+#[derive(Default)]
+struct ZeroChecking {
+    kernels: Mutex<Vec<(usize, &'static ZeroChecked)>>,
+}
+
+impl Backend for ZeroChecking {
+    fn name(&self) -> &'static str {
+        "test"
+    }
+
+    fn select<'s>(&'s self, op: &OpDesc<'_, '_>) -> Option<&'s dyn Kernel> {
+        let inner = Registry::default()
+            .backends()
+            .iter()
+            .find_map(|backend| backend.select(op))?;
+        let key = inner as *const dyn Kernel as *const () as usize;
+        let mut kernels = self.kernels.lock().unwrap();
+        if let Some(&(_, kernel)) = kernels.iter().find(|(known, _)| *known == key) {
+            return Some(kernel);
+        }
+        let kernel: &'static ZeroChecked = Box::leak(Box::new(ZeroChecked(inner)));
+        kernels.push((key, kernel));
+        Some(kernel)
+    }
+}
+
+// The parameters of the first operator start on the intervals of the planner, which the planner
+// wrote: loading must zero these bytes before it prepares a kernel.
+#[test]
+fn the_parameters_are_zeroed_over_the_working_memory() {
+    let backend = ZeroChecking::default();
+    let backends: [&dyn Backend; 1] = [&backend];
+    let registry = Registry::new(&backends);
+    let mut models: Vec<_> = MLPERF.iter().map(|name| mlperf(name)).collect();
+    // The language model needs the float kernels.
+    if cfg!(feature = "float") {
+        models.push(common::Aligned::read(
+            &common::repo_root().join("testdata/language-model/model.tflite"),
+        ));
+    }
+    for model in &models {
+        let graph = Graph::load_with(
+            &registry,
+            &[model.bytes()],
+            Encoding::Autodetect,
+            Target::Auto,
+            Global,
+        )
+        .unwrap();
+        assert!(graph.graph_bytes() > 0);
+    }
+}
+
+/// How many times `GROWING` planned.
+static GROWING_PLANS: AtomicUsize = AtomicUsize::new(0);
+
+/// A kernel that breaks the contract of `plan`: the first plan, which sizes the graph block, asks
+/// for 16 bytes of parameters, and the next ones ask for more than the whole block.
+static GROWING: FnKernel = FnKernel {
+    name: "test/growing",
+    plan: |_| {
+        let persistent = match GROWING_PLANS.fetch_add(1, Ordering::SeqCst) {
+            0 => 16,
+            _ => 1 << 20,
+        };
+        Ok(KernelPlan::new(persistent, 0))
+    },
+    prepare: |_, _| panic!("prepared past the parameters that the block holds"),
+    eval: |_| Ok(()),
+};
+
+/// A backend that lends `GROWING` for operator 0 and the default kernels for the others.
+struct Growing;
+
+impl Backend for Growing {
+    fn name(&self) -> &'static str {
+        "test"
+    }
+
+    fn select<'s>(&'s self, op: &OpDesc<'_, '_>) -> Option<&'s dyn Kernel> {
+        if op.index == 0 {
+            return Some(&GROWING);
+        }
+        Registry::default()
+            .backends()
+            .iter()
+            .find_map(|backend| backend.select(op))
+    }
+}
+
+// The bytes after the prepared parameters can belong to the working memory, which loading does
+// not zero there: a kernel must not get them, even when the block is long enough.
+#[test]
+fn a_kernel_that_plans_more_parameters_when_it_prepares_is_refused() {
+    let model = mlperf("kws_ref_model");
+    let backends: [&dyn Backend; 1] = [&Growing];
+    let registry = Registry::new(&backends);
+    let error = Graph::load_with(
+        &registry,
+        &[model.bytes()],
+        Encoding::Autodetect,
+        Target::Auto,
+        Global,
+    )
+    .unwrap_err();
+    assert_eq!(
+        (error.code, error.detail),
+        (ErrorCode::Unknown, Detail::None)
+    );
+    assert!(GROWING_PLANS.load(Ordering::SeqCst) > 1);
 }

@@ -148,21 +148,25 @@ The row of stories260K comes from an x86_64 Linux computer on
 | Model | Model file | Graph block | Execution context | One arena for both |
 | --- | --- | --- | --- | --- |
 | stories260K, 5 layers, cache of 128 | 506768 | 77280 | 279776 | 357071 |
-| `testdata/language-model`, 2 layers, cache of 32 | 130792 | 30000 | 21008 | 51023 |
+| `testdata/language-model`, 2 layers, cache of 32 | 130792 | 24880 | 21008 | 45903 |
 
 The row of `testdata/language-model` comes from `nanoglia check` on an
 aarch64 Linux computer on 2026-12-13, with the tree of commit `5d40c8c`, with the kernels of `DYNAMIC_UPDATE_SLICE`, `RESHAPE`, `SQUEEZE`
 and `EXPAND_DIMS` running in place (the planner merges their input and
 output, see [In-place pairs](../reference/memory.md#in-place-pairs)). Before
 that change the execution context took 23024 bytes and one arena 53039
-bytes. The row of stories260K comes from a build before that change and
-has not been measured again with the merges. With the four caches
+bytes. The graph block and the arena of this row were run again on
+2026-12-14, on the same computer, with the change that made the planner's
+working memory share its bytes with the prepared parameters (on top of commit
+`3b1405e`): the graph block went from 30000 to 24880 bytes. The row of
+stories260K comes from a build before these changes and has not been
+measured again. With the four caches
 declared as states (`nanoglia check testdata/language-model/model.tflite
 --states auto`, on the same computer on 2026-12-13, on top of commit
 `49a287d` with the change that added `--states`), the execution context
 stays at 21008 bytes and the check reports 8192 bytes of states with
-nothing copied after an inference. The graph block grows to 30048 bytes
-(it holds the table of the states) and one arena to 51071. The planner does not merge a
+nothing copied after an inference. The graph block grows to 24928 bytes
+(it holds the table of the states; the check of 2026-12-14, on top of commit `3b1405e` with that change) and one arena to 45951. The planner does not merge a
 pinned input, so pinned caches would still be copied by
 `DYNAMIC_UPDATE_SLICE`; the caches of step 4 are states, which the planner
 does merge.

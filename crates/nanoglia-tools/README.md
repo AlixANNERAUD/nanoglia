@@ -18,14 +18,14 @@ checked with: backends cmsis-nn, kernels; features float, int16, all-ops
 RUNS: 13 of 13 operators have a kernel.
 
 memory (bytes):
-  graph block             7712  of which prepared kernel parameters 5984
+  graph block             7008  of which prepared kernel parameters 5984
   execution context      16160  activations 16000 + scratch 160
-  one arena for both     23887  MemoryRequirements::arena_bytes(1)
-  RAM budget            262144  fits, 238257 bytes left
+  one arena for both     23183  MemoryRequirements::arena_bytes(1)
+  RAM budget            262144  fits, 238961 bytes left
   model                  53936  borrowed where it is stored, never copied
 ```
 
-(MLPerf Tiny keyword spotting, on a Linux aarch64 computer, 2026-11-10; the lines cut here and the closing notes are in the guide.)
+(MLPerf Tiny keyword spotting, on a Linux aarch64 computer, 2026-11-10; the sizes of the memory section, 2026-12-14; the lines cut here and the closing notes are in the guide.)
 
 Install the `nanoglia` command from crates.io with `cargo install nanoglia-tools` (a C compiler is needed: the tool builds CMSIS-NN and ESP-NN), then run `nanoglia check <MODEL.tflite>`. From a clone of the repository (`mise run submodules` first), `cargo run -p nanoglia-tools -- check <MODEL.tflite>` runs it without installing it.
 
@@ -65,15 +65,15 @@ checked with: backends cmsis-nn, kernels; features float, int16, all-ops
 RUNS: 157 of 157 operators have a kernel.
 
 memory (bytes):
-  graph block            30048  of which prepared kernel parameters 14576
+  graph block            24928  of which prepared kernel parameters 14576
   execution context      21008  activations 20912 + scratch 96
   states in context       8192  4 states, all in place, 0 bytes copied after each inference
-  one arena for both     51071  MemoryRequirements::arena_bytes(1)
+  one arena for both     45951  MemoryRequirements::arena_bytes(1)
   model                 130792  borrowed where it is stored, never copied
 [...]
 ```
 
-(The language model of `testdata/language-model`, on a Linux aarch64 computer, 2026-12-13, on top of commit `49a287d` with the change that added the option; the lines cut here and the closing notes are in the guide.) The caches are updated in place: 8192 bytes of states, nothing copied, and the context has the size it has without states. With `--without-in-place`, the context is 29280 bytes and each inference copies 8192 bytes. `ModelReport` gives the bytes of the states, not a mode for each state, so the line says "all in place" or "all copied" only when the two sums decide it.
+(The language model of `testdata/language-model`, on a Linux aarch64 computer, 2026-12-13, on top of commit `49a287d` with the change that added the option; the graph block and the arena run again on 2026-12-14, on top of commit `3b1405e` with the change that made the planner's working memory share its bytes with the prepared parameters; the lines cut here and the closing notes are in the guide.) The caches are updated in place: 8192 bytes of states, nothing copied, and the context has the size it has without states. With `--without-in-place`, the context is 29280 bytes and each inference copies 8192 bytes. `ModelReport` gives the bytes of the states, not a mode for each state, so the line says "all in place" or "all copied" only when the two sums decide it.
 
 ## What is checked, and with what
 
