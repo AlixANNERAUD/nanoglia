@@ -508,9 +508,8 @@ impl<'m, A: Allocator> Graph<'m, A> {
         // the check of each parameter region below would refuse the load.
         let dirty = sizing.working_size.min(sizing.persist_total);
         let shared = sizing.persist_start.checked_add(dirty);
-        if let Some(shared) = shared.and_then(|end| memory.get_mut(sizing.persist_start..end)) {
-            shared.fill(0);
-        }
+        let shared = shared.and_then(|end| memory.get_mut(sizing.persist_start..end));
+        shared.unwrap_or_default().fill(0);
 
         // Kernels: prepare their parameters and fill the operator, I/O and segment tables.
         let mut persist_offset = sizing.persist_start;
