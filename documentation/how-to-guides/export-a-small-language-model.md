@@ -157,8 +157,8 @@ output, see [In-place pairs](../reference/memory.md#in-place-pairs)). Before
 that change the execution context took 23024 bytes and one arena 53039
 bytes. The graph block and the arena of this row were run again on
 2026-12-14, on the same computer, with the change that made the planner's
-working memory share its bytes with the prepared parameters (commit
-`b3afc1f`): the graph block went from 30000 to 24880 bytes. The row of
+working memory share its bytes with the prepared parameters (on top of commit
+`3b1405e`): the graph block went from 30000 to 24880 bytes. The row of
 stories260K comes from a build before these changes and has not been
 measured again. With the four caches
 declared as states (`nanoglia check testdata/language-model/model.tflite
@@ -166,7 +166,7 @@ declared as states (`nanoglia check testdata/language-model/model.tflite
 `49a287d` with the change that added `--states`), the execution context
 stays at 21008 bytes and the check reports 8192 bytes of states with
 nothing copied after an inference. The graph block grows to 24928 bytes
-(it holds the table of the states; the check of 2026-12-14, commit `b3afc1f`) and one arena to 45951. The planner does not merge a
+(it holds the table of the states; the check of 2026-12-14, on top of commit `3b1405e` with that change) and one arena to 45951. The planner does not merge a
 pinned input, so pinned caches would still be copied by
 `DYNAMIC_UPDATE_SLICE`; the caches of step 4 are states, which the planner
 does merge.

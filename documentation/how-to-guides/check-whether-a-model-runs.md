@@ -11,7 +11,7 @@ the change that added the tool (on top of commit `136ee56`), on the
 MLPerf Tiny keyword spotting model of `testdata/mlperf-tiny/`. The lines
 of the memory section were run again on 2026-12-14 with the change that
 made the planner's working memory share its bytes with the prepared
-parameters (commit `b3afc1f`).
+parameters (on top of commit `3b1405e`).
 
 ## 1. Run the check
 
@@ -216,7 +216,7 @@ the change that added `--states` (on top of commit `49a287d`), on the
 language model of `testdata/language-model/`. The sizes of the graph
 block and of the arena were run again on 2026-12-14 with the change that
 made the planner's working memory share its bytes with the prepared
-parameters (commit `b3afc1f`).
+parameters (on top of commit `3b1405e`).
 
 ```text
 model: testdata/language-model/model.tflite (130792 bytes)
@@ -382,7 +382,7 @@ fn model_runs() {
  1 DEPTHWISE_CONV_2D: cmsis-nn/depthwise_conv2d_s8
 [...]
 12 SOFTMAX: cmsis-nn/softmax_s8
-MemoryBreakdown { graph_bytes: 7712, context_bytes: 16160, persistent_bytes: 5984, activation_bytes: 16000, scratch_bytes: 160 }
+MemoryBreakdown { graph_bytes: 7008, context_bytes: 16160, persistent_bytes: 5984, activation_bytes: 16000, scratch_bytes: 160, state_bytes: 0, copied_state_bytes: 0 }
 ```
 
 The closure receives an `OperatorReport` per operator: `index()`,
@@ -413,8 +413,8 @@ operator on targets without atomic compare-and-swap (Cortex-M0+,
 It does not tell:
 
 - **The sizes on the device.** The graph block holds pointers, so a
-  32-bit target needs a little less than a 64-bit computer (7616 bytes
-  instead of 7712 for keyword spotting). The scratch size is the one of
+  32-bit target needs a little less than a 64-bit computer (6912 bytes
+  instead of 7008 for keyword spotting). The scratch size is the one of
   the code the computer runs, CMSIS-NN's portable C and ESP-NN's ANSI C:
   the Arm DSP and Helium paths of CMSIS-NN and ESP-NN's ESP32-S3 kernels
   may ask for another one. Leave a margin on a tight `--ram` budget and

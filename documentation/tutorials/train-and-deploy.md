@@ -673,18 +673,19 @@ sample_5: [  -2, -123,   -2] -> idle   0.492  same as LiteRT
 ```
 
 The program did not change: it reads the scale, the zero point and the
-shapes from the model. The sizes on the first line and the `arena` line
-of this PyTorch output were recorded before the graph block shared the
-planner's working memory with the prepared parameters (2026-12-14, commit
-`b3afc1f`). They were not run again, because litert-torch has no wheel for
-the aarch64 computer of that measurement. The graph block is now smaller.
-`sample_5` is worth a look. It is a weak circle,
+shapes from the model. `sample_5` is worth a look. It is a weak circle,
 and this model gives `idle` and `circle` the same score, so the answer
 is the first of the two, `idle`: a wrong answer, from a model that is
 right on 97.67 % of the test windows. nanoglia gives the same wrong
 answer as LiteRT, with the same bytes. A comparison with the reference
 tells you that the device computes what you trained; whether what you
 trained is good enough is the accuracy of step 3.
+
+The sizes on the first line and the `arena` line of this PyTorch output
+were recorded before the graph block shared the planner's working memory
+with the prepared parameters. They were not run again: litert-torch has
+no wheel for the aarch64 computer that measured the other outputs of this
+tutorial on 2026-12-14. The graph block is now smaller than shown here.
 
 ## 9. Next: on a microcontroller
 

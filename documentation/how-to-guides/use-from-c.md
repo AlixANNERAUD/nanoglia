@@ -193,7 +193,7 @@ a buffer of exactly `memory_bytes` bytes at all 16 alignments, and check
 that one byte less fails when the buffer starts one byte past a 16-byte
 boundary. It is the `arena_bytes(1)` of the Rust API plus the size of the
 handle: 784 bytes on a 64-bit host (Linux aarch64; `memory_bytes` of the
-example above minus `arena_bytes(1)`, 2026-12-14, commit `b3afc1f`), 224 bytes on
+example above minus `arena_bytes(1)`, 2026-12-14, on top of commit `3b1405e` with the change that made the planner's working memory share its bytes with the prepared parameters), 224 bytes on
 `thumbv7em-none-eabihf` (measured on 2026-11-04 at commit `2c08c67`, not measured
 again). For the
 keyword-spotting model on the 64-bit host, `memory_bytes` is 23967 bytes

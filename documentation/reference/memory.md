@@ -28,7 +28,8 @@ context then allocate.
 
 The C API (`nanoglia-c`) keeps the same contract with one buffer from
 the caller: `nanoglia_load()` places its handle (the graph and one
-context, 784 bytes on a 64-bit host, 224 on `thumbv7em-none-eabihf`)
+context, 784 bytes on a 64-bit host, 224 on `thumbv7em-none-eabihf`
+measured on 2026-11-04 and not measured again)
 there, followed by an `Arena` holding the two blocks, so it needs
 `arena_bytes(1)` plus the handle
 ([Use nanoglia from C](../how-to-guides/use-from-c.md#the-memory)).
@@ -400,7 +401,7 @@ testdata/mlperf-tiny/kws_ref_model.tflite` on a Linux aarch64 host,
 The four int8 reference models of `testdata/mlperf-tiny/`. Graph and
 context sizes measured with `Graph::graph_bytes()` and
 `context_bytes()` on 2026-12-14 with the change that made items 7 and 8
-of the graph block share their bytes (commit `b3afc1f`), default
+of the graph block share their bytes (on top of commit `3b1405e`), default
 features:
 
 - 64-bit: Linux aarch64 host, printed by the test
@@ -426,7 +427,7 @@ tensor, lay beside the prepared parameters. For
 `testdata/language-model` the graph block goes from 30000 to 24880 bytes
 (`cargo run -p nanoglia-tools -- check
 testdata/language-model/model.tflite`, aarch64 Linux, 64-bit build,
-2026-12-14, commit `b3afc1f`; the model needs 14576 bytes of parameters).
+2026-12-14, on top of commit `3b1405e` with that change; the model needs 14576 bytes of parameters).
 
 The 32-bit `arena_bytes(1)` column is computed with the formula above.
 With an `Arena` whose buffer starts on a 16-byte boundary, `Arena::used()`
@@ -565,8 +566,11 @@ its USB loop and serves the USB and timer interrupts, where the emulated
 one reads memory-mapped registers (which frames make up the difference
 has not been measured). All five run: the largest, visual wake words,
 takes about half of what is free. The graphs are those of the 32-bit
-column of the [footprints](#mlperf-tiny-footprints), to the byte (7616
-for keyword spotting); the contexts differ from it where CMSIS-NN's DSP
+column of the [footprints](#mlperf-tiny-footprints) as measured at
+commit `d98b750`, to the byte (7616 for keyword spotting), before the
+working memory of the planner shared its bytes with the prepared
+parameters. The board has not run the smaller graph blocks of the table
+above. The contexts differ from it where CMSIS-NN's DSP
 kernels ask
 for other scratch sizes than its portable C code (keyword spotting,
 visual wake words). The single-operator cases of `testdata/ops/` are
