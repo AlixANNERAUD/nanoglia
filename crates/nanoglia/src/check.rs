@@ -6,7 +6,8 @@ use crate::{Encoding, LoadOptions, MemoryBreakdown, Registry, Target};
 use core::alloc::Layout;
 use nanoglia_core::backend::{BackendKind, KernelPlan};
 use nanoglia_core::{
-    ALIGN, Allocator, Block, CompositeOptions, Detail, Error, OpCode, Result, TensorDesc, align_up,
+    ALIGN, Allocator, Block, CompositeOptions, Detail, Error, OpCode, OpOptions, Result,
+    TensorDesc, align_up,
 };
 use nanoglia_tflite::OperatorHeader;
 
@@ -37,12 +38,14 @@ pub struct SelectedKernel {
 /// The operators are those of the graph that loading builds: each `STABLEHLO_COMPOSITE`
 /// operator is replaced by the operators of its decomposition subgraph
 /// ([`Self::composite`] names it), and a composite operator that cannot be replaced is
-/// reported as an operator without a kernel.
+/// reported as an operator without a kernel. A composite operator that loading fuses stays one
+/// operator ([`Self::fused_composite`] names it).
 #[derive(Clone, Copy)]
 pub struct OperatorReport<'a> {
     scope: Scope<'a>,
     index: usize,
     header: OperatorHeader<'a>,
+    fused: Option<CompositeOptions<'a>>,
     kernel: Result<SelectedKernel>,
 }
 
@@ -51,6 +54,10 @@ impl core::fmt::Debug for OperatorReport<'_> {
         f.debug_struct("OperatorReport")
             .field("index", &self.index)
             .field("composite", &self.composite().map(|options| options.name))
+            .field(
+                "fused_composite",
+                &self.fused_composite().map(|options| options.name),
+            )
             .field("opcode", &self.header.code)
             .field("version", &self.header.version)
             .field("kernel", &self.kernel)
@@ -78,6 +85,15 @@ impl<'a> OperatorReport<'a> {
     /// subgraph.
     pub fn composite(&self) -> Option<CompositeOptions<'a>> {
         self.scope.composite()
+    }
+
+    /// The options of this operator, if it is a `STABLEHLO_COMPOSITE` operator that loading
+    /// fuses, such as the name `odml.scaled_dot_product_attention`: the operator then runs as
+    /// one operator with a fused kernel, and the report has no operator for its decomposition.
+    /// `None` for any other operator, and for a composite operator that loading inlines or
+    /// refuses (with [`LoadOptions::without_fusion`], always).
+    pub fn fused_composite(&self) -> Option<CompositeOptions<'a>> {
+        self.fused
     }
 
     /// The operator code. [`BuiltinOp::name`](nanoglia_core::BuiltinOp::name) gives the name of
@@ -336,14 +352,14 @@ impl ModelReport {
         let mut unsupported = 0usize;
         let mut first_error = None;
         let counts = inline::walk(&opened, registry, target, |step| {
-            let (index, scope, op, kernel) = match step {
+            let (index, scope, op, kernel, kind) = match step {
                 Visit::Instance { .. } => return Ok(()),
                 Visit::Refused {
                     index,
                     scope,
                     op,
                     error,
-                } => (index, scope, op, Err(error)),
+                } => (index, scope, op, Err(error), None),
                 Visit::Operator {
                     index,
                     scope,
@@ -359,10 +375,19 @@ impl ModelReport {
                             kind: choice.kind,
                             plan: choice.plan,
                         });
-                    (index, scope, op, kernel)
+                    (index, scope, op, kernel, fused)
                 }
             };
-            let header = scope.subgraph()?.operator_header(op)?;
+            let subgraph = scope.subgraph()?;
+            let header = subgraph.operator_header(op)?;
+            // A fused operator keeps the options of its composite: the name says what it computes.
+            let fused = match kind {
+                Some(_) => match subgraph.operator(op)?.options {
+                    OpOptions::Composite(options) => Some(options),
+                    _ => None,
+                },
+                None => None,
+            };
             if let Err(error) = kernel {
                 unsupported += 1;
                 first_error.get_or_insert(error);
@@ -371,6 +396,7 @@ impl ModelReport {
                 scope: *scope,
                 index,
                 header,
+                fused,
                 kernel,
             });
             Ok(())
