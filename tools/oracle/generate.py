@@ -2346,9 +2346,20 @@ def composite_cases():
     save_op_case(name, b.build([x], [y]), [uniform(rng, shape, -2.0, 2.0)], tolerance=0)
 
 
-def sdpa_decomposition(b: ModelBuilder, q_len, heads, kv_heads, kv_len, head_size) -> int:
+def sdpa_decomposition(b: ModelBuilder, q_len, heads, kv_heads, kv_len, head_size, batch=1,
+                       mask_shape=None, key_scale_after_transpose=False,
+                       other_constants=False) -> int:
     """Add the decomposition of an `odml.scaled_dot_product_attention` composite as a subgraph
     of `b`, and return its index.
+
+    `batch` and `mask_shape` (by default `[1, 1, q_len, kv_len]`) give shapes that litert-torch
+    does not write for a language model: several batches multiply the first axis of every
+    shape, and a mask of another rank changes the shape of the masked scores, as `ADD`
+    broadcasts them. `key_scale_after_transpose` moves the `MUL` of the key after its
+    `TRANSPOSE` `[0, 1, 3, 2]`: a decomposition that computes the same values in another
+    dataflow than the one litert-torch writes. `other_constants` writes the shape of
+    `BROADCAST_TO` as int64 and `sqrt(scale)` with the shape `[1]`, two forms that the
+    operators accept and that litert-torch does not write.
 
     The inputs are the query `[1, q_len, heads, head_size]`, the key and the value `[1,
     kv_len, kv_heads, head_size]` and the mask `[1, 1, q_len, kv_len]`; the output has the
@@ -2387,10 +2398,13 @@ def sdpa_decomposition(b: ModelBuilder, q_len, heads, kv_heads, kv_len, head_siz
     index = b.add_subgraph("odml.scaled_dot_product_attention.impl")
     groups = heads // kv_heads
     prefill = q_len > 1
-    q = add_act(b, "q", FLOAT, [1, q_len, heads, head_size])
-    k = add_act(b, "k", FLOAT, [1, kv_len, kv_heads, head_size])
-    v = add_act(b, "v", FLOAT, [1, kv_len, kv_heads, head_size])
-    mask = add_act(b, "mask", FLOAT, [1, 1, q_len, kv_len])
+    n = batch
+    bh = batch * heads
+    mask_shape = mask_shape or [1, 1, q_len, kv_len]
+    q = add_act(b, "q", FLOAT, [n, q_len, heads, head_size])
+    k = add_act(b, "k", FLOAT, [n, kv_len, kv_heads, head_size])
+    v = add_act(b, "v", FLOAT, [n, kv_len, kv_heads, head_size])
+    mask = add_act(b, "mask", FLOAT, mask_shape)
 
     def constant(name, values):
         return b.add_tensor(name, np.int32, [len(values)], data=np.array(values, np.int32))
@@ -2402,44 +2416,54 @@ def sdpa_decomposition(b: ModelBuilder, q_len, heads, kv_heads, kv_len, head_siz
     # (bytes `f0 37 18 3f` for head size 8). For another head size it is computed here as the
     # float32 square root of the float32 scale.
     root_scale = np.float32(np.sqrt(sdpa_scale(head_size)))
-    scale = b.add_tensor("sqrt_scale", np.float32, [], data=np.array(root_scale, np.float32))
+    scale_shape = [1] if other_constants else []
+    scale = b.add_tensor("sqrt_scale", np.float32, scale_shape,
+                         data=np.full(scale_shape, root_scale, np.float32))
     context_shape = constant(
-        "context_shape", [1, heads, q_len, head_size] if prefill else [1, q_len, heads, head_size])
-    v_batch_shape = constant("v_batch_shape", [heads, kv_len, head_size])
-    scores_shape = constant("scores_shape", [heads, q_len, kv_len])
-    k_batch_shape = constant("k_batch_shape", [heads, head_size, kv_len])
-    q_batch_shape = constant("q_batch_shape", [heads, q_len, head_size])
+        "context_shape", [n, heads, q_len, head_size] if prefill else [n, q_len, heads, head_size])
+    v_batch_shape = constant("v_batch_shape", [bh, kv_len, head_size])
+    scores_shape = constant("scores_shape", [bh, q_len, kv_len])
+    k_batch_shape = constant("k_batch_shape", [bh, head_size, kv_len])
+    q_batch_shape = constant("q_batch_shape", [bh, q_len, head_size])
     swap_axes = constant("perm_swap_axes", [0, 1, 3, 2])
-    wide_shape = constant("wide_shape", [1, heads, kv_len, head_size])
-    grouped_shape = constant("grouped_shape", [1, kv_heads, 1, kv_len, head_size])
+    wide_shape = constant("wide_shape", [n, heads, kv_len, head_size])
+    grouped_shape = constant("grouped_shape", [n, kv_heads, 1, kv_len, head_size])
     if not prefill:
         heads_first = constant("perm_heads_first", [0, 2, 1, 3])
-    repeated_shape = constant("repeated_shape", [1, kv_heads, groups, kv_len, head_size])
+    repeated = [n, kv_heads, groups, kv_len, head_size]
+    if other_constants:
+        repeated_shape = b.add_tensor("repeated_shape", np.int64, [len(repeated)],
+                                      data=np.array(repeated, np.int64))
+    else:
+        repeated_shape = constant("repeated_shape", repeated)
 
     def act(name, shape):
         return add_act(b, name, FLOAT, shape)
 
-    query_shape = [1, q_len, heads, head_size]
-    k_heads_first = act("k_heads_first", [1, kv_heads, kv_len, head_size])
-    v_heads_first = act("v_heads_first", [1, kv_heads, kv_len, head_size])
-    k_grouped = act("k_grouped", [1, kv_heads, 1, kv_len, head_size])
-    k_repeated = act("k_repeated", [1, kv_heads, groups, kv_len, head_size])
-    k_wide = act("k_wide", [1, heads, kv_len, head_size])
-    v_grouped = act("v_grouped", [1, kv_heads, 1, kv_len, head_size])
-    v_repeated = act("v_repeated", [1, kv_heads, groups, kv_len, head_size])
+    query_shape = [n, q_len, heads, head_size]
+    k_heads_first = act("k_heads_first", [n, kv_heads, kv_len, head_size])
+    v_heads_first = act("v_heads_first", [n, kv_heads, kv_len, head_size])
+    k_grouped = act("k_grouped", [n, kv_heads, 1, kv_len, head_size])
+    k_repeated = act("k_repeated", [n, kv_heads, groups, kv_len, head_size])
+    k_wide = act("k_wide", [n, heads, kv_len, head_size])
+    v_grouped = act("v_grouped", [n, kv_heads, 1, kv_len, head_size])
+    v_repeated = act("v_repeated", [n, kv_heads, groups, kv_len, head_size])
     q_scaled = act("q_scaled", query_shape)
-    q_heads_first = act("q_heads_first", [1, heads, q_len, head_size]) if prefill else None
-    k_scaled = act("k_scaled", [1, heads, kv_len, head_size])
-    k_transposed = act("k_transposed", [1, heads, head_size, kv_len])
-    q_batch = act("q_batch", [heads, q_len, head_size])
-    k_batch = act("k_batch", [heads, head_size, kv_len])
-    scores = act("scores", [heads, q_len, kv_len])
-    masked = act("masked_scores", [1, heads, q_len, kv_len])
-    probabilities = act("probabilities", [1, heads, q_len, kv_len])
-    probabilities_batch = act("probabilities_batch", [heads, q_len, kv_len])
-    v_batch = act("v_batch", [heads, kv_len, head_size])
-    context = act("context", [heads, q_len, head_size])
-    context_wide = act("context_heads_first", [1, heads, q_len, head_size]) if prefill else None
+    q_heads_first = act("q_heads_first", [n, heads, q_len, head_size]) if prefill else None
+    k_scaled = act("k_scaled", [n, heads, head_size, kv_len] if key_scale_after_transpose
+                   else [n, heads, kv_len, head_size])
+    k_transposed = act("k_transposed", [n, heads, head_size, kv_len])
+    q_batch = act("q_batch", [bh, q_len, head_size])
+    k_batch = act("k_batch", [bh, head_size, kv_len])
+    scores = act("scores", [bh, q_len, kv_len])
+    # `ADD` broadcasts the scores and the mask.
+    masked_shape = list(np.broadcast_shapes((bh, q_len, kv_len), tuple(mask_shape)))
+    masked = act("masked_scores", masked_shape)
+    probabilities = act("probabilities", masked_shape)
+    probabilities_batch = act("probabilities_batch", [bh, q_len, kv_len])
+    v_batch = act("v_batch", [bh, kv_len, head_size])
+    context = act("context", [bh, q_len, head_size])
+    context_wide = act("context_heads_first", [n, heads, q_len, head_size]) if prefill else None
     out = act("output", query_shape)
 
     def transpose(x, perm, y):
@@ -2462,8 +2486,12 @@ def sdpa_decomposition(b: ModelBuilder, q_len, heads, kv_heads, kv_len, head_siz
     if prefill:
         transpose(q_scaled, heads_first, q_heads_first)
     q_matrix = q_heads_first if prefill else q_scaled
-    b.add_operator(Op.MUL, [k_wide, scale], [k_scaled], schema.MulOptionsT())
-    transpose(k_scaled, swap_axes, k_transposed)
+    if key_scale_after_transpose:
+        transpose(k_wide, swap_axes, k_scaled)
+        b.add_operator(Op.MUL, [k_scaled, scale], [k_transposed], schema.MulOptionsT())
+    else:
+        b.add_operator(Op.MUL, [k_wide, scale], [k_scaled], schema.MulOptionsT())
+        transpose(k_scaled, swap_axes, k_transposed)
     reshape(q_matrix, q_batch_shape, q_batch)
     reshape(k_transposed, k_batch_shape, k_batch)
     b.add_operator(Op.BATCH_MATMUL, [q_batch, k_batch], [scores], schema.BatchMatMulOptionsT())
@@ -2500,35 +2528,63 @@ def sdpa_mask(q_len, kv_len, visible):
     return mask
 
 
-def sdpa_case(name, q_len, heads, kv_heads, kv_len, head_size, mask, calls=1):
+def sdpa_case(name, q_len, heads, kv_heads, kv_len, head_size, mask, calls=1, batch=1,
+              nested=False, key_scale_after_transpose=False, other_constants=False):
     """A model of `calls` chained `odml.scaled_dot_product_attention` composites that share
     one decomposition subgraph and one mask. Each call has its own key and value inputs and
     takes the output of the previous call as its query. litert-torch writes one decomposition
     subgraph for each call; with `calls > 1` the case covers the sharing of a subgraph by
     several calls. The composite has `version` 0 and the attribute `scale`, as litert-torch
     writes them. Compared bit for bit: nanoglia runs the same float32 kernels in the same
-    order."""
+    order.
+
+    With `nested`, the calls are in the decomposition of one composite `odml.attention_block`
+    of subgraph `main`. `batch`, `key_scale_after_transpose` and `other_constants` go to
+    `sdpa_decomposition`; the mask has the shape of the array that `mask` returns."""
     rng = rng_for(name)
+    mask_value = mask()
     b = ModelBuilder()
-    q = add_act(b, "query", FLOAT, [1, q_len, heads, head_size])
-    caches = [(add_act(b, f"key_{i}", FLOAT, [1, kv_len, kv_heads, head_size]),
-               add_act(b, f"value_{i}", FLOAT, [1, kv_len, kv_heads, head_size]))
-              for i in range(calls)]
-    m = add_act(b, "mask", FLOAT, [1, 1, q_len, kv_len])
-    options = composite_options("odml.scaled_dot_product_attention", 1,
-                                {"scale": float(sdpa_scale(head_size))}, version=0)
-    x = q
-    for i, (k, v) in enumerate(caches):
-        y = add_act(b, f"attention_{i}" if i < calls - 1 else "output", FLOAT,
-                    [1, q_len, heads, head_size])
-        b.add_operator(Op.STABLEHLO_COMPOSITE, [x, k, v, m], [y], options_2=options)
-        x = y
-    assert sdpa_decomposition(b, q_len, heads, kv_heads, kv_len, head_size) == 1
-    inputs = [uniform(rng, [1, q_len, heads, head_size], -2.0, 2.0)]
+    query_shape = [batch, q_len, heads, head_size]
+    cache_shape = [batch, kv_len, kv_heads, head_size]
+
+    def chain(q, caches, m, attention):
+        """The chained calls, in the subgraph being built; `attention` is the decomposition."""
+        options = composite_options("odml.scaled_dot_product_attention", attention,
+                                    {"scale": float(sdpa_scale(head_size))}, version=0)
+        x = q
+        for i, (k, v) in enumerate(caches):
+            y = add_act(b, f"attention_{i}" if i < calls - 1 else "output", FLOAT, query_shape)
+            b.add_operator(Op.STABLEHLO_COMPOSITE, [x, k, v, m], [y], options_2=options)
+            x = y
+        return x
+
+    def parameters():
+        q = add_act(b, "query", FLOAT, query_shape)
+        caches = [(add_act(b, f"key_{i}", FLOAT, cache_shape),
+                   add_act(b, f"value_{i}", FLOAT, cache_shape)) for i in range(calls)]
+        return q, caches, add_act(b, "mask", FLOAT, list(mask_value.shape))
+
+    q, caches, m = parameters()
+    graph_inputs = [q] + [t for kv in caches for t in kv] + [m]
+    if nested:
+        x = add_act(b, "output", FLOAT, query_shape)
+        b.add_operator(Op.STABLEHLO_COMPOSITE, graph_inputs, [x],
+                       options_2=composite_options("odml.attention_block", 1, {}))
+        assert b.add_subgraph("odml.attention_block.impl") == 1
+        block_q, block_caches, block_m = parameters()
+        block_out = chain(block_q, block_caches, block_m, 2)
+        b.set_io([block_q] + [t for kv in block_caches for t in kv] + [block_m], [block_out])
+    else:
+        x = chain(q, caches, m, 1)
+    attention = sdpa_decomposition(b, q_len, heads, kv_heads, kv_len, head_size, batch,
+                                   list(mask_value.shape), key_scale_after_transpose,
+                                   other_constants)
+    assert attention == (2 if nested else 1)
+    inputs = [uniform(rng, query_shape, -2.0, 2.0)]
     for _ in caches:
-        inputs += [uniform(rng, [1, kv_len, kv_heads, head_size], -2.0, 2.0) for _ in range(2)]
-    inputs.append(mask())
-    model = b.build([q] + [t for kv in caches for t in kv] + [m], [x])
+        inputs += [uniform(rng, cache_shape, -2.0, 2.0) for _ in range(2)]
+    inputs.append(mask_value)
+    model = b.build(graph_inputs, [x])
     save_op_case(name, model, inputs, tolerance=0)
     return model, inputs
 
@@ -2555,6 +2611,27 @@ def sdpa_cases():
     values = inputs[2].mean(axis=1)  # [1, kv_heads, head_size]
     assert np.isfinite(out).all()
     assert np.allclose(out[0, 0], np.repeat(values[0], 2, axis=0), rtol=1e-5, atol=1e-6)
+    # Shapes that the export of a language model does not write: two batches with a mask of
+    # rank 2, shared by the batches and the heads.
+    sdpa_case("composite_sdpa_batched_f32", 3, 4, 2, 11, 8,
+              lambda: sdpa_mask(3, 11, 8)[0, 0], batch=2)
+    # As many key and value heads as query heads (multi-head attention), several queries.
+    sdpa_case("composite_sdpa_multi_head_f32", 5, 4, 4, 11, 8, lambda: sdpa_mask(5, 11, 7))
+    # Two attentions in the decomposition of another composite, `odml.attention_block`.
+    sdpa_case("composite_sdpa_nested_f32", 1, 4, 2, 11, 8, lambda: sdpa_mask(1, 11, 8),
+              calls=2, nested=True)
+    # The MUL of the key after its TRANSPOSE: the same values from another dataflow. The name
+    # does not start with `composite_sdpa_`: no fused kernel may run it.
+    sdpa_case("composite_attention_unrecognized_f32", 1, 4, 2, 11, 8,
+              lambda: sdpa_mask(1, 11, 8), key_scale_after_transpose=True)
+    # An int64 shape of BROADCAST_TO, a `sqrt(scale)` of shape `[1]`, and a mask of rank 3 that
+    # gives each head its own row: head `h` sees the first `7 + h` keys.
+    sdpa_case("composite_sdpa_other_constants_f32", 1, 4, 2, 11, 8,
+              lambda: np.concatenate([sdpa_mask(1, 11, 7 + h)[0] for h in range(4)]),
+              other_constants=True)
+    # A mask of rank 1, one row for every query and head.
+    sdpa_case("composite_sdpa_vector_mask_f32", 5, 4, 2, 11, 13,
+              lambda: sdpa_mask(1, 11, 8)[0, 0, 0])
 
 
 # --------------------------------------------------------------------------
