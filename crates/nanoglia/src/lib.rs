@@ -79,6 +79,7 @@ extern crate self as nanoglia;
         feature = "op-sqrt",
         feature = "op-squared-difference",
         feature = "op-squeeze",
+        feature = "op-stablehlo-composite",
         feature = "op-strided-slice",
         feature = "op-sub",
         feature = "op-sum",

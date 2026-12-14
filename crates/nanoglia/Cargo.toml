@@ -49,7 +49,8 @@ all-ops = [
   "op-relu", "op-relu6", "op-relu-n1-to-1", "op-reshape", "op-resize-bilinear",
   "op-resize-nearest-neighbor", "op-rsqrt", "op-select-v2", "op-sin", "op-slice", "op-softmax",
   "op-space-to-batch-nd", "op-space-to-depth", "op-split", "op-split-v", "op-sqrt",
-  "op-squared-difference", "op-squeeze", "op-strided-slice", "op-sub", "op-sum", "op-tanh",
+  "op-squared-difference", "op-squeeze", "op-stablehlo-composite", "op-strided-slice",
+  "op-sub", "op-sum", "op-tanh",
   "op-transpose", "op-transpose-conv", "op-unpack",
 ]
 # One feature per operator (`BuiltinOp::feature`), forwarded to every enabled backend that has
@@ -122,6 +123,7 @@ op-split-v = ["nanoglia-kernels?/op-split-v"]
 op-sqrt = ["nanoglia-kernels?/op-sqrt"]
 op-squared-difference = ["nanoglia-kernels?/op-squared-difference"]
 op-squeeze = ["nanoglia-kernels?/op-squeeze"]
+op-stablehlo-composite = ["nanoglia-kernels?/op-stablehlo-composite"]
 op-strided-slice = ["nanoglia-kernels?/op-strided-slice"]
 op-sub = ["nanoglia-kernels?/op-sub"]
 op-sum = ["nanoglia-kernels?/op-sum"]

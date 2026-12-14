@@ -243,6 +243,7 @@ impl BuiltinOp {
             Self::SQRT => "op-sqrt",
             Self::SQUARED_DIFFERENCE => "op-squared-difference",
             Self::SQUEEZE => "op-squeeze",
+            Self::STABLEHLO_COMPOSITE => "op-stablehlo-composite",
             Self::STRIDED_SLICE => "op-strided-slice",
             Self::SUB => "op-sub",
             Self::SUM => "op-sum",
@@ -725,7 +726,7 @@ mod tests {
                 assert_eq!(f, expected, "{feature}");
             }
         }
-        assert_eq!(count, 72);
+        assert_eq!(count, 73);
         assert_eq!(BuiltinOp(-1).feature(), None);
         assert_eq!(BuiltinOp(210).feature(), None);
     }
