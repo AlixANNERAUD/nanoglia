@@ -380,7 +380,12 @@ fn a_buffer_of_the_reported_size_holds_the_graph() {
             working_larger += usize::from(larger);
         }
     }
-    assert!(loaded > 400, "{loaded} models loaded");
+    // A build without some operator features loads fewer models (314 in the int8-only build).
+    assert!(
+        loaded > models.len() / 2,
+        "{loaded} of {} models loaded",
+        models.len()
+    );
     assert!(working_larger > 0, "no model has more working memory");
 }
 
@@ -533,9 +538,12 @@ fn the_parameters_are_zeroed_over_the_working_memory() {
     let backends: [&dyn Backend; 1] = [&backend];
     let registry = Registry::new(&backends);
     let mut models: Vec<_> = MLPERF.iter().map(|name| mlperf(name)).collect();
-    models.push(common::Aligned::read(
-        &common::repo_root().join("testdata/language-model/model.tflite"),
-    ));
+    // The language model needs the float kernels.
+    if cfg!(feature = "float") {
+        models.push(common::Aligned::read(
+            &common::repo_root().join("testdata/language-model/model.tflite"),
+        ));
+    }
     for model in &models {
         let graph = Graph::load_with(
             &registry,
