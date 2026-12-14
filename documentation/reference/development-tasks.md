@@ -29,7 +29,8 @@ at once.
 The C cross compilers come from Debian/Ubuntu packages declared in
 `[bootstrap.packages]`: `gcc-arm-none-eabi`, `libnewlib-arm-none-eabi`,
 `gcc-riscv64-unknown-elf`, `picolibc-riscv64-unknown-elf` (`test-emulated` also uses `arm-none-eabi-objdump`, from `gcc-arm-none-eabi`). Install them
-with `mise bootstrap packages apply`. `mise.toml` sets `CC_<target>`,
+with `mise bootstrap packages apply`. CI runs `tools/install-system-packages.sh`,
+which gives `apt-get update` 300 s and three tries before the same command. `mise.toml` sets `CC_<target>`,
 `AR_<target>` and `CFLAGS_<target>` for `thumbv6m-none-eabi`,
 `thumbv7em-none-eabihf` and `riscv32imc-unknown-none-elf`; only the C
 headers of newlib and picolibc are used, nothing links a C library.
