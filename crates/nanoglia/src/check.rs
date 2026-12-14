@@ -297,12 +297,16 @@ impl ModelReport {
 
         // The largest prepared parameters, to prepare each kernel in turn in one buffer.
         let mut persistent = 0usize;
-        inline::walk(opened.model, opened.entry, |step| {
+        inline::walk(&opened, registry, target, |step| {
             if let Visit::Operator {
-                index, scope, op, ..
+                index,
+                scope,
+                op,
+                fused,
+                ..
             } = step
             {
-                if let Ok(choice) = graph::choose(registry, target, scope, op, index, None) {
+                if let Ok(choice) = graph::choose(registry, target, scope, op, index, fused, None) {
                     persistent = persistent.max(choice.plan.persistent);
                 }
             }
@@ -331,7 +335,7 @@ impl ModelReport {
 
         let mut unsupported = 0usize;
         let mut first_error = None;
-        let counts = inline::walk(opened.model, opened.entry, |step| {
+        let counts = inline::walk(&opened, registry, target, |step| {
             let (index, scope, op, kernel) = match step {
                 Visit::Instance { .. } => return Ok(()),
                 Visit::Refused {
@@ -341,17 +345,20 @@ impl ModelReport {
                     error,
                 } => (index, scope, op, Err(error)),
                 Visit::Operator {
-                    index, scope, op, ..
+                    index,
+                    scope,
+                    op,
+                    fused,
+                    ..
                 } => {
-                    let kernel =
-                        graph::choose(registry, target, scope, op, index, Some(&mut *persist)).map(
-                            |choice| SelectedKernel {
-                                name: choice.kernel.name(),
-                                backend: choice.backend,
-                                kind: choice.kind,
-                                plan: choice.plan,
-                            },
-                        );
+                    let persist = Some(&mut *persist);
+                    let kernel = graph::choose(registry, target, scope, op, index, fused, persist)
+                        .map(|choice| SelectedKernel {
+                            name: choice.kernel.name(),
+                            backend: choice.backend,
+                            kind: choice.kind,
+                            plan: choice.plan,
+                        });
                     (index, scope, op, kernel)
                 }
             };

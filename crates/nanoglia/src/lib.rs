@@ -96,6 +96,7 @@ compile_error!(
 );
 
 mod check;
+mod composite;
 mod context;
 mod graph;
 mod inline;

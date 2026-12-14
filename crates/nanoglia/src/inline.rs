@@ -6,6 +6,14 @@
 //! subgraph give the outputs of the operator. Inlining runs the same operators in the same
 //! order, with the kernels that already exist. It never reads the name of the composite.
 //!
+//! Before it inlines a composite operator, the walk tries to *fuse* it: if its decomposition is
+//! one of the [`FusedComposite`] operations ([`composite::recognize`]), and a backend of the
+//! registry selects and plans a kernel for the operator with [`OpOptions::FusedComposite`], the
+//! operator stays one operator of the inlined graph and its decomposition is skipped. The
+//! decision depends on the registry, the target and
+//! [`LoadOptions::forbid_fusion`](crate::LoadOptions::forbid_fusion): every walk of one load
+//! gets the same ones, so all of them make the same decisions.
+//!
 //! Each composite operator that is inlined gives an *instance* of its decomposition subgraph.
 //! The tensors of the inlined graph have one numbering, the *tensor ids*: the tensors of the
 //! entry subgraph keep their indices, then each instance takes the next range of ids, one id per
@@ -14,11 +22,13 @@
 //! of the composite operator, so their ids in the range of the instance stay unused. The
 //! operators of the inlined graph have one index each, in execution order.
 
-use crate::graph::{malformed, tensor_index, tensor_with_id};
+use crate::composite;
+use crate::graph::{self, Opened, malformed, tensor_index, tensor_with_id};
+use crate::{Registry, Target};
 use nanoglia_core::le::LeSlice;
 use nanoglia_core::{
-    BuiltinOp, CompositeOptions, Detail, Error, MAX_OP_INPUTS, MAX_OP_OUTPUTS, OpCode, OpOptions,
-    Result, TensorDesc,
+    BuiltinOp, CompositeOptions, Detail, Error, FusedComposite, MAX_OP_INPUTS, MAX_OP_OUTPUTS,
+    OpCode, OpOptions, Result, TensorDesc,
 };
 use nanoglia_tflite::{Model, OperatorHeader, SubGraph};
 
@@ -153,11 +163,16 @@ pub(crate) enum Visit<'s, 'm> {
     /// Operator `op` of the subgraph of `scope`, at `index` in the inlined graph. `segment` is
     /// true when the operator does not follow the previous operator of the inlined graph in the
     /// same instance: it starts a new run of consecutive operators of one subgraph.
+    ///
+    /// `fused` is set for a composite operator that runs as one fused operation: its
+    /// description has the options [`OpOptions::FusedComposite`] with this kind (see
+    /// [`graph::choose`]), and its decomposition is skipped.
     Operator {
         index: usize,
         scope: &'s Scope<'m>,
         op: usize,
         segment: bool,
+        fused: Option<FusedComposite>,
     },
     /// Composite operator `op` of the subgraph of `scope` cannot be inlined, for the reason
     /// `error`. It takes index `index` in the inlined graph, and its decomposition is skipped.
@@ -172,7 +187,7 @@ pub(crate) enum Visit<'s, 'm> {
 /// The size of the inlined graph.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Counts {
-    /// Operators, refused composite operators included.
+    /// Operators, refused and fused composite operators included.
     pub operators: usize,
     /// Tensor ids.
     pub tensors: usize,
@@ -182,16 +197,22 @@ pub(crate) struct Counts {
     pub segments: usize,
 }
 
-/// Walks the inlined graph of subgraph `entry` of `model`, in execution order, and calls `visit`
-/// for each instance and each operator. An error of `visit` stops the walk and is returned.
+/// Walks the inlined graph of the entry subgraph of `opened`, in execution order, and calls
+/// `visit` for each instance and each operator. An error of `visit` stops the walk and is
+/// returned. The composite operators are fused with the kernels of `registry` for `target`,
+/// unless the options of `opened` forbid it.
 ///
 /// The work is proportional to the size of the inlined graph, at most the operators of the
-/// entry subgraph plus [`MAX_INLINED`] units.
+/// entry subgraph plus [`MAX_INLINED`] units. A fused composite operator counts the units of
+/// the instance it replaces: the same composite operators fit the budget with and without
+/// fusion.
 pub(crate) fn walk<'m>(
-    model: Model<'m>,
-    entry: usize,
+    opened: &Opened<'m>,
+    registry: &Registry<'_>,
+    target: Target,
     mut visit: impl FnMut(Visit<'_, 'm>) -> Result<()>,
 ) -> Result<Counts> {
+    let (model, entry) = (opened.model, opened.entry);
     let entry_subgraph = model.subgraph(entry)?;
     let mut scope = Scope {
         model,
@@ -240,10 +261,38 @@ pub(crate) fn walk<'m>(
                 scope: &scope,
                 op,
                 segment,
+                fused: None,
             })?;
             continue;
         }
-        match enter(&scope, &subgraph, op, &header, inlined, counts.tensors) {
+        let entered = enter(&scope, &subgraph, op, &header, inlined, counts.tensors);
+        // A composite operator that inlining accepts may run as one fused operator instead. It
+        // is then an operator of its subgraph, and its decomposition is not entered.
+        let fused = match &entered {
+            Ok((_, callee, _)) if !opened.forbid_fusion => {
+                composite::recognize(callee).filter(|&kind| {
+                    graph::choose(registry, target, &scope, op, index, Some(kind), None).is_ok()
+                })
+            }
+            _ => None,
+        };
+        if let (Some(_), Ok((_, _, charge))) = (fused, &entered) {
+            // The fused operator takes the part of the budget that its instance would take, so
+            // that fusion loads no model that inlining refuses for its budget. `recognize`
+            // accepts no decomposition that holds a composite operator: inlining would take
+            // nothing more.
+            inlined += charge;
+            counts.segments += usize::from(segment);
+            visit(Visit::Operator {
+                index,
+                scope: &scope,
+                op,
+                segment,
+                fused,
+            })?;
+            continue;
+        }
+        match entered {
             Ok((frame, callee, charge)) => {
                 // The composite operator does not run: its index goes to the first operator of
                 // the decomposition, and the operator after it starts a new segment.

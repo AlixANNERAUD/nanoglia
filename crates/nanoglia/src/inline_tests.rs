@@ -1,4 +1,5 @@
-//! Unit tests of scopes of several instances, which loading does not build yet.
+//! Unit tests of scopes built by hand: scopes of several instances, which loading does not build
+//! yet, and requests that the walk never makes.
 
 use super::*;
 use crate::signature_models::{ABS, graph, model};
@@ -47,4 +48,20 @@ fn parameters_stand_for_the_tensors_of_their_callers() {
     let details = [id(&missing, 0), id(&middle, 1)].map(|r| r.unwrap_err().detail);
     assert_eq!(details[0], Detail::IndexOutOfRange { index: 9 });
     assert_eq!(details[1], Detail::UnsupportedStructure);
+}
+
+#[test]
+fn only_a_composite_operator_runs_fused() {
+    // The walk fuses composite operators only. Another operator with a fused operation is a
+    // malformed request, refused before any backend is asked.
+    let bytes = model(
+        vec![graph(&["a", "b"], &[0], &[1], &[(ABS, &[0], &[1])])],
+        vec![],
+    );
+    let entry = scope(Model::parse(&bytes).unwrap(), &[(0, 0, 0)]);
+    let options = nanoglia_core::AttentionOptions::new(1.0, 1.0, 1.0);
+    let kind = FusedComposite::ScaledDotProductAttention(options);
+    let registry = Registry::new(&[]);
+    let chosen = graph::choose(&registry, Target::Auto, &entry, 0, 0, Some(kind), None);
+    assert_eq!(chosen.err(), Some(graph::malformed()));
 }
