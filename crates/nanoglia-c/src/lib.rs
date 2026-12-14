@@ -362,6 +362,14 @@ pub struct LoadOptions {
     /// state is in copy mode and the context is larger. The results are the same. Use it to
     /// compare the two modes. `false` by default. Any byte other than 0 is `true`.
     pub forbid_in_place: bool,
+    /// If `true`, loading inlines every composite operator (`STABLEHLO_COMPOSITE`) into the
+    /// operators of its decomposition, and fuses none. `false` by default: loading fuses a
+    /// composite, such as the scaled dot product attention of a language model, when a backend
+    /// has a fused kernel for it. The results are the same. Inlining changes the operator count
+    /// (nanoglia_operator_count()), the memory the handle needs and the speed. Use it to compare
+    /// the two modes, or to find a fused kernel whose results are wrong. Any byte other than 0
+    /// is `true`.
+    pub forbid_fusion: bool,
 }
 
 /// The element type of a tensor. The values are the TensorFlow Lite
@@ -586,17 +594,22 @@ unsafe fn load_options<'a>(
         return Ok(nanoglia::LoadOptions::new());
     }
     // A C `bool` can hold a byte other than 0 or 1 (`memset`, a copy from bytes), which is not a
-    // valid Rust `bool`: copy the bytes, then make `forbid_in_place` 0 or 1 before the struct is
-    // read as a `LoadOptions`. Every other field accepts any bit pattern.
+    // valid Rust `bool`: copy the bytes, then make `forbid_in_place` and `forbid_fusion` 0 or 1
+    // before the struct is read as a `LoadOptions`. Every other field accepts any bit pattern.
     let mut copy = MaybeUninit::<LoadOptions>::uninit();
     let bytes = copy.as_mut_ptr().cast::<u8>();
     // SAFETY: `options` is readable for `size_of::<LoadOptions>()` bytes (caller contract), at
-    // any alignment; `copy` is writable for as many, and they do not overlap. The flag is an
+    // any alignment; `copy` is writable for as many, and they do not overlap. Each flag is an
     // initialized byte of the copy, inside it.
     let options = unsafe {
         ptr::copy_nonoverlapping(options.cast::<u8>(), bytes, size_of::<LoadOptions>());
-        let flag = bytes.add(core::mem::offset_of!(LoadOptions, forbid_in_place));
-        flag.write(u8::from(flag.read() != 0));
+        for offset in [
+            core::mem::offset_of!(LoadOptions, forbid_in_place),
+            core::mem::offset_of!(LoadOptions, forbid_fusion),
+        ] {
+            let flag = bytes.add(offset);
+            flag.write(u8::from(flag.read() != 0));
+        }
         copy.assume_init()
     };
     let pinned: &'a [usize] = match options.pinned_input_count {
@@ -635,6 +648,9 @@ unsafe fn load_options<'a>(
         .with_states(states);
     if options.forbid_in_place {
         checked = checked.without_in_place();
+    }
+    if options.forbid_fusion {
+        checked = checked.without_fusion();
     }
     if options.signature.is_null() {
         // A null key with a length is a caller error, as a null `pinned_inputs` with a count:

@@ -411,6 +411,37 @@ nanoglia_load_with_options(model, sizeof model, &options, memory, sizeof memory,
 
 The rules and the memory are in [Memory](../reference/memory.md#states).
 
+### Inline the composite operators
+
+A model can hold `STABLEHLO_COMPOSITE` operators, such as the scaled dot
+product attention of a language model. By default, loading runs a
+composite that it recognizes as one operator with a fused kernel, and
+inlines the other composites ([Fused composites](../reference/supported-operators.md#fused-composites)).
+Set `forbid_fusion` to `true` in the options to inline every composite:
+loading then runs the operators of each decomposition. The results are
+the same. The number of operators (`nanoglia_operator_count()`), the
+memory and the speed change. Compute the sizes with the same options:
+
+```c
+nanoglia_load_options options = {0};
+options.forbid_fusion = true;
+
+nanoglia_memory needs;
+nanoglia_memory_requirements_with_options(model, sizeof model, &options, memory, sizeof memory,
+                                          &needs, &error);
+nanoglia_load_with_options(model, sizeof model, &options, memory, sizeof memory, &nn, &error);
+```
+
+`forbid_fusion` takes the byte that was padding after `forbid_in_place`
+(offset 49 on a 64-bit target), so the size of `nanoglia_load_options` does
+not change (56 bytes on a 64-bit target). Build your code again with the new
+header. A binary built against the old header does not set this byte, and it
+can hold any value: fusion is then off at random. If the size calculation and
+the load get two different structures, they can read different values.
+
+`nanoglia check --without-fusion` shows the operators and the sizes that
+this option gives ([Check whether a model runs](check-whether-a-model-runs.md#fused-composites)).
+
 ### Load a signature
 
 A model with several subgraphs, such as a language model exported with

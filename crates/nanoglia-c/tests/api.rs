@@ -390,6 +390,7 @@ fn a_pinned_input_keeps_its_bytes() {
         states: ptr::null(),
         state_count: 0,
         forbid_in_place: false,
+        forbid_fusion: false,
     };
     let mut scratch = vec![0u8; 64 * 1024];
     let mut needs = core::mem::MaybeUninit::<Memory>::uninit();
@@ -448,6 +449,7 @@ fn a_pinned_input_keeps_its_bytes() {
         states: ptr::null(),
         state_count: 0,
         forbid_in_place: false,
+        forbid_fusion: false,
     };
     for options in [ptr::null(), &raw const defaults] {
         let mut sizes = core::mem::MaybeUninit::<Memory>::uninit();
@@ -478,6 +480,7 @@ fn a_pinned_input_keeps_its_bytes() {
         states: ptr::null(),
         state_count: 0,
         forbid_in_place: false,
+        forbid_fusion: false,
     };
     // SAFETY: valid pointers and lengths.
     let status = unsafe {
@@ -532,6 +535,7 @@ fn state_options(states: &[StatePair], forbid_in_place: bool) -> LoadOptions {
         states: states.as_ptr(),
         state_count: states.len(),
         forbid_in_place,
+        forbid_fusion: false,
     }
 }
 
@@ -679,6 +683,36 @@ fn states_keep_the_caches_between_inferences() {
 }
 
 #[test]
+fn forbid_fusion_inlines_the_composites() {
+    let expected = std::fs::read(testdata().join("language-model/greedy_logits.bin")).unwrap();
+    let mut model = language_model();
+    let mut operators = Vec::new();
+    // A C `bool` that holds 2 is true: the third load inlines too.
+    for forbid_fusion in [0u8, 1, 2] {
+        let mut options = core::mem::MaybeUninit::new(state_options(&CACHES, false));
+        let flag = core::mem::offset_of!(LoadOptions, forbid_fusion);
+        // SAFETY: the byte of `forbid_fusion`, inside `options`; never read as a Rust `bool`
+        // before it is 0 or 1.
+        unsafe {
+            options
+                .as_mut_ptr()
+                .cast::<u8>()
+                .add(flag)
+                .write(forbid_fusion)
+        };
+        let (_memory, nn) = load_with_options(&mut model, options.as_ptr()).unwrap();
+        // The same logits, bit for bit, fused or not.
+        assert_eq!(decode(nn), expected, "forbid_fusion {forbid_fusion}");
+        // SAFETY: a live handle.
+        operators.push(unsafe { nanoglia_operator_count(nn) });
+        release(nn);
+    }
+    // A fused attention is one operator, its decomposition many.
+    assert!(operators[0] < operators[1], "{operators:?}");
+    assert_eq!(operators[1], operators[2], "{operators:?}");
+}
+
+#[test]
 fn invalid_states_are_refused() {
     let mut model = language_model();
     let outside = [StatePair {
@@ -762,6 +796,7 @@ fn load_signature(
         states: ptr::null(),
         state_count: 0,
         forbid_in_place: false,
+        forbid_fusion: false,
     };
     let mut nn = ptr::null_mut();
     let mut report = error();
@@ -839,6 +874,7 @@ fn requirements_with_signature(
         states: ptr::null(),
         state_count: 0,
         forbid_in_place: false,
+        forbid_fusion: false,
     };
     let mut scratch = vec![0u8; 64 * 1024];
     let mut needs = core::mem::MaybeUninit::<Memory>::uninit();
@@ -1007,6 +1043,7 @@ fn invalid_arguments() {
                     states: ptr::null(),
                     state_count: 0,
                     forbid_in_place: false,
+                    forbid_fusion: false,
                 },
                 s,
                 1024,
@@ -1024,6 +1061,7 @@ fn invalid_arguments() {
                     states: ptr::null(),
                     state_count: 0,
                     forbid_in_place: false,
+                    forbid_fusion: false,
                 },
                 memory.ptr().cast(),
                 memory.len,
@@ -1042,6 +1080,7 @@ fn invalid_arguments() {
                     states: ptr::null(),
                     state_count: 0,
                     forbid_in_place: false,
+                    forbid_fusion: false,
                 },
                 s,
                 1024,
@@ -1059,6 +1098,7 @@ fn invalid_arguments() {
                     states: ptr::null(),
                     state_count: 0,
                     forbid_in_place: false,
+                    forbid_fusion: false,
                 },
                 memory.ptr().cast(),
                 memory.len,
@@ -1077,6 +1117,7 @@ fn invalid_arguments() {
                     states: ptr::null(),
                     state_count: 0,
                     forbid_in_place: false,
+                    forbid_fusion: false,
                 },
                 memory.ptr().cast(),
                 memory.len,

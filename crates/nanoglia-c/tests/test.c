@@ -1,7 +1,7 @@
 /*
  * Tests of the C API, from C: the golden keyword-spotting samples with nanoglia_compute() and
  * nanoglia_step(), cancellation, the exact buffer size, buffers too small, corrupted models,
- * invalid arguments, and the states of a small language model.
+ * invalid arguments, and the states and the fusion of a small language model.
  *
  *     nanoglia_test TESTDATA_DIRECTORY
  */
@@ -469,6 +469,26 @@ static void holds_states(void) {
     assert(nanoglia_release(nn) == NANOGLIA_STATUS_OK);
 }
 
+static void forbids_fusion(void) {
+    size_t operators[2];
+    for (int forbid = 0; forbid < 2; forbid++) {
+        nanoglia_load_options options = {0};
+        options.states = caches;
+        options.state_count = CACHE_COUNT;
+        options.forbid_fusion = forbid != 0;
+        nanoglia_error error;
+        size_t memory_bytes;
+        nanoglia *nn = load_language_model(&options, &memory_bytes, &error);
+        assert(nn != NULL);
+        operators[forbid] = nanoglia_operator_count(nn);
+        /* The same logits, bit for bit, fused or inlined. */
+        decodes_greedily(nn);
+        assert(nanoglia_release(nn) == NANOGLIA_STATUS_OK);
+    }
+    /* A fused attention is one operator, its decomposition many. */
+    assert(operators[0] < operators[1]);
+}
+
 static void rejects_invalid_states(void) {
     size_t unused;
     nanoglia_error error;
@@ -526,6 +546,7 @@ int main(int argc, char **argv) {
     keeps_pinned_inputs();
     names_a_signature();
     holds_states();
+    forbids_fusion();
     rejects_invalid_states();
     needs_exactly_memory_bytes();
     rejects_corrupted_models();
