@@ -28,7 +28,7 @@ context then allocate.
 
 The C API (`nanoglia-c`) keeps the same contract with one buffer from
 the caller: `nanoglia_load()` places its handle (the graph and one
-context, 448 bytes on a 64-bit host, 224 on `thumbv7em-none-eabihf`)
+context, 784 bytes on a 64-bit host, 224 on `thumbv7em-none-eabihf`)
 there, followed by an `Arena` holding the two blocks, so it needs
 `arena_bytes(1)` plus the handle
 ([Use nanoglia from C](../how-to-guides/use-from-c.md#the-memory)).
@@ -293,6 +293,16 @@ The graph block, in this order (`crates/nanoglia/src/graph.rs`):
 8. the prepared parameters of each operator (multipliers, shifts,
    shapes, lookup tables), each rounded up to 16 bytes.
 
+Items 7 and 8 start at the same byte. Loading reads item 7 for the
+last time when it writes the locations of the tensors (item 2), before it
+prepares the first kernel, and the graph never keeps it. Loading zeroes
+the bytes of item 7 that item 8 takes, because a kernel expects a zeroed
+region to prepare in. The graph block ends after the larger of the two
+items, so item 7 adds its size to the block only when it is larger than
+item 8: this is the case for a model of a few operators without
+parameters, not for the models below. `persistent_bytes` stays the size
+of item 8.
+
 Items 4 and 5 are empty when the entry subgraph is the only subgraph
 that the graph runs.
 
@@ -369,8 +379,8 @@ asks for no scratch.
 
 | Field | Contents |
 | --- | --- |
-| `graph_bytes` | The graph block, as `Graph::graph_bytes()`. |
-| `persistent_bytes` | Item 8 of the graph block: the prepared parameters. For keyword spotting, 5984 of the 7712 bytes on a 64-bit host. |
+| `graph_bytes` | The graph block, as `Graph::graph_bytes()`: items 1 to 6, then the larger of items 7 and 8. |
+| `persistent_bytes` | Item 8 of the graph block: the prepared parameters. For keyword spotting, 5984 of the 7008 bytes on a 64-bit host. |
 | `context_bytes` | The context block, as `Graph::context_bytes()`: `activation_bytes + scratch_bytes`. |
 | `activation_bytes` | The activation tensors as the planner packs them, rounded up to 16 bytes (16000 for keyword spotting). |
 | `scratch_bytes` | The scratch area, rounded up to 16 bytes (160 for keyword spotting, with CMSIS-NN's portable C code). |
@@ -389,7 +399,9 @@ testdata/mlperf-tiny/kws_ref_model.tflite` on a Linux aarch64 host,
 
 The four int8 reference models of `testdata/mlperf-tiny/`. Graph and
 context sizes measured with `Graph::graph_bytes()` and
-`context_bytes()` on 2026-11-04 at commit `28c6f1a`, default features:
+`context_bytes()` on 2026-12-14 with the change that made items 7 and 8
+of the graph block share their bytes (commit `b3afc1f`), default
+features:
 
 - 64-bit: Linux aarch64 host, printed by the test
   `requirements_match_the_loaded_graph` of
@@ -402,15 +414,24 @@ context sizes measured with `Graph::graph_bytes()` and
 
 | Model | File | Operators | Graph, 64-bit | Context, 64-bit | `arena_bytes(1)`, 64-bit | Graph, 32-bit | Context, 32-bit | `arena_bytes(1)`, 32-bit |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `kws_ref_model` (keyword spotting, DS-CNN) | 53936 B | 13 | 7712 B | 16160 B | 23887 B | 7616 B | 16160 B | 23791 B |
-| `vww_96_int8` (visual wake words, MobileNetV1) | 333288 B | 31 | 29520 B | 64624 B | 94159 B | 29280 B | 64624 B | 93919 B |
-| `pretrainedResnet_quant` (image classification, ResNet-8) | 98496 B | 16 | 6192 B | 51456 B | 57663 B | 6064 B | 51456 B | 57535 B |
-| `ad01_int8` (anomaly detection, FC autoencoder) | 276976 B | 10 | 16288 B | 768 B | 17071 B | 16208 B | 768 B | 16991 B |
+| `kws_ref_model` (keyword spotting, DS-CNN) | 53936 B | 13 | 7008 B | 16160 B | 23183 B | 6912 B | 16160 B | 23087 B |
+| `vww_96_int8` (visual wake words, MobileNetV1) | 333288 B | 31 | 27744 B | 64624 B | 92383 B | 27488 B | 64624 B | 92127 B |
+| `pretrainedResnet_quant` (image classification, ResNet-8) | 98496 B | 16 | 5440 B | 51456 B | 56911 B | 5312 B | 51456 B | 56783 B |
+| `ad01_int8` (anomaly detection, FC autoencoder) | 276976 B | 10 | 15680 B | 768 B | 16463 B | 15600 B | 768 B | 16383 B |
+
+Before that change the graph blocks were 704 (keyword spotting), 1776
+(visual wake words), 752 (ResNet-8) and 608 bytes (anomaly detection)
+larger on 64 bits: the working memory of the planner, 20 bytes per
+tensor, lay beside the prepared parameters. For
+`testdata/language-model` the graph block goes from 30000 to 24880 bytes
+(`cargo run -p nanoglia-tools -- check
+testdata/language-model/model.tflite`, aarch64 Linux, 64-bit build,
+2026-12-14, commit `b3afc1f`; the model needs 14576 bytes of parameters).
 
 The 32-bit `arena_bytes(1)` column is computed with the formula above.
 With an `Arena` whose buffer starts on a 16-byte boundary, `Arena::used()`
 after loading and creating one context is `graph_bytes + context_bytes`
-(23776 B for keyword spotting on 32-bit).
+(23072 B for keyword spotting on 32-bit).
 
 With feature `esp-nn`, each operator ESP-NN runs keeps the parameters of
 both ESP-NN and its CMSIS-NN fallback in the graph block, and the scratch
@@ -419,10 +440,10 @@ plus `esp-nn` (ESP-NN's ANSI C kernels):
 
 | Model | Graph | Context | `arena_bytes(1)` |
 | --- | ---: | ---: | ---: |
-| `kws_ref_model` | 13664 B | 16160 B | 29839 B |
-| `vww_96_int8` | 55056 B | 64624 B | 119695 B |
-| `pretrainedResnet_quant` | 10464 B | 51456 B | 61935 B |
-| `ad01_int8` | 16928 B | 768 B | 17711 B |
+| `kws_ref_model` | 12960 B | 16160 B | 29135 B |
+| `vww_96_int8` | 53280 B | 64624 B | 117919 B |
+| `pretrainedResnet_quant` | 9712 B | 51456 B | 61183 B |
+| `ad01_int8` | 16320 B | 768 B | 17103 B |
 
 (`cargo test -p nanoglia --features esp-nn --test memory -- --nocapture`.)
 On the ESP32-S3, ESP-NN's optimized kernels may ask for other scratch

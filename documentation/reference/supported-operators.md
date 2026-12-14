@@ -127,8 +127,9 @@ at most 65,535 operators and tensors more than the entry subgraph.
 Loading walks the inlined graph a few times, each walk linear in its
 size. In the graph block
 ([What the blocks hold](memory.md#what-the-blocks-hold)), each
-additional tensor takes 32 bytes (a location of 12 bytes and 20 bytes
-of planner working memory), and each additional operator 32 bytes on a
+additional tensor takes 12 bytes (its location), plus 20 bytes of planner
+working memory that share their bytes with the prepared parameters, and
+each additional operator takes 32 bytes on a
 64-bit target (24 on a 32-bit one) plus 4 bytes for each of its inputs
 and outputs, plus its prepared parameters. Each instance takes 8 bytes
 and each run of consecutive operators of one subgraph 12 bytes. The
