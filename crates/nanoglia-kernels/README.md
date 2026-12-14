@@ -51,6 +51,7 @@ They cover what the optimized C libraries lack: shape, data-movement and quantiz
 | `SOFTMAX` | `f32`, `i16` |
 | `BATCH_MATMUL` | `f32`, rank 2 to 6, broadcasting batch dimensions, `adj_x`, `adj_y`, constant or computed operands |
 | `L2_NORMALIZATION` | `f32`, along the last dimension |
+| `STABLEHLO_COMPOSITE` | `f32` fused attention (`odml.scaled_dot_product_attention`, `OpOptions::FusedComposite`), grouped-query or not, with a mask that broadcasts; the same bits as its decomposition, with a row of scratch memory instead of the temporaries |
 
 Everything is computed when the operator is prepared; evaluation reads only the prepared parameters and the tensors, never allocates and never panics. `#![no_std]`, no allocation; the only dependency besides `nanoglia-core` is [`libm`](https://crates.io/crates/libm), for the correctly rounded primitives (`fmaf`, `sqrtf`, `floorf`...) and the `exp` of the int16 softmax tables.
 
@@ -58,4 +59,4 @@ One source file, `src/eigen.rs` (the Eigen functions of the float `GELU`, compil
 
 ## Operator features
 
-Each operator has a Cargo feature (`op-reshape`, `op-mean`, `op-conv-2d`...: its name in lower case with dashes after `op-`, 72 in this crate), all on by default through `all-ops`. Without the default features, the backend only has the operators whose feature is named: the others are not claimed and their kernels are not linked, which saves flash when the models are known. `RustKernels::has_operator` tells whether a build has an operator. The [`nanoglia`](https://crates.io/crates/nanoglia) crate forwards these features.
+Each operator has a Cargo feature (`op-reshape`, `op-mean`, `op-conv-2d`...: its name in lower case with dashes after `op-`, 73 in this crate), all on by default through `all-ops`. Without the default features, the backend only has the operators whose feature is named: the others are not claimed and their kernels are not linked, which saves flash when the models are known. `RustKernels::has_operator` tells whether a build has an operator. The [`nanoglia`](https://crates.io/crates/nanoglia) crate forwards these features.
