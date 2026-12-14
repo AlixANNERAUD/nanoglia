@@ -87,11 +87,12 @@ result against LiteRT ([Test data](../../testdata/README.md)):
 - `composite_sdpa_prefill_f32`;
 - `composite_sdpa_all_masked_f32`.
 
-The three `odml.scaled_dot_product_attention` cases use the decompositions
-that litert-torch 0.10.0 writes. The decode decomposition (19 operators) is
-the one in `testdata/language-model`. The prefill decomposition (21
-operators) is observed in an export of the same configuration with a prefill
-length of 5, which is not committed.
+The three `odml.scaled_dot_product_attention` cases have the structure of
+the decompositions that litert-torch 0.10.0 writes, with shapes of their
+own. The decode decomposition (19 operators) is the one in
+`testdata/language-model`. The prefill decomposition (21 operators) is
+observed in an export of the same configuration with a prefill length of 5,
+which is not committed.
 
 Each call is a separate instance: the tensors of the decomposition get
 new indices in the graph, after those of the entry subgraph (the memory

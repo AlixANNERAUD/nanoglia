@@ -2356,9 +2356,10 @@ def sdpa_decomposition(b: ModelBuilder, q_len, heads, kv_heads, kv_len, head_siz
     (grouped-query attention); a query of `heads` heads attends the key and the value over
     `kv_len` positions.
 
-    The operators, their order, their operands, their options, their constants and the order of
-    their tensors are those of two decompositions that litert-torch 0.10.0 wrote (the version
-    that `tools/llm-export` pins), on x86_64 Linux:
+    The operators, their order, their operands, their options, the role of their constants and
+    the order of their tensors are those of two decompositions that litert-torch 0.10.0 wrote
+    (the version that `tools/llm-export` pins). The shapes come from the arguments of this
+    function, not from the exports:
 
     - Decode (query length 1): 19 operators, the decomposition of subgraph 2 of
       `testdata/language-model/model.tflite` (read with `nanoglia check --states auto` and the
@@ -2371,14 +2372,14 @@ def sdpa_decomposition(b: ModelBuilder, q_len, heads, kv_heads, kv_len, head_siz
       of the query and none of the output.
     - Prefill (query length 5, 4 heads, 2 key/value heads, head size 8, key length 32, the
       configuration of `testdata/language-model` plus `prefill_seq_len=[5]`): 21 operators, read
-      from an export that is not committed. The order of the 19 operators above changes in two
-      places. The query gets a MUL by `sqrt(scale)` and then a TRANSPOSE `[0, 2, 1, 3]` to `[1,
+      from an export on x86_64 Linux that is not committed. Two operators are added to the 19
+      above. The query gets a MUL by `sqrt(scale)` and then a TRANSPOSE `[0, 2, 1, 3]` to `[1,
       heads, q_len, head_size]` (the MUL comes first), before the MUL of the key. The RESHAPE
       that ends the decode decomposition gives `[1, heads, q_len, head_size]` and is followed by
       a TRANSPOSE `[0, 2, 1, 3]` of the output.
 
-    Constants are shared as in both exports: one permutation `[0, 2, 1, 3]` for the key, the
-    value, the query and the output, one shape for the key and the value, and one scalar for
+    Constants are shared as in the exports: one permutation `[0, 2, 1, 3]` for the key and the
+    value, and also for the query and the output in prefill, one shape for the key and the value, and one scalar for
     the two MUL operators. Each call of the composite in a converted model has a subgraph of its
     own; `sdpa_case` with `calls=2` shares one subgraph between two calls instead, which is a
     valid graph that covers the sharing of a subgraph.
