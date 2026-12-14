@@ -315,8 +315,11 @@ ember-rs's firmware.
   than on 32-bit WebAssembly, where CMSIS-NN runs its portable C code
   (its DSP kernels may ask for other scratch sizes, see
   [memory](memory.md#mlperf-tiny-footprints));
-  `MemoryRequirements::arena_bytes(1)` is 23887 bytes, 15 more for a
-  buffer of unknown alignment. embedded-nn's static arena is the
+  `MemoryRequirements::arena_bytes(1)` is 23183 bytes on a 64-bit host
+  (2026-12-14, commit `b3afc1f`), 15 more for a buffer of unknown
+  alignment. The firmware figure above was recorded before the graph block
+  shared the planner's working memory with the prepared parameters; it
+  has not been measured again on this target. embedded-nn's static arena is the
   16492 bytes its planner computes (`ARENA_SIZE`).
 - **Peak stack, and the firmware's output.** `tools/emulate.py` runs each
   firmware once under Unicorn 2.1.4 emulating a Cortex-M4 with the

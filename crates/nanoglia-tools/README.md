@@ -18,14 +18,14 @@ checked with: backends cmsis-nn, kernels; features float, int16, all-ops
 RUNS: 13 of 13 operators have a kernel.
 
 memory (bytes):
-  graph block             7712  of which prepared kernel parameters 5984
+  graph block             7008  of which prepared kernel parameters 5984
   execution context      16160  activations 16000 + scratch 160
-  one arena for both     23887  MemoryRequirements::arena_bytes(1)
-  RAM budget            262144  fits, 238257 bytes left
+  one arena for both     23183  MemoryRequirements::arena_bytes(1)
+  RAM budget            262144  fits, 238961 bytes left
   model                  53936  borrowed where it is stored, never copied
 ```
 
-(MLPerf Tiny keyword spotting, on a Linux aarch64 computer, 2026-11-10; the lines cut here and the closing notes are in the guide.)
+(MLPerf Tiny keyword spotting, on a Linux aarch64 computer, 2026-11-10; the sizes of the memory section, 2026-12-14; the lines cut here and the closing notes are in the guide.)
 
 Install the `nanoglia` command from crates.io with `cargo install nanoglia-tools` (a C compiler is needed: the tool builds CMSIS-NN and ESP-NN), then run `nanoglia check <MODEL.tflite>`. From a clone of the repository (`mise run submodules` first), `cargo run -p nanoglia-tools -- check <MODEL.tflite>` runs it without installing it.
 

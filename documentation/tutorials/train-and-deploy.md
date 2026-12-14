@@ -297,10 +297,10 @@ checked with: backends cmsis-nn, kernels; features float, int16, all-ops
 RUNS: 6 of 6 operators have a kernel.
 
 memory (bytes):
-  graph block             1504  of which prepared kernel parameters 784
+  graph block             1232  of which prepared kernel parameters 784
   execution context        720  activations 560 + scratch 160
-  one arena for both      2239  MemoryRequirements::arena_bytes(1)
-  RAM budget            262144  fits, 259905 bytes left
+  one arena for both      1967  MemoryRequirements::arena_bytes(1)
+  RAM budget            262144  fits, 260177 bytes left
   model                   5048  borrowed where it is stored, never copied
 
 Kernel selection does not depend on the target: a firmware built with these backends and
@@ -393,7 +393,7 @@ cargo run --release
 ```
 
 ```text
-model 5048 B, 6 operators, graph 1504 B, context 720 B
+model 5048 B, 6 operators, graph 1232 B, context 720 B
   operator 0: cmsis-nn/conv2d_s8
   operator 1: cmsis-nn/max_pool2d_s8
   operator 2: cmsis-nn/conv2d_s8
@@ -405,7 +405,7 @@ input: I8 [1, 50, 3, 1], scale 0.013695926, zero point -30
 
 The model loads: each of the six operators the training script listed
 has a kernel, five from CMSIS-NN and one written in Rust. The scale and
-zero point are those the script printed. The model needs 1504 bytes for
+zero point are those the script printed. The model needs 1232 bytes for
 the graph and 720 bytes for an execution context, on this 64-bit
 computer; [Size the memory](../how-to-guides/size-memory.md) shows how
 to compute the size of the buffer for your target.
@@ -509,7 +509,7 @@ cargo run --release -- ../nanoglia/target/train-to-device/keras
 ```
 
 ```text
-model 5048 B, 6 operators, graph 1504 B, context 720 B
+model 5048 B, 6 operators, graph 1232 B, context 720 B
   operator 0: cmsis-nn/conv2d_s8
   operator 1: cmsis-nn/max_pool2d_s8
   operator 2: cmsis-nn/conv2d_s8
@@ -517,7 +517,7 @@ model 5048 B, 6 operators, graph 1504 B, context 720 B
   operator 4: cmsis-nn/fully_connected_s8
   operator 5: cmsis-nn/softmax_s8
 input: I8 [1, 50, 3, 1], scale 0.013695926, zero point -30
-arena: 2231 of 8192 bytes used
+arena: 1959 of 8192 bytes used
 sample_0: [ 126, -128, -127] -> idle   0.992  same as LiteRT
 sample_1: [-128,  127, -128] -> shake  0.996  same as LiteRT
 sample_2: [-128, -128,  127] -> circle 0.996  same as LiteRT
@@ -529,7 +529,7 @@ sample_5: [-125, -128,  125] -> circle 0.988  same as LiteRT
 
 For every window, the program quantized the floats to the same 150 bytes
 as the Python script, and nanoglia computed the same three scores as
-LiteRT, bit for bit. The graph and the context took 2224 bytes of the
+LiteRT, bit for bit. The graph and the context took 1952 bytes of the
 buffer, plus a few bytes to start on a 16-byte boundary (up to 15,
 depending on where the linker placed `MEMORY`): that is all the working
 memory of this model.
@@ -552,7 +552,7 @@ target/train-to-device/c-keras/gesture target/train-to-device/keras
 ```
 
 ```text
-model 5048 B, graph 1504 B, context 720 B, buffer 2687 of 8192 bytes
+model 5048 B, graph 1232 B, context 720 B, buffer 2751 of 8192 bytes
 6 operators, input scale 0.0136959264, zero point -30
 sample_0: [ 126, -128, -127] -> idle   0.992  same as LiteRT
 sample_1: [-128,  127, -128] -> shake  0.996  same as LiteRT
@@ -564,8 +564,8 @@ sample_5: [-125, -128,  125] -> circle 0.988  same as LiteRT
 ```
 
 The scores are the same again. The C API takes one buffer for
-everything: 2687 bytes is the graph and the context (2224 bytes), the
-handle (448 bytes on a 64-bit computer) and the 15 bytes the buffer
+everything: 2751 bytes is the graph and the context (1952 bytes), the
+handle (784 bytes on a 64-bit computer) and the 15 bytes the buffer
 may need to start on a 16-byte boundary.
 
 Open `gesture.c`: it does what the Rust program does, in the same order.
@@ -673,7 +673,12 @@ sample_5: [  -2, -123,   -2] -> idle   0.492  same as LiteRT
 ```
 
 The program did not change: it reads the scale, the zero point and the
-shapes from the model. `sample_5` is worth a look. It is a weak circle,
+shapes from the model. The sizes on the first line and the `arena` line
+of this PyTorch output were recorded before the graph block shared the
+planner's working memory with the prepared parameters (2026-12-14, commit
+`b3afc1f`). They were not run again, because litert-torch has no wheel for
+the aarch64 computer of that measurement. The graph block is now smaller.
+`sample_5` is worth a look. It is a weak circle,
 and this model gives `idle` and `circle` the same score, so the answer
 is the first of the two, `idle`: a wrong answer, from a model that is
 right on 97.67 % of the test windows. nanoglia gives the same wrong
