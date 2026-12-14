@@ -11,8 +11,8 @@
 //!
 //! The output is bit-exact with the decomposition: each row runs the same `f32` operations on the
 //! same values in the same order, with the same operand order. The tests also compare the payloads
-//! of NaN values, on the host targets only: Rust does not guarantee these payloads. The order
-//! mirrors the kernels of the decomposition:
+//! of NaN values, on the targets that run the tests (the host and `wasm32-wasip1`): Rust does not
+//! guarantee these payloads on other targets. The order mirrors the kernels of the decomposition:
 //!
 //! 1. The query is multiplied by `query_scale` and clamped to `[f32::MIN, f32::MAX]` (`MUL`,
 //!    `elementwise.rs`: the tensor first, the constant second).
@@ -30,9 +30,9 @@
 //! The test of this kernel runs the decomposition with the kernels of the other modules and
 //! compares the bytes.
 //!
-//! The kernel scales each key again for each query position. For decoding (one query position)
-//! this is the work of the decomposition; for a longer query it is that work times the query
-//! length.
+//! The kernel scales each key for each query position and query head. The decomposition scales
+//! each key once for each query head. For decoding (one query position) the work is the same;
+//! for a query of length N the kernel scales N times as many values.
 //!
 //! The kernel claims an operator only with [`OpOptions::FusedComposite`] and the attention
 //! variant, which a loader passes after it verifies the decomposition. The loader of this
