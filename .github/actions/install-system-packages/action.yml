@@ -12,12 +12,15 @@ description: >-
 # Remove this action, and use `mise bootstrap packages apply` again, when the mirror is fast.
 #
 # The cache is restored and saved in separate steps. The files are saved as soon as the
-# installation ends, so a later failure of the job does not lose them.
+# installation ends, also when it fails or reaches its time limit, so that a slow download is not
+# lost and the next run goes on from it. A later failure of the job does not lose them either.
 #
 # `apt-get update` always runs, with or without cache. `apt-get install` needs package lists that
 # match the versions of the cached files, and the lists of the runner image are not tied to them.
 #
-# Use `timeout-minutes` on the step that uses this action: a composite action cannot set it.
+# Use `timeout-minutes` on the step that uses this action: a composite action cannot set it. The
+# script has its own limit (see tools/install-system-packages.sh), shorter than the 20 minutes of
+# the step, so that the save step still runs.
 runs:
   using: composite
   steps:
@@ -45,6 +48,7 @@ runs:
         path: ${{ steps.key.outputs.directory }}/*.deb
         key: ${{ steps.key.outputs.key }}
         restore-keys: ${{ steps.key.outputs.restore-key }}
+    # `status` and `files` let the next step save the files after a failure.
     - name: Install the packages
       id: install
       shell: bash
@@ -52,15 +56,26 @@ runs:
         APT_ARCHIVES_DIRECTORY: ${{ steps.key.outputs.directory }}
       run: |
         echo "Restored from the cache: $(find "$APT_ARCHIVES_DIRECTORY" -maxdepth 1 -name '*.deb' | wc -l) .deb files"
-        "$GITHUB_WORKSPACE/tools/install-system-packages.sh"
+        status=0
+        "$GITHUB_WORKSPACE/tools/install-system-packages.sh" || status=$?
         count=$(find "$APT_ARCHIVES_DIRECTORY" -maxdepth 1 -name '*.deb' | wc -l)
-        echo "In the directory now: $count .deb files, $(du -sh "$APT_ARCHIVES_DIRECTORY" | cut -f1)"
+        echo "In the directory now: $count .deb files, $(du -ch "$APT_ARCHIVES_DIRECTORY"/*.deb | tail -n 1 | cut -f1)"
         echo "files=$count" >> "$GITHUB_OUTPUT"
-    # Save only after a miss. A partial match (restore-keys) saves a new entry with the new files.
-    # With no .deb file, the save step fails: this happens when the image has all the packages.
+        echo "status=$status" >> "$GITHUB_OUTPUT"
+        exit "$status"
+    # Save after a miss, also after a failure or a time limit of the script. After a success, the
+    # entry has the exact key. After a failure, it has a key with `-partial-` and the run number:
+    # an entry with the exact key would end the search for the missing files in the next runs.
+    # The next run restores the most recent entry with the same prefix (restore-keys) and
+    # downloads only the missing files. Jobs of the same run use the same partial key, and only
+    # the first one saves it. With no .deb file, the save step would fail, so it does not run.
     - name: Save the .deb files
-      if: steps.restore.outputs.cache-hit != 'true' && steps.install.outputs.files != '0'
+      if: >-
+        always() && steps.restore.outputs.cache-hit != 'true'
+        && steps.install.outputs.files != '' && steps.install.outputs.files != '0'
       uses: actions/cache/save@v6
       with:
         path: ${{ steps.key.outputs.directory }}/*.deb
-        key: ${{ steps.key.outputs.key }}
+        key: >-
+          ${{ steps.install.outputs.status == '0' && steps.key.outputs.key
+          || format('{0}partial-{1}-{2}', steps.key.outputs.restore-key, github.run_id, github.run_attempt) }}

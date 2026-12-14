@@ -11,8 +11,14 @@
 #    the caller can cache it (see .github/actions/install-system-packages). The directory is not
 #    /var/cache/apt/archives, because the runner image may delete the files of that one after
 #    each installation (`docker-clean` in /etc/apt/apt.conf.d). Remove this when the mirror is fast.
+# 3. The script ends by itself after TIME_LIMIT_SECONDS (default 1020), counted from its start.
+#    The installation stops, but apt has moved each complete download to the directory of item 2.
+#    The caller can save these files, so that the next run goes on from them. The limit is below
+#    the 20 minutes of the CI step, which leaves time for the save. Each wait of `apt-get update`
+#    counts in the limit, and the installation always gets at least 60 s.
 #
-# Usage: [APT_ARCHIVES_DIRECTORY=<directory>] tools/install-system-packages.sh
+# Usage: [APT_ARCHIVES_DIRECTORY=<directory>] [TIME_LIMIT_SECONDS=<seconds>] \
+#          tools/install-system-packages.sh
 set -euo pipefail
 
 if [ -n "${APT_ARCHIVES_DIRECTORY:-}" ]; then
@@ -29,7 +35,7 @@ Binary::apt::APT::Keep-Downloaded-Packages "true";
 CONFIGURATION
   # Show what the runner image does, for the log.
   ls /etc/apt/apt.conf.d
-  apt-config dump | grep -E '^(Dir::Cache::Archives|APT::Keep-Downloaded-Packages|Binary::apt::APT::Keep-Downloaded-Packages) ' || true
+  apt-config dump | grep -i -E 'archives|keep-downloaded' || true
 fi
 
 for attempt in 1 2 3; do
@@ -43,4 +49,14 @@ for attempt in 1 2 3; do
   fi
   echo "apt-get update failed or did not end in 300 s: try $((attempt + 1)) of 3" >&2
 done
-mise bootstrap packages apply --yes
+
+remaining=$((${TIME_LIMIT_SECONDS:-1020} - SECONDS))
+if [ "$remaining" -lt 60 ]; then
+  remaining=60
+fi
+# -k 10: kill mise if it does not stop 10 s after SIGTERM.
+timeout -k 10 "$remaining" mise bootstrap packages apply --yes || {
+  status=$?
+  echo "mise bootstrap packages apply failed or did not end in $remaining s (status $status)" >&2
+  exit "$status"
+}
