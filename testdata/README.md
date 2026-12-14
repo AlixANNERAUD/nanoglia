@@ -216,7 +216,12 @@ values, multiples of pi / 2, and values around 120). `sin_large_f32` and `cos_la
 of random sign whose magnitude goes from 1 to 1e38, with the largest `float32`.
 
 `STABLEHLO_COMPOSITE` has ten cases. LiteRT runs the decomposition subgraph for
-each call; nanoglia inlines it at load. Each model has a signature
+each call; nanoglia inlines it at load, or runs the composite with one fused
+kernel when it recognizes the decomposition
+([Fused composites](../documentation/reference/supported-operators.md#fused-composites)).
+The eight `composite_sdpa_*` cases run fused, and `golden.rs` runs them again
+inlined; `composite_rms_norm_f32` and `composite_attention_unrecognized_f32` run
+inlined. Each model has a signature
 `serving_default` for its entry subgraph, as the converters write it: nanoglia
 loads a model of several subgraphs only through a signature. LiteRT refuses a
 composite operator without `composite_attributes`; its reference kernel does not

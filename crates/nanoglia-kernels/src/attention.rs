@@ -37,8 +37,8 @@
 //! for a query of length N the kernel scales N times as many values.
 //!
 //! The kernel claims an operator only with [`OpOptions::FusedComposite`] and the attention
-//! variant, which a loader passes after it verifies the decomposition. The loader of this
-//! version never passes it. Inputs:
+//! variant, which the loader of `nanoglia` passes after it verifies the decomposition
+//! (`crates/nanoglia/src/composite/attention.rs`). Inputs:
 //! `[query, key, value, mask]`. The query and the output are `[batch, query_length, query_heads,
 //! head_size]`, the key and the value `[batch, key_length, key_heads, head_size]` with
 //! `query_heads` a multiple of `key_heads`, and the mask has rank 1 to 4 and broadcasts to

@@ -39,9 +39,9 @@ Which kernels exist also depends on the Cargo features
   [Operator features](features.md#operator-features)). They are all on
   by default (`all-ops`). Without the feature of an operator, none of
   the three backends claims it, whatever its types. One exception:
-  `op-stablehlo-composite` holds only the fused kernels of composites,
-  and loading inlines a composite without it
-  ([Composite operators](#composite-operators));
+  `op-stablehlo-composite` holds only the fused kernels of composites
+  and the code that selects them, and loading inlines a composite
+  without it ([Composite operators](#composite-operators));
 - kernels marked *float* also need feature `float`, kernels marked
   *int16* feature `int16` (the Feature column of the tables below).
 
@@ -51,7 +51,8 @@ Which kernels exist also depends on the Cargo features
   subgraph of a signature (`LoadOptions::with_signature`; a model with
   several subgraphs and one signature loads that signature).
   `STABLEHLO_COMPOSITE` operators are replaced by the operators of their
-  decomposition subgraphs ([Composite operators](#composite-operators)).
+  decomposition subgraphs, or run with a fused kernel
+  ([Composite operators](#composite-operators)).
   Other operators that call a subgraph, such as `WHILE` and `IF`, have no
   kernel. No variable tensors, at most 16 inputs and 8
   outputs per operator, static shapes of rank 6 at most. Element counts
@@ -80,20 +81,33 @@ its outputs give the outputs of the operator. LiteRT's reference kernel
 runs this subgraph. nanoglia replaces the operator by the operators of
 the subgraph when it loads the model, recursively, and runs them with
 the kernels of the table below. The result is the same as LiteRT's: the
-same operators in the same order. No kernel is selected by the name of
-the composite, and the attributes of the operator are not read (the
-reference kernel does not read them either). `nanoglia-kernels` has a
-fused kernel for `odml.scaled_dot_product_attention`,
-`rust/attention_f32` (feature `op-stablehlo-composite`), but loading does
-not select it: it inlines every composite. These golden cases pin this
-result against LiteRT ([Test data](../../testdata/README.md)):
+same operators in the same order. A composite whose decomposition is one
+that loading recognizes runs with one fused kernel instead
+([Fused composites](#fused-composites)). No kernel is selected by the
+name of the composite, and the attributes of the operator are not read
+(the reference kernel does not read them either). These golden cases pin
+this result against LiteRT ([Test data](../../testdata/README.md)). The
+eight `composite_sdpa_*` cases run fused, and `golden.rs` runs them again
+inlined. `composite_rms_norm_f32` and `composite_attention_unrecognized_f32`
+run inlined:
 
 - `composite_rms_norm_f32`;
 - `composite_sdpa_decode_gqa_f32`;
 - `composite_sdpa_prefill_f32`;
-- `composite_sdpa_all_masked_f32`.
+- `composite_sdpa_all_masked_f32`;
+- `composite_sdpa_batched_f32` (two batches, a mask of rank 2);
+- `composite_sdpa_multi_head_f32` (as many key and value heads as query
+  heads);
+- `composite_sdpa_nested_f32` (two attentions in the decomposition of
+  another composite);
+- `composite_sdpa_other_constants_f32` (an `int64` shape of
+  `BROADCAST_TO`, a scale of shape `[1]`, a mask of rank 3);
+- `composite_sdpa_vector_mask_f32` (a mask of rank 1);
+- `composite_attention_unrecognized_f32` (the `MUL` of the key after its
+  `TRANSPOSE`: the same values, a decomposition that loading does not
+  recognize).
 
-The three `odml.scaled_dot_product_attention` cases have the structure of
+The `odml.scaled_dot_product_attention` cases have the structure of
 the decompositions that litert-torch 0.10.0 writes, with shapes of their
 own. The decode decomposition (19 operators) is the one in
 `testdata/language-model`. The prefill decomposition (21 operators) is
@@ -108,7 +122,8 @@ names the innermost composite an operator comes from, and
 `nanoglia check` shows it as `MUL v1 in odml.rms_norm`. Operator
 indices (`OperatorReport::index`, `OpInfo::index`,
 `Graph::kernel_name`, `Detail::UnsupportedOp`) count the operators of
-the inlined graph in execution order.
+the inlined graph in execution order. A fused composite is one operator
+of this graph, the `STABLEHLO_COMPOSITE` operator itself.
 
 The reader refuses the whole model, with `MalformedModel` at the byte
 offset of the fault, if a `STABLEHLO_COMPOSITE` operator has no
@@ -169,6 +184,77 @@ write produces the tensor of the caller a second time. Loading refuses
 the model with `MalformedModel` (offset 0), as for any tensor that is
 produced twice. `ModelReport` reports the operators with their kernels
 and gives this error in `ModelReport::memory`.
+
+### Fused composites
+
+Loading first checks a composite operator as for inlining (the list
+above). If inlining accepts it, loading reads its decomposition subgraph
+and compares it with the operations that it recognizes. If the
+decomposition is one of them, and a backend of the registry selects and
+plans a kernel for the operator with the options
+`OpOptions::FusedComposite`, the operator runs with this kernel: it is
+one operator of the inlined graph, and its decomposition is not entered.
+It uses the units of the inlining budget that its instance would use,
+so the same composites fit the budget with and without fusion.
+Otherwise loading inlines it. Loading recognizes no decomposition that
+it would refuse once inlined, for its structure, its types or the size
+of a tensor. Two differences remain. The memory planner refuses an
+arena of more than `u32::MAX` bytes, and the tensors of an inlined
+decomposition can make the arena that large where the fused operator
+does not. Fusion does not need the features of the operators of the
+decomposition ([Features](features.md)). The fused kernel computes the same bytes
+as the decomposition. The tests compare the payloads of NaN results only
+on the targets that run them, the host and `wasm32-wasip1`: Rust does not
+guarantee these payloads.
+
+`LoadOptions::without_fusion()` inlines every composite. Compute the
+sizes with the same options (`MemoryRequirements::compute_with_options`,
+`ModelReport::check_with_options`). Fusion changes the number of
+operators, their indices and the memory, and these depend on the
+registry and on its features: a registry without the fused kernel, or a
+build without `op-stablehlo-composite` or `float`, inlines the composite.
+
+Loading recognizes one operation: `odml.scaled_dot_product_attention`
+as litert-torch 0.10.0 writes it, run by `rust/attention_f32` (features
+`op-stablehlo-composite` and `float`). It reads the decomposition by
+dataflow, not by operator index, and ignores the name, the attributes
+and the version of the composite. With `B` the batch, `T` the query
+length, `H` the query heads, `S` the key length, `K` the key heads and
+`D` the head size,
+the decomposition must have these properties, or loading inlines it:
+
+- 4 inputs, the query `[B, T, H, D]`, the key and the value `[B, S, K,
+  D]` with `H` a multiple of `K`, and the mask, of rank 1 to 4; 1
+  output, of the shape of the query; all `f32`, not quantized; at most
+  64 tensors, each readable, and each constant aligned for its type;
+- these steps, each once, with each activation read by one operator:
+  `TRANSPOSE` `[0, 2, 1, 3]` of the key and of the value; `RESHAPE` to
+  `[B, K, 1, S, D]` and `BROADCAST_TO` `[B, K, H / K, S, D]` of each;
+  `RESHAPE` of the key to `[B, H, S, D]`; `MUL` of the key by a constant;
+  `TRANSPOSE` `[0, 1, 3, 2]`; `RESHAPE` to `[B * H, D, S]`; `MUL` of the
+  query by a constant, then `RESHAPE` to `[B * H, T, D]` (`T` or `H` is
+  1) or `TRANSPOSE` `[0, 2, 1, 3]` and `RESHAPE`; `BATCH_MATMUL` of the
+  query and the key; `ADD` of the mask; `SOFTMAX`; `RESHAPE` to `[B * H,
+  T, S]`; `RESHAPE` of the value to `[B * H, S, D]`; `BATCH_MATMUL`;
+  `RESHAPE` to the output shape (`T` or `H` is 1) or to `[B, H, T, D]`
+  and `TRANSPOSE` `[0, 2, 1, 3]`;
+- each permutation of `TRANSPOSE` and shape of `BROADCAST_TO` is a
+  constant vector (`int32`, or `int32` or `int64` for `BROADCAST_TO`); the
+  shape input of a `RESHAPE` is omitted or constant; no constant is a
+  variable;
+- every tensor that a step makes is `f32`, not quantized, not constant,
+  not a variable, with the shape of its step, and at most `u32::MAX`
+  bytes, the limit of loading for one tensor (the largest have
+  `B * H * T * S` or `B * H * S * D` elements);
+- each `MUL` reads the tensor first and a constant `f32` scalar second,
+  and `ADD` the scores first and the mask second, as the export writes
+  them. `MUL` and `ADD` have no fused activation, `BATCH_MATMUL` no
+  adjoint. The kernel takes the two constants and the `beta` of
+  `SOFTMAX` from the decomposition;
+- each axis of the mask is 1 or the axis of the scores `[B * H, T, S]`,
+  aligned from the last axis, and a mask of rank 4 has 1 on its first
+  axis. With several batches, the mask is 1 on the axis of the heads
+  too: `ADD` reads it for `B * H` heads, the kernel for `H` heads.
 
 ## Matrix
 
@@ -267,6 +353,7 @@ int64 bias.
 | `GELU` | f32 | `rust/gelu_f32` | float |
 | `BATCH_MATMUL` | f32 | `rust/batch_matmul_f32` | float |
 | `L2_NORMALIZATION` | f32 | `rust/l2_normalization_f32` | float |
+| `STABLEHLO_COMPOSITE` | f32, `odml.scaled_dot_product_attention` that loading recognizes ([Fused composites](#fused-composites)) | `rust/attention_f32` | float |
 
 Any other operator, any custom operator, and any type not listed (for
 example int16 `TRANSPOSE_CONV` or `HARD_SWISH`, uint8 `ADD`, int4 weights,

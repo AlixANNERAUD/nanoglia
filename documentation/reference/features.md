@@ -77,20 +77,29 @@ fails to load with `Detail::UnsupportedOp` ([Errors](errors.md)),
 CMSIS-NN and ESP-NN functions they call, are not linked.
 
 `STABLEHLO_COMPOSITE` has the feature `op-stablehlo-composite`, which
-holds the fused kernels of composite operators: kernels that compute the
+holds the fused kernels of composite operators (kernels that compute the
 whole operation of a composite, instead of the operators of its
-decomposition. The feature does not control inlining. Loading replaces a
-composite by the operators of its decomposition subgraph in every build,
-with or without the feature
+decomposition) and, in `nanoglia`, the code that recognizes their
+decompositions. A composite runs without the feature: loading then
+replaces it by the operators of its decomposition subgraph
 ([Composite operators](supported-operators.md#composite-operators)). The
 operators of the decomposition need their own features. `nanoglia check`
 lists them, each with the name of its composite (`MUL v1 in
-odml.rms_norm`).
+odml.rms_norm`). `nanoglia-tools` forwards the feature to `nanoglia` as
+well as to the backend, and its feature `float` to the `float` of
+`nanoglia`, so that the tool recognizes the decompositions as a firmware
+does.
 
 `nanoglia-kernels` has one fused kernel, `rust/attention_f32` for
-`odml.scaled_dot_product_attention`. It needs `float` as well. Loading
-does not select it: a model that has this composite runs the operators of
-its decomposition.
+`odml.scaled_dot_product_attention`. It needs `float` as well. The code
+of `nanoglia` that recognizes the attention needs the same two features:
+a build without `float`, such as an int8 firmware with `all-ops`, does not
+link it. With both features, loading runs each such composite whose
+decomposition it recognizes with this kernel
+([Fused composites](supported-operators.md#fused-composites)), and the
+operators of the decomposition do not run. A model whose attention is
+fused still needs the features of the operators of a decomposition that
+loading inlines, and `LoadOptions::without_fusion()` inlines them all.
 
 `all-ops`, a default feature, turns them all on. To link only the
 kernels of your models, turn the default features off and list the

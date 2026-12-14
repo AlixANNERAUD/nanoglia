@@ -72,11 +72,23 @@ cases, see `testdata/README.md`).
   on the absence of one. `crates/nanoglia-tools/tests/op_features.rs` fails until all of this
   agrees, and `mise run op-features` builds each feature alone. A build with
   `default-features = false` must name `all-ops` or its operators, or no model loads. One
-  exception: `STABLEHLO_COMPOSITE` has the feature `op-stablehlo-composite`, but the feature does
-  not control inlining. Loading inlines the decomposition in all builds and runs the operators of
-  the decomposition, which need their own features; `nanoglia check` lists them. The feature gates
-  only the fused kernels of composites (`rust/attention_f32` in `nanoglia-kernels`), which a
-  backend runs only for `OpOptions::FusedComposite`.
+  exception: `STABLEHLO_COMPOSITE` has the feature `op-stablehlo-composite`, but a composite runs
+  without it: loading inlines the decomposition and runs its operators, which need their own
+  features; `nanoglia check` lists them. The feature adds fusion: the fused kernels of composites
+  (`rust/attention_f32` in `nanoglia-kernels`), which a backend runs only for
+  `OpOptions::FusedComposite`, and the matchers of `crates/nanoglia/src/composite/`, which
+  recognize a decomposition by its dataflow and pass that option (so `nanoglia-tools` forwards the
+  feature to `nanoglia` too). A matcher also needs the type features of its kernel: the
+  attention matcher is compiled only with `op-stablehlo-composite` and `float`. Loading fuses a
+  composite only if a matcher recognizes its decomposition and a backend selects and plans a
+  kernel for it, never by the name of the composite; otherwise, and with
+  `LoadOptions::without_fusion`, it inlines it. A matcher refuses any doubt, and every decomposition
+  that loading would refuse once inlined for its structure, its types or the size of a tensor.
+  It does not need the features of the operators of the decomposition: a build without
+  `op-transpose` runs a fused attention that it cannot inline. Fusion makes the operator count, the
+  operator indices and the memory depend on the registry and its features. `golden.rs` runs
+  every fused case again without fusion and compares the bytes; NaN payloads are compared only
+  on the host and `wasm32-wasip1`.
 
 ## Testing
 

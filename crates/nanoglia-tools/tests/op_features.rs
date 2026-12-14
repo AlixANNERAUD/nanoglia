@@ -275,11 +275,15 @@ fn every_feature_is_forwarded_to_the_backends_that_have_the_operator() {
         assert_eq!(features["all-ops"], all, "{name}: all-ops");
         assert!(features["default"].contains("all-ops"), "{name}: default");
         for feature in &all {
-            let expected: BTreeSet<String> = backends
+            let mut expected: BTreeSet<String> = backends
                 .iter()
                 .filter(|(_, declared)| declared.contains(feature))
                 .map(|(backend, _)| format!("{backend}{optional}/{feature}"))
                 .collect();
+            // `nanoglia` holds the matchers of the fused composites: the tool enables them.
+            if name == "nanoglia-tools" && feature == "op-stablehlo-composite" {
+                expected.insert(format!("nanoglia/{feature}"));
+            }
             assert_eq!(features[feature], expected, "{name}: {feature}");
         }
     }

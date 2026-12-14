@@ -205,7 +205,9 @@ pub(crate) struct Counts {
 /// The work is proportional to the size of the inlined graph, at most the operators of the
 /// entry subgraph plus [`MAX_INLINED`] units. A fused composite operator counts the units of
 /// the instance it replaces: the same composite operators fit the budget with and without
-/// fusion.
+/// fusion. The matchers refuse a decomposition whose inlined tensors loading would refuse for
+/// their size, so fusion loads no model that inlining refuses, except for the size of the whole
+/// arena and for the features of the operators of a decomposition.
 pub(crate) fn walk<'m>(
     opened: &Opened<'m>,
     registry: &Registry<'_>,

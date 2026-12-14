@@ -247,18 +247,22 @@ each state ([Use nanoglia from C](../how-to-guides/use-from-c.md#hold-a-state-in
 `nanoglia check` declares states with
 `--states` ([Check whether a model runs](../how-to-guides/check-whether-a-model-runs.md#4-declare-states)).
 
-Measured on 2026-12-13 on aarch64 Linux (64-bit build, default
-features, on top of commit `3849dc1`) with `cargo test -p nanoglia
---test language_model -- --nocapture`, for `testdata/language-model`
-with its four key and value caches (8192 bytes in total). Bytes per
-context:
+Measured on 2026-12-14 on aarch64 Linux (64-bit build, default
+features, on top of commit `acbd6b8` with the fusion of the attention
+composites) with `cargo test -p nanoglia --test language_model --
+--nocapture`, for `testdata/language-model` with its four key and value
+caches (8192 bytes in total). Its two attention composites run with
+the fused kernel `rust/attention_f32`
+([Fused composites](supported-operators.md#fused-composites)), except
+in the last row. Bytes per context:
 
 | Options | Context | `state_bytes` | `copied_state_bytes` |
 | --- | ---: | ---: | ---: |
-| No option (the application writes the caches before each compute) | 21008 | 0 | 0 |
-| Caches pinned | 29152 | 0 | 0 |
-| Caches as states | 21008 | 8192 | 0 |
-| Caches as states, `without_in_place()` | 29280 | 8192 | 8192 |
+| No option (the application writes the caches before each compute) | 9936 | 0 | 0 |
+| Caches pinned | 17952 | 0 | 0 |
+| Caches as states | 9936 | 8192 | 0 |
+| Caches as states, `without_in_place()` | 17952 | 8192 | 8192 |
+| Caches as states, `without_fusion()` | 21008 | 8192 | 0 |
 
 In place, the states cost no memory beyond the caches of the model
 itself: the context is as large as without any option, and no
@@ -312,7 +316,12 @@ target needs a little less than a 64-bit host.
 
 A model with `STABLEHLO_COMPOSITE` operators runs the operators of their
 decomposition subgraphs, inlined at load
-([Composite operators](supported-operators.md#composite-operators)).
+([Composite operators](supported-operators.md#composite-operators)),
+or, for a composite that loading fuses, one operator with a fused kernel
+([Fused composites](supported-operators.md#fused-composites)). A fused
+composite counts as one operator, and its decomposition adds no tensor
+and no instance. The sizes of such a model thus depend on the backends
+and features of the registry, and on `LoadOptions::without_fusion()`.
 Each call of a decomposition is an instance with tensors of its own, so
 items 1 to 3 and 7 count the operators and tensors of the inlined graph,
 and items 4 and 5 let an `Observer` find the code and the tensors of each
@@ -359,9 +368,12 @@ The kernels of `RESHAPE`, `SQUEEZE`, `EXPAND_DIMS` and
 `DYNAMIC_UPDATE_SLICE` declare the pair of their first input and their
 output. No other bundled kernel declares a pair. A model needs less
 memory only when a merged pair is at its memory peak: for
-`testdata/language-model` the execution context goes from 23024 to 21008
-bytes (`cargo run -p nanoglia-tools -- check
-testdata/language-model/model.tflite`). The sizes of the MLPerf Tiny
+`testdata/language-model` the execution context goes from 10960 to 9936
+bytes with its attention fused (`cargo run -p nanoglia-tools -- check
+testdata/language-model/model.tflite`, with and without
+`--without-in-place`, aarch64 Linux, 64-bit build, 2026-12-14, on top of
+commit `acbd6b8` with the fusion), and from 23024 to 21008 bytes with
+its attention inlined (before fusion existed). The sizes of the MLPerf Tiny
 models below do not change: `cargo test -p nanoglia --test memory --
 --nocapture` printed the same sizes with and without the merges, also with
 feature `esp-nn` (2026-12-13, aarch64 Linux, 64-bit build, default
@@ -428,6 +440,9 @@ tensor, lay beside the prepared parameters. For
 (`cargo run -p nanoglia-tools -- check
 testdata/language-model/model.tflite`, aarch64 Linux, 64-bit build,
 2026-12-14, on top of commit `3b1405e` with that change; the model needs 14576 bytes of parameters).
+With its two attention composites fused, the same command gives a graph
+block of 20592 bytes, of which 12720 bytes of parameters (2026-12-14, on
+top of commit `acbd6b8` with the fusion).
 
 The 32-bit `arena_bytes(1)` column is computed with the formula above.
 With an `Arena` whose buffer starts on a 16-byte boundary, `Arena::used()`

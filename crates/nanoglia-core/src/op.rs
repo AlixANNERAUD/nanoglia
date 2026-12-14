@@ -168,7 +168,8 @@ impl BuiltinOp {
     /// Every such feature is on by default (feature `all-ops`); a firmware that turns the default
     /// features off enables those of the operators of its models. One exception:
     /// `STABLEHLO_COMPOSITE` runs without its feature, because loading inlines its
-    /// decomposition. Its feature only adds the fused kernels of composites. A backend only
+    /// decomposition. Its feature only adds the fused kernels of composites, and the code of
+    /// `nanoglia` that selects them ([`FusedComposite`]). A backend only
     /// declares the features of the operators it has kernels for; the `nanoglia` crate declares
     /// them all.
     ///
@@ -461,7 +462,8 @@ impl<'a> CompositeOptions<'a> {
 /// A composite operation that a backend may run with one fused kernel instead of the operators
 /// of its decomposition. A loader may pass it only after it verifies that the decomposition is
 /// the one the kernel computes, and it takes the options of the kernel from the constants of the
-/// decomposition. The loader of this version never passes it: it inlines every composite.
+/// decomposition. The `nanoglia` loader passes it for a decomposition that it recognizes (feature
+/// `op-stablehlo-composite`), and inlines the composite when no backend selects a kernel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum FusedComposite {
@@ -622,8 +624,7 @@ pub enum OpOptions<'a> {
     Composite(CompositeOptions<'a>),
     /// A `STABLEHLO_COMPOSITE` for which a loader verifies that the decomposition is one of the
     /// [`FusedComposite`] operations. The operator then has the inputs and outputs of the
-    /// composite, and a backend may run the whole operation with one kernel. The loader of this
-    /// version never produces it.
+    /// composite, and a backend may run the whole operation with one kernel.
     FusedComposite {
         /// The options of the composite operator in the model.
         composite: CompositeOptions<'a>,

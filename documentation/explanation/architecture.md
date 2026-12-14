@@ -57,7 +57,11 @@ these steps (`crates/nanoglia/src/graph.rs`):
    (`LoadOptions::with_signature`). Each `STABLEHLO_COMPOSITE`
    operator is replaced by the operators of its decomposition subgraph,
    recursively (`crates/nanoglia/src/inline.rs`): the steps below walk
-   this *inlined graph*. Loading does not keep a copy of its subgraphs:
+   this *inlined graph*. A composite whose decomposition loading
+   recognizes (`crates/nanoglia/src/composite/`) stays one operator if a
+   backend selects a fused kernel for it (`OpOptions::FusedComposite`).
+   Each walk asks the same registry, so every step makes the same
+   choice. Loading does not keep a copy of its subgraphs:
    the graph block holds the tables built from the walk (operators,
    tensor locations, inputs and outputs, instances and runs of
    consecutive operators), and the descriptions of the operators and

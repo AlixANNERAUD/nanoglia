@@ -34,8 +34,9 @@
 
 use super::decomposition::{Decomposition, Node};
 use nanoglia_core::le::{self, LeSlice};
-use nanoglia_core::{Activation, AttentionOptions, BuiltinOp, DataType, Dims, OpCode};
-use nanoglia_core::{OpOptions, TensorDesc};
+use nanoglia_core::{Activation, AttentionOptions, BuiltinOp, DataType, Dims, FusedComposite};
+use nanoglia_core::{OpCode, OpOptions, TensorDesc};
+use nanoglia_tflite::SubGraph;
 
 /// The most tensors of a decomposition that the matcher reads. The decompositions of
 /// litert-torch have about 35.
@@ -56,6 +57,11 @@ const PRODUCT: OpOptions<'static> = OpOptions::BatchMatMul {
     adj_y: false,
     asymmetric_quantize_inputs: false,
 };
+
+/// [`attention`] as a matcher of [`super::MATCHERS`].
+pub(super) fn recognize(callee: &SubGraph<'_>) -> Option<FusedComposite> {
+    attention(callee).map(FusedComposite::ScaledDotProductAttention)
+}
 
 /// What a tensor of the decomposition holds, in the order of the steps above. The comments give
 /// the shape, with `B` the batches, `T` the query length, `H` the query heads, `S` the key
@@ -175,6 +181,23 @@ impl Shapes {
         // The result of `ADD` has the rank of its larger operand. The scores have rank 3, so
         // a mask of rank 1 or 2 gives a result of rank 3, and a mask of rank 4 one of rank 4.
         let masked = Dims::new(&masked[4 - rank.max(3)..])?;
+        // Loading refuses a tensor of more than `u32::MAX` bytes (`set_size`), and the kernels of
+        // the decomposition a tensor of more than `i32::MAX` elements: the fused kernel must not
+        // accept what inlining refuses. The tensors that the steps make have three sizes:
+        // `B * T * H * D` (the query and the context roles), `B * H * T * S` (the scores, the
+        // masked scores and the probabilities; the mask repeats to that size) and `B * H * S *
+        // D` (the repeated, wide and batch roles of the key and of the value; the heads and the
+        // grouped roles have `K <= H` heads).
+        let size = |dims: [i32; 3]| {
+            let elements = dims.iter().try_fold(1u64, |product, &dim| {
+                product.checked_mul(u64::try_from(dim).ok()?)
+            })?;
+            let bytes = elements.checked_mul(core::mem::size_of::<f32>() as u64)?;
+            (elements <= i32::MAX as u64 && bytes <= u64::from(u32::MAX)).then_some(())
+        };
+        size([batch_heads, query_length, head_size])?;
+        size([batch_heads, query_length, key_length])?;
+        size([batch_heads, key_length, head_size])?;
         Some(Self {
             batches,
             query_length,
@@ -331,20 +354,21 @@ impl<'m, D: Decomposition<'m>> Matcher<'_, D> {
         Some(role)
     }
 
-    /// Constant `raw`, `None` if it is not a constant.
+    /// Constant `raw`, `None` if it is not a constant. A constant marked variable is `None`
+    /// too: loading refuses an operator that reads a variable tensor.
     fn constant(&self, raw: Option<i32>) -> Option<TensorDesc<'m>> {
         let t = usize::try_from(raw?).ok()?;
-        let (desc, _) = self.decomposition.tensor_desc(t)?;
-        desc.is_constant().then_some(desc)
+        let (desc, variable) = self.decomposition.tensor_desc(t)?;
+        (desc.is_constant() && !variable).then_some(desc)
     }
 
-    /// The `i32` values of constant `raw`, `None` if it is not an `i32` constant of `len`
-    /// values.
+    /// The `i32` values of constant `raw`, `None` unless it is an `i32` vector of `len` values,
+    /// as the kernel of `TRANSPOSE` requires of its permutation.
     fn ints(&self, raw: Option<i32>, len: usize) -> Option<LeSlice<'m, i32>> {
         let desc = self.constant(raw)?;
         let values = LeSlice::<i32>::new(desc.data?);
-        let fits = desc.dtype == DataType::I32 && desc.dims.num_elements() == Some(len);
-        (fits && values.len() == len).then_some(values)
+        let vector = desc.dims.as_slice() == [i32::try_from(len).ok()?];
+        (desc.dtype == DataType::I32 && vector && values.len() == len).then_some(values)
     }
 
     fn transpose(&mut self, node: &Node<'m>) -> Option<Role> {
@@ -395,12 +419,13 @@ impl<'m, D: Decomposition<'m>> Matcher<'_, D> {
         if node.input_count != 2 {
             return None;
         }
-        // The shape constant holds the dimensions of the output. `step` checks the output.
+        // The shape constant is a vector of the dimensions of the output, as the kernel of
+        // `BROADCAST_TO` requires. `step` checks the output.
         let shape = self.constant(node.input(1))?;
         let data = shape.data?;
         let expected = self.shapes.dims(Role::KeyRepeated)?;
         let dims = expected.as_slice().iter().map(|&d| i64::from(d));
-        if shape.dims.num_elements() != Some(dims.len()) {
+        if shape.dims.as_slice() != [i32::try_from(dims.len()).ok()?] {
             return None;
         }
         let same = match shape.dtype {

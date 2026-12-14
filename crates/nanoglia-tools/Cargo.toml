@@ -20,7 +20,7 @@ doc = false
 [features]
 default = ["float", "int16", "all-ops"]
 ## Check with the float32 kernels (feature `float` of `nanoglia`).
-float = ["nanoglia-kernels/float"]
+float = ["nanoglia/float", "nanoglia-kernels/float"]
 ## Check with the int16 (16x8) kernels (feature `int16` of `nanoglia`).
 int16 = ["nanoglia-cmsis-nn/int16", "nanoglia-kernels/int16"]
 ## Check with single-rounding requantization (feature `single-rounding` of `nanoglia`): ESP-NN
@@ -113,7 +113,10 @@ op-split-v = ["nanoglia-kernels/op-split-v"]
 op-sqrt = ["nanoglia-kernels/op-sqrt"]
 op-squared-difference = ["nanoglia-kernels/op-squared-difference"]
 op-squeeze = ["nanoglia-kernels/op-squeeze"]
-op-stablehlo-composite = ["nanoglia-kernels/op-stablehlo-composite"]
+# `nanoglia` recognizes the decompositions that a fused kernel computes: the matcher of a fused
+# composite has the feature of `STABLEHLO_COMPOSITE` there too, and the attention matcher the
+# feature `float`.
+op-stablehlo-composite = ["nanoglia/op-stablehlo-composite", "nanoglia-kernels/op-stablehlo-composite"]
 op-strided-slice = ["nanoglia-kernels/op-strided-slice"]
 op-sub = ["nanoglia-kernels/op-sub"]
 op-sum = ["nanoglia-kernels/op-sum"]
@@ -123,8 +126,10 @@ op-transpose-conv = ["nanoglia-cmsis-nn/op-transpose-conv", "nanoglia-kernels/op
 op-unpack = ["nanoglia-kernels/op-unpack"]
 
 # The three backends are always built and chosen at run time (`--backends`), in a registry of the
-# tool's own: no feature of `nanoglia` is enabled, so building the tool with the workspace does
-# not change the default registry the other crates are tested with. No other dependency:
+# tool's own: no backend of `nanoglia` is enabled (only the matchers of `op-stablehlo-composite`;
+# `float` of `nanoglia` enables no backend),
+# so building the tool with the workspace does not change the default registry the other crates
+# are tested with. No other dependency:
 # arguments and JSON are handled by hand (a few options, one flat document).
 [dependencies]
 nanoglia = { workspace = true }
