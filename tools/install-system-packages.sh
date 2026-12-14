@@ -8,11 +8,12 @@
 set -euo pipefail
 
 for attempt in 1 2 3; do
-  if timeout 300 sudo apt-get update; then
+  # -k 10: kill apt-get if it does not stop 10 s after SIGTERM.
+  if timeout -k 10 300 sudo apt-get update; then
     break
   fi
   if [ "$attempt" -eq 3 ]; then
-    echo "apt-get update failed or did not end in 300 s, three times" >&2
+    echo "apt-get update failed or timed out three times in a row" >&2
     exit 1
   fi
   echo "apt-get update failed or did not end in 300 s: try $((attempt + 1)) of 3" >&2
