@@ -6,6 +6,13 @@
 //! the fused kernel come from the constants of the decomposition, not from the attributes of the
 //! composite.
 
+// Only the unit tests use the attention matcher: it is not in `MATCHERS`, and loading does not
+// fuse the attention.
+#[cfg(all(test, feature = "op-stablehlo-composite"))]
+mod attention;
+#[cfg(all(test, feature = "op-stablehlo-composite"))]
+mod decomposition;
+
 use nanoglia_core::{BuiltinOp, FusedComposite, OpCode};
 use nanoglia_tflite::SubGraph;
 
