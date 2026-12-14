@@ -504,13 +504,13 @@ impl<'m, A: Allocator> Graph<'m, A> {
 
         // The working memory is not needed any more: the parameters take its bytes, and
         // `Kernel::prepare` expects them zeroed.
+        // The block holds these bytes. If it did not, it would not hold the parameters either, and
+        // the check of each parameter region below would refuse the load.
         let dirty = sizing.working_size.min(sizing.persist_total);
-        sizing
-            .persist_start
-            .checked_add(dirty)
-            .and_then(|end| memory.get_mut(sizing.persist_start..end))
-            .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?
-            .fill(0);
+        let shared = sizing.persist_start.checked_add(dirty);
+        if let Some(shared) = shared.and_then(|end| memory.get_mut(sizing.persist_start..end)) {
+            shared.fill(0);
+        }
 
         // Kernels: prepare their parameters and fill the operator, I/O and segment tables.
         let mut persist_offset = sizing.persist_start;
@@ -1651,13 +1651,12 @@ impl Sizing<'_> {
         // reads it for the last time before it prepares the first kernel (the graph keeps none
         // of it), then zeroes the bytes that the parameters take. The tail of the block holds
         // the larger of the two.
-        let mut tail_layout = Layout::from_size_align(persist_start, ALIGN)
-            .map_err(|_| Error::out_of_memory(persist_start))?;
+        // The layout is aligned to `ALIGN`, so its padded size is `persist_start`.
+        let mut tail_layout = layout.pad_to_align();
         let working = WorkingSections::new(&mut tail_layout, counts.tensors)?;
-        let working_size = tail_layout.size() - persist_start;
-        let tail_size = align_up(working_size)
-            .ok_or_else(|| Error::out_of_memory(usize::MAX))?
-            .max(persist_total);
+        let working_size = tail_layout.size().saturating_sub(persist_start);
+        // An overflow here gives `usize::MAX`, which the sum below refuses.
+        let tail_size = align_up(working_size).map_or(usize::MAX, |size| size.max(persist_total));
         let block_size = persist_start
             .checked_add(tail_size)
             .ok_or_else(|| Error::out_of_memory(usize::MAX))?;
