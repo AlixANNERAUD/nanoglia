@@ -1,0 +1,23 @@
+[package]
+name = "nanoglia-example-nano33ble-language-model"
+description = "Runs a small decoder-only language model with nanoglia on an Arduino Nano 33 BLE (nRF52840) and talks to the user over its USB serial port."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+nanoglia-example-language-model = { path = "../language-model" }
+# The operators and kernels are those the library names.
+nanoglia = { path = "../../../crates/nanoglia", default-features = false }
+cortex-m = { version = "0.7.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7.5"
+# embassy-nrf has the maintained USB driver of the nRF52840, embassy-usb the CDC-ACM class, as in
+# the board runner of hardware/. No executor: the firmware polls the two by hand.
+# `reset-pin-as-gpio`: without it, `embassy_nrf::init` programs `UICR.PSELRESET` when it finds it
+# erased, and resets. With it, `init` never writes the UICR (see hardware/nano33ble/Cargo.toml).
+embassy-nrf = { version = "0.11", default-features = false, features = ["nrf52840", "rt", "unstable-pac", "reset-pin-as-gpio"] }
+embassy-usb = { version = "0.6", default-features = false }
+
+[lints]
+workspace = true
