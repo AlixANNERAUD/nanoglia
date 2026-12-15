@@ -23,7 +23,10 @@ workspace:
 | `crates/nanoglia-tools` | Host tool, the only crate with `std`: the binary `nanoglia`, whose `check <model.tflite>` prints what `ModelReport` finds (kernel or blocking reason of every operator, memory, `--json`, `--ram`, `--backends`). Bin-only, no dependency outside the workspace, its own registry of the three backends; published with the libraries (its own changelog and tag in `release-plz.toml`). |
 
 Other directories: `fuzz/` (cargo-fuzz target `parse`, own workspace), `examples/nano33ble/`
-(firmware for the Arduino Nano 33 BLE, own workspace), `examples/train-to-device/` (the code of the
+(firmware for the Arduino Nano 33 BLE, own workspace), `examples/nano33ble-language-model/`
+(a small language model on the Arduino Nano 33 BLE behind its USB serial port, own workspace: the
+host-tested library `language-model/` and the firmware `firmware/`, never run on a board; `mise run
+example-nano33ble-language-model`, `flash-nano33ble-language-model`), `examples/train-to-device/` (the code of the
 train-and-deploy tutorial: training scripts as a uv project, a Rust program with its own workspace,
 a C program, one committed reference model; `mise run example-train-to-device`, `train-to-device`), `emulation/` (test-runner firmware and its
 Unicorn host for `mise run test-emulated`, own workspace and uv project), `hardware/` (what runs the golden cases on a real
