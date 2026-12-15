@@ -8,9 +8,8 @@
 //! model size bounds the time spent on adversarial models that share structures many times.
 
 use nanoglia_core::le::LeSlice;
-use nanoglia_core::{Error, Result};
 
-use crate::fb::{Table, Tables};
+use crate::fb::{FbResult, Malformed, Table, Tables};
 use crate::options;
 use crate::schema::{
     buffer, dimension_metadata, external_buffer, external_buffer_group, metadata, model, operator,
@@ -23,8 +22,8 @@ struct Budget(usize);
 
 impl Budget {
     /// Spends `units`, failing with a malformed model at `pos` when the budget is exhausted.
-    fn spend(&mut self, units: usize, pos: usize) -> Result<()> {
-        self.0 = self.0.checked_sub(units).ok_or(Error::malformed(pos))?;
+    fn spend(&mut self, units: usize, pos: usize) -> FbResult<()> {
+        self.0 = self.0.checked_sub(units).ok_or(Malformed(pos))?;
         Ok(())
     }
 }
@@ -36,7 +35,7 @@ struct Verifier {
 
 impl Verifier {
     /// Accounts for a table visit.
-    fn visit(&mut self, table: &Table<'_>) -> Result<()> {
+    fn visit(&mut self, table: &Table<'_>) -> FbResult<()> {
         self.budget.spend(4, table.pos())
     }
 
@@ -44,8 +43,8 @@ impl Verifier {
     fn each<'m>(
         &mut self,
         tables: Tables<'m>,
-        mut f: impl FnMut(&mut Self, Table<'m>) -> Result<()>,
-    ) -> Result<()> {
+        mut f: impl FnMut(&mut Self, Table<'m>) -> FbResult<()>,
+    ) -> FbResult<()> {
         for i in 0..tables.len() {
             let table = tables.get(i)?;
             self.visit(&table)?;
@@ -55,7 +54,7 @@ impl Verifier {
     }
 
     /// Checks the string field `id`, accounting for its UTF-8 validation.
-    fn str(&mut self, table: &Table<'_>, id: u16) -> Result<()> {
+    fn str(&mut self, table: &Table<'_>, id: u16) -> FbResult<()> {
         if let Some(s) = table.str(id)? {
             self.budget.spend(s.len(), table.pos())?;
         }
@@ -69,7 +68,7 @@ impl Verifier {
         count: usize,
         optional: bool,
         pos: usize,
-    ) -> Result<()> {
+    ) -> FbResult<()> {
         self.budget.spend(indices.len().saturating_mul(4), pos)?;
         let valid = |i: i32| match usize::try_from(i) {
             Ok(i) => i < count,
@@ -78,19 +77,19 @@ impl Verifier {
         if indices.iter().all(valid) {
             Ok(())
         } else {
-            Err(Error::malformed(pos))
+            Err(Malformed(pos))
         }
     }
 
     /// Checks a table nanoglia never reads (an unknown union member): only its vtable and bounds.
-    fn opaque(&mut self, table: Option<Table<'_>>) -> Result<()> {
+    fn opaque(&mut self, table: Option<Table<'_>>) -> FbResult<()> {
         match table {
             Some(table) => self.visit(&table),
             None => Ok(()),
         }
     }
 
-    fn model(&mut self, root: &Table<'_>) -> Result<()> {
+    fn model(&mut self, root: &Table<'_>) -> FbResult<()> {
         self.visit(root)?;
         root.scalar::<u32>(model::VERSION, 0)?;
         self.str(root, model::DESCRIPTION)?;
@@ -101,7 +100,7 @@ impl Verifier {
             let offset: u64 = b.scalar(buffer::OFFSET, 0)?;
             let size: u64 = b.scalar(buffer::SIZE, 0)?;
             if offset > 1 && crate::external(b.buf(), offset, size).is_none() {
-                return Err(Error::malformed(b.pos()));
+                return Err(Malformed(b.pos()));
             }
             Ok(())
         })?;
@@ -136,7 +135,7 @@ impl Verifier {
             let entry = usize::try_from(index)
                 .ok()
                 .filter(|&index| index < subgraphs.len())
-                .ok_or(Error::malformed(s.pos()))
+                .ok_or(Malformed(s.pos()))
                 .and_then(|index| subgraphs.get(index))?;
             let tensor_count = entry.tables(subgraph::TENSORS)?.len();
             for id in [signature_def::INPUTS, signature_def::OUTPUTS] {
@@ -144,7 +143,7 @@ impl Verifier {
                     v.str(&m, tensor_map::NAME)?;
                     let tensor: u32 = m.scalar(tensor_map::TENSOR_INDEX, 0)?;
                     if usize::try_from(tensor).map_or(true, |tensor| tensor >= tensor_count) {
-                        return Err(Error::malformed(m.pos()));
+                        return Err(Malformed(m.pos()));
                     }
                     Ok(())
                 })?;
@@ -166,7 +165,7 @@ impl Verifier {
         Ok(())
     }
 
-    fn subgraph(&mut self, sg: &Table<'_>, counts: &Counts<'_>) -> Result<()> {
+    fn subgraph(&mut self, sg: &Table<'_>, counts: &Counts<'_>) -> FbResult<()> {
         let tensors = sg.tables(subgraph::TENSORS)?;
         self.each(tensors, |v, t| v.tensor(&t, counts))?;
         let tensor_count = tensors.len();
@@ -181,13 +180,13 @@ impl Verifier {
         Ok(())
     }
 
-    fn tensor(&mut self, t: &Table<'_>, counts: &Counts<'_>) -> Result<()> {
+    fn tensor(&mut self, t: &Table<'_>, counts: &Counts<'_>) -> FbResult<()> {
         t.slice::<i32>(tensor::SHAPE)?;
         t.scalar::<i8>(tensor::TYPE, 0)?;
         let buffer: u32 = t.scalar(tensor::BUFFER, 0)?;
         if buffer as usize >= counts.buffers.max(1) {
             // Buffer 0 is the empty sentinel, valid even when the buffer list is absent.
-            return Err(Error::malformed(t.pos()));
+            return Err(Malformed(t.pos()));
         }
         self.str(t, tensor::NAME)?;
         if let Some(q) = t.table(tensor::QUANTIZATION)? {
@@ -228,7 +227,7 @@ impl Verifier {
         Ok(())
     }
 
-    fn sparse_index_vector(&mut self, d: &Table<'_>, type_id: u16) -> Result<()> {
+    fn sparse_index_vector(&mut self, d: &Table<'_>, type_id: u16) -> FbResult<()> {
         let (ty, value) = d.union(type_id)?;
         let Some(value) = value else {
             return Ok(());
@@ -244,12 +243,14 @@ impl Verifier {
         Ok(())
     }
 
-    fn operator(&mut self, op: &Table<'_>, counts: &Counts<'_>, tensor_count: usize) -> Result<()> {
+    fn operator(
+        &mut self,
+        op: &Table<'_>,
+        counts: &Counts<'_>,
+        tensor_count: usize,
+    ) -> FbResult<()> {
         let opcode_index: u32 = op.scalar(operator::OPCODE_INDEX, 0)?;
-        let code = counts
-            .opcodes
-            .get(opcode_index as usize)
-            .map_err(|_| Error::malformed(op.pos()))?;
+        let code = counts.opcodes.get_or(opcode_index as usize, op.pos())?;
         self.indices(op.slice(operator::INPUTS)?, tensor_count, true, op.pos())?;
         self.indices(op.slice(operator::OUTPUTS)?, tensor_count, false, op.pos())?;
 
@@ -262,7 +263,7 @@ impl Verifier {
         // the structure later. `builtin_op` reads no string: its cost is fixed.
         let builtin = crate::builtin_op(&code)?;
         if ty != 0 && options::expected_type(builtin).is_some_and(|expected| ty != expected) {
-            return Err(Error::malformed(op.pos()));
+            return Err(Malformed(op.pos()));
         }
 
         op.bytes(operator::CUSTOM_OPTIONS)?;
@@ -278,7 +279,7 @@ impl Verifier {
                 // Many operators can share one long name: charge each check of it.
                 self.str(value, stablehlo_composite::NAME)?;
                 if usize::try_from(index).map_or(true, |index| index >= counts.subgraphs) {
-                    return Err(Error::malformed(value.pos()));
+                    return Err(Malformed(value.pos()));
                 }
             }
         }
@@ -287,7 +288,7 @@ impl Verifier {
         if options::expected_type_2(builtin)
             .is_some_and(|expected| ty != expected || value.is_none())
         {
-            return Err(Error::malformed(op.pos()));
+            return Err(Malformed(op.pos()));
         }
         op.scalar::<i32>(operator::DEBUG_METADATA_INDEX, -1)?;
         Ok(())
@@ -302,7 +303,7 @@ struct Counts<'m> {
 }
 
 /// Verifies the whole model whose root table is `root`.
-pub(crate) fn model(root: &Table<'_>) -> Result<()> {
+pub(crate) fn model(root: &Table<'_>) -> FbResult<()> {
     // Every unshared structure costs at most its size in bytes, so honest models stay well
     // within this budget while shared-structure bombs are cut short.
     let budget = root.buf().len().saturating_mul(2).saturating_add(4096);

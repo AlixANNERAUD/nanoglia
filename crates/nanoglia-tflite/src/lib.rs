@@ -16,7 +16,7 @@ mod options;
 mod schema;
 mod verify;
 
-use fb::{Table, Tables};
+use fb::{FbResult, Malformed, Table, TableSpan};
 use schema::{
     buffer, model, operator, operator_code, quantization, signature_def, subgraph, tensor,
     tensor_map,
@@ -35,18 +35,17 @@ pub const SCHEMA_VERSION: u32 = 3;
 #[derive(Clone, Copy)]
 pub struct Model<'m> {
     bytes: &'m [u8],
-    version: u32,
     description: &'m str,
-    opcodes: Tables<'m>,
-    subgraphs: Tables<'m>,
-    buffers: Tables<'m>,
-    signatures: Tables<'m>,
+    opcodes: TableSpan,
+    subgraphs: TableSpan,
+    buffers: TableSpan,
+    signatures: TableSpan,
 }
 
 impl fmt::Debug for Model<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Model")
-            .field("version", &self.version)
+            .field("version", &SCHEMA_VERSION)
             .field("description", &self.description)
             .field("subgraphs", &self.subgraphs.len())
             .field("buffers", &self.buffers.len())
@@ -103,18 +102,17 @@ impl<'m> Model<'m> {
         verify::model(&root)?;
         Ok(Self {
             bytes,
-            version,
             description: root.str(model::DESCRIPTION)?.unwrap_or(""),
-            opcodes: root.tables(model::OPERATOR_CODES)?,
-            subgraphs: root.tables(model::SUBGRAPHS)?,
-            buffers: root.tables(model::BUFFERS)?,
-            signatures: root.tables(model::SIGNATURE_DEFS)?,
+            opcodes: root.table_span(model::OPERATOR_CODES)?,
+            subgraphs: root.table_span(model::SUBGRAPHS)?,
+            buffers: root.table_span(model::BUFFERS)?,
+            signatures: root.table_span(model::SIGNATURE_DEFS)?,
         })
     }
 
     /// The schema version, always [`SCHEMA_VERSION`].
     pub fn version(&self) -> u32 {
-        self.version
+        SCHEMA_VERSION
     }
 
     /// The model description, empty if absent.
@@ -142,12 +140,14 @@ impl<'m> Model<'m> {
     ///
     /// [`Detail::IndexOutOfRange`] if `index >= self.subgraph_count()`.
     pub fn subgraph(&self, index: usize) -> Result<SubGraph<'m>> {
-        let table = get(&self.subgraphs, index)?;
+        let table = get(self.bytes, &self.subgraphs, index)?;
         Ok(SubGraph {
-            model: *self,
+            bytes: self.bytes,
+            opcodes: self.opcodes,
+            buffers: self.buffers,
             name: table.str(subgraph::NAME)?.unwrap_or(""),
-            tensors: table.tables(subgraph::TENSORS)?,
-            operators: table.tables(subgraph::OPERATORS)?,
+            tensors: table.table_span(subgraph::TENSORS)?,
+            operators: table.table_span(subgraph::OPERATORS)?,
             inputs: table.slice(subgraph::INPUTS)?,
             outputs: table.slice(subgraph::OUTPUTS)?,
         })
@@ -164,13 +164,14 @@ impl<'m> Model<'m> {
     ///
     /// [`Detail::IndexOutOfRange`] if `index >= self.signature_count()`.
     pub fn signature(&self, index: usize) -> Result<Signature<'m>> {
-        let table = get(&self.signatures, index)?;
+        let table = get(self.bytes, &self.signatures, index)?;
         let entry: u32 = table.scalar(signature_def::SUBGRAPH_INDEX, 0)?;
         Ok(Signature {
+            bytes: self.bytes,
             key: table.str(signature_def::SIGNATURE_KEY)?.unwrap_or(""),
             subgraph_index: entry as usize,
-            inputs: table.tables(signature_def::INPUTS)?,
-            outputs: table.tables(signature_def::OUTPUTS)?,
+            inputs: table.table_span(signature_def::INPUTS)?,
+            outputs: table.table_span(signature_def::OUTPUTS)?,
         })
     }
 
@@ -184,26 +185,23 @@ impl<'m> Model<'m> {
         }
         Ok(None)
     }
+}
 
-    /// The contents of buffer `index`, `None` for buffer 0 (the empty sentinel) and empty buffers.
-    fn buffer_data(&self, index: u32) -> Result<Option<&'m [u8]>> {
-        if index == 0 {
-            return Ok(None);
-        }
-        let table = self
-            .buffers
-            .get(index as usize)
-            .map_err(|_| Error::malformed(0))?;
-        let offset: u64 = table.scalar(buffer::OFFSET, 0)?;
-        let data = if offset > 1 {
-            // Data stored after the flatbuffer, at an offset from the start of the file.
-            let size: u64 = table.scalar(buffer::SIZE, 0)?;
-            external(self.bytes, offset, size).ok_or(Error::malformed(table.pos()))?
-        } else {
-            table.bytes(buffer::DATA)?
-        };
-        Ok((!data.is_empty()).then_some(data))
+/// The contents of buffer `index`, `None` for buffer 0 (the empty sentinel) and empty buffers.
+fn buffer_data<'m>(bytes: &'m [u8], buffers: &TableSpan, index: u32) -> FbResult<Option<&'m [u8]>> {
+    if index == 0 {
+        return Ok(None);
     }
+    let table = buffers.get_or(bytes, index as usize, 0)?;
+    let offset: u64 = table.scalar(buffer::OFFSET, 0)?;
+    let data = if offset > 1 {
+        // Data stored after the flatbuffer, at an offset from the start of the file.
+        let size: u64 = table.scalar(buffer::SIZE, 0)?;
+        external(bytes, offset, size).ok_or(Malformed(table.pos()))?
+    } else {
+        table.bytes(buffer::DATA)?
+    };
+    Ok((!data.is_empty()).then_some(data))
 }
 
 /// A signature of a [`Model`] (`SignatureDef`): a named entry point, with names for the inputs
@@ -214,10 +212,11 @@ impl<'m> Model<'m> {
 /// from the names of the tensors.
 #[derive(Clone, Copy)]
 pub struct Signature<'m> {
+    bytes: &'m [u8],
     key: &'m str,
     subgraph_index: usize,
-    inputs: Tables<'m>,
-    outputs: Tables<'m>,
+    inputs: TableSpan,
+    outputs: TableSpan,
 }
 
 impl fmt::Debug for Signature<'_> {
@@ -256,7 +255,7 @@ impl<'m> Signature<'m> {
     ///
     /// [`Detail::IndexOutOfRange`] if `index >= self.input_count()`.
     pub fn input(&self, index: usize) -> Result<TensorMap<'m>> {
-        tensor_map(&self.inputs, index)
+        tensor_map(self.bytes, &self.inputs, index)
     }
 
     /// The number of named outputs.
@@ -270,7 +269,7 @@ impl<'m> Signature<'m> {
     ///
     /// [`Detail::IndexOutOfRange`] if `index >= self.output_count()`.
     pub fn output(&self, index: usize) -> Result<TensorMap<'m>> {
-        tensor_map(&self.outputs, index)
+        tensor_map(self.bytes, &self.outputs, index)
     }
 }
 
@@ -284,8 +283,8 @@ pub struct TensorMap<'m> {
     pub tensor: usize,
 }
 
-fn tensor_map<'m>(maps: &Tables<'m>, index: usize) -> Result<TensorMap<'m>> {
-    let table = get(maps, index)?;
+fn tensor_map<'m>(bytes: &'m [u8], maps: &TableSpan, index: usize) -> Result<TensorMap<'m>> {
+    let table = get(bytes, maps, index)?;
     let tensor: u32 = table.scalar(tensor_map::TENSOR_INDEX, 0)?;
     Ok(TensorMap {
         name: table.str(tensor_map::NAME)?.unwrap_or(""),
@@ -296,10 +295,12 @@ fn tensor_map<'m>(maps: &Tables<'m>, index: usize) -> Result<TensorMap<'m>> {
 /// A subgraph of a [`Model`]: tensors and operators in execution order.
 #[derive(Clone, Copy)]
 pub struct SubGraph<'m> {
-    model: Model<'m>,
+    bytes: &'m [u8],
+    opcodes: TableSpan,
+    buffers: TableSpan,
     name: &'m str,
-    tensors: Tables<'m>,
-    operators: Tables<'m>,
+    tensors: TableSpan,
+    operators: TableSpan,
     inputs: LeSlice<'m, i32>,
     outputs: LeSlice<'m, i32>,
 }
@@ -340,7 +341,7 @@ impl<'m> SubGraph<'m> {
     ///   variant...), rank above [`nanoglia_core::MAX_RANK`], sparse tensor, data in an external
     ///   file, or a non-affine quantization scheme (`QuantizationParameters.details`).
     pub fn tensor(&self, index: usize) -> Result<TensorDesc<'m>> {
-        let t = get(&self.tensors, index)?;
+        let t = get(self.bytes, &self.tensors, index)?;
         let id = u32::try_from(index).unwrap_or(u32::MAX);
         let unsupported = Error::unsupported(Detail::UnsupportedType { tensor: id });
 
@@ -368,7 +369,7 @@ impl<'m> SubGraph<'m> {
             dtype,
             dims,
             quant,
-            data: self.model.buffer_data(t.scalar(tensor::BUFFER, 0)?)?,
+            data: buffer_data(self.bytes, &self.buffers, t.scalar(tensor::BUFFER, 0)?)?,
             name: t.str(tensor::NAME)?.unwrap_or(""),
         })
     }
@@ -379,7 +380,7 @@ impl<'m> SubGraph<'m> {
     ///
     /// [`Detail::IndexOutOfRange`] if `index >= self.tensor_count()`.
     pub fn tensor_is_variable(&self, index: usize) -> Result<bool> {
-        get(&self.tensors, index)?.flag(tensor::IS_VARIABLE, false)
+        Ok(get(self.bytes, &self.tensors, index)?.flag(tensor::IS_VARIABLE, false)?)
     }
 
     /// The indices of the input tensors, all in range.
@@ -406,7 +407,7 @@ impl<'m> SubGraph<'m> {
     ///   a decoded operator hold an enum value nanoglia does not know (padding, activation,
     ///   weights format) or a non-standard quantization contract (`FullyConnectedOptions.quant_spec`).
     pub fn operator(&self, index: usize) -> Result<Operator<'m>> {
-        let op = get(&self.operators, index)?;
+        let op = get(self.bytes, &self.operators, index)?;
         let header = self.header(&op)?;
         let options = match header.code {
             OpCode::Builtin(builtin) => {
@@ -435,16 +436,14 @@ impl<'m> SubGraph<'m> {
     ///
     /// [`Detail::IndexOutOfRange`] if `index >= self.operator_count()`.
     pub fn operator_header(&self, index: usize) -> Result<OperatorHeader<'m>> {
-        self.header(&get(&self.operators, index)?)
+        Ok(self.header(&get(self.bytes, &self.operators, index)?)?)
     }
 
-    fn header(&self, op: &Table<'m>) -> Result<OperatorHeader<'m>> {
+    fn header(&self, op: &Table<'m>) -> FbResult<OperatorHeader<'m>> {
         let opcode_index: u32 = op.scalar(operator::OPCODE_INDEX, 0)?;
         let code_table = self
-            .model
             .opcodes
-            .get(opcode_index as usize)
-            .map_err(|_| Error::malformed(op.pos()))?;
+            .get_or(self.bytes, opcode_index as usize, op.pos())?;
         Ok(OperatorHeader {
             code: op_code(&code_table)?,
             version: code_table.scalar(operator_code::VERSION, 1)?,
@@ -487,13 +486,13 @@ pub struct Operator<'m> {
 // Not inlined: a firmware is smaller when this function stays out of its callers (measured
 // for `thumbv7em-none-eabihf` with `opt-level = "s"`).
 #[inline(never)]
-fn get<'m>(tables: &Tables<'m>, index: usize) -> Result<Table<'m>> {
+fn get<'m>(bytes: &'m [u8], tables: &TableSpan, index: usize) -> Result<Table<'m>> {
     if index >= tables.len() {
         return Err(Error::invalid_argument(Detail::IndexOutOfRange {
             index: u32::try_from(index).unwrap_or(u32::MAX),
         }));
     }
-    tables.get(index)
+    Ok(tables.get(bytes, index)?)
 }
 
 /// The `size` bytes at `offset` from the start of the file, if in bounds.
@@ -506,19 +505,19 @@ pub(crate) fn external(bytes: &[u8], offset: u64, size: u64) -> Option<&[u8]> {
 /// The builtin operator of an `OperatorCode` table, [`BuiltinOp::CUSTOM`] for a custom operator.
 ///
 /// Reads only scalars: unlike [`op_code`], it does not check the custom code string.
-pub(crate) fn builtin_op(code: &Table<'_>) -> Result<BuiltinOp> {
+pub(crate) fn builtin_op(code: &Table<'_>) -> FbResult<BuiltinOp> {
     let deprecated: i8 = code.scalar(operator_code::DEPRECATED_BUILTIN_CODE, 0)?;
     let builtin: i32 = code.scalar(operator_code::BUILTIN_CODE, 0)?;
     Ok(BuiltinOp(i32::from(deprecated).max(builtin)))
 }
 
 /// Decodes an `OperatorCode` table.
-pub(crate) fn op_code<'m>(code: &Table<'m>) -> Result<OpCode<'m>> {
+pub(crate) fn op_code<'m>(code: &Table<'m>) -> FbResult<OpCode<'m>> {
     let builtin = builtin_op(code)?;
     if builtin == BuiltinOp::CUSTOM {
         let name = code
             .str(operator_code::CUSTOM_CODE)?
-            .ok_or(Error::malformed(code.pos()))?;
+            .ok_or(Malformed(code.pos()))?;
         Ok(OpCode::Custom(name))
     } else {
         Ok(OpCode::Builtin(builtin))
@@ -526,7 +525,7 @@ pub(crate) fn op_code<'m>(code: &Table<'m>) -> Result<OpCode<'m>> {
 }
 
 /// The custom options an operator stores after the flatbuffer (`large_custom_options_*`), if any.
-pub(crate) fn large_custom_options<'m>(op: &Table<'m>) -> Result<Option<&'m [u8]>> {
+pub(crate) fn large_custom_options<'m>(op: &Table<'m>) -> FbResult<Option<&'m [u8]>> {
     let offset: u64 = op.scalar(operator::LARGE_CUSTOM_OPTIONS_OFFSET, 0)?;
     if offset <= 1 {
         return Ok(None);
@@ -534,5 +533,5 @@ pub(crate) fn large_custom_options<'m>(op: &Table<'m>) -> Result<Option<&'m [u8]
     let size: u64 = op.scalar(operator::LARGE_CUSTOM_OPTIONS_SIZE, 0)?;
     external(op.buf(), offset, size)
         .map(Some)
-        .ok_or(Error::malformed(op.pos()))
+        .ok_or(Malformed(op.pos()))
 }
