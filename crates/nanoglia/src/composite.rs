@@ -37,6 +37,9 @@ const MATCHERS: &[Matcher] = &[
 /// same operators and tensors to the budget as fusion: those of the decomposition, and no
 /// other instance.
 pub(crate) fn recognize(callee: &SubGraph<'_>) -> Option<FusedComposite> {
+    if MATCHERS.is_empty() {
+        return None;
+    }
     let composite = OpCode::Builtin(BuiltinOp::STABLEHLO_COMPOSITE);
     // A header that cannot be read is treated as a composite operator: a doubt refuses fusion.
     let nested = (0..callee.operator_count()).any(|op| {
