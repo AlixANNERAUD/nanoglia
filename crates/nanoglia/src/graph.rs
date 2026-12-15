@@ -92,13 +92,30 @@ pub(crate) struct Section<T> {
     _type: PhantomData<T>,
 }
 
+/// Appends to `layout` an array of `len` elements of `elem_size` bytes, aligned to `elem_align`
+/// bytes, and returns its offset. One function for every element type: a generic one is compiled
+/// once for each section of the graph block.
+fn extend_array(
+    layout: &mut Layout,
+    elem_size: usize,
+    elem_align: usize,
+    len: usize,
+) -> Result<usize> {
+    let bytes = elem_size
+        .checked_mul(len)
+        .ok_or_else(|| Error::out_of_memory(usize::MAX))?;
+    let array =
+        Layout::from_size_align(bytes, elem_align).map_err(|_| Error::out_of_memory(usize::MAX))?;
+    let (extended, offset) = layout
+        .extend(array)
+        .map_err(|_| Error::out_of_memory(usize::MAX))?;
+    *layout = extended;
+    Ok(offset)
+}
+
 impl<T> Section<T> {
     fn new(layout: &mut Layout, len: usize) -> Result<Self> {
-        let array = Layout::array::<T>(len).map_err(|_| Error::out_of_memory(usize::MAX))?;
-        let (extended, offset) = layout
-            .extend(array)
-            .map_err(|_| Error::out_of_memory(usize::MAX))?;
-        *layout = extended;
+        let offset = extend_array(layout, size_of::<T>(), align_of::<T>(), len)?;
         Ok(Self {
             offset,
             len,
@@ -1838,13 +1855,7 @@ fn check_states(subgraph: &SubGraph<'_>, states: &[StatePair], tensor_count: usi
         if input_desc.is_constant() || output_desc.is_constant() {
             return Err(invalid);
         }
-        let (iq, oq) = (&input_desc.quant, &output_desc.quant);
-        if input_desc.dtype != output_desc.dtype
-            || input_desc.dims != output_desc.dims
-            || iq.scale != oq.scale
-            || iq.zero_point != oq.zero_point
-            || iq.axis != oq.axis
-        {
+        if !inline::same_tensor(&input_desc, &output_desc) {
             return Err(invalid);
         }
         for earlier in &states[..p] {

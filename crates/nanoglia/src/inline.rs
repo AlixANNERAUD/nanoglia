@@ -458,7 +458,7 @@ fn position_count(list: LeSlice<'_, i32>, t: usize) -> usize {
 }
 
 /// Whether two tensors have the same type, shape and quantization.
-fn same_tensor(a: &TensorDesc<'_>, b: &TensorDesc<'_>) -> bool {
+pub(crate) fn same_tensor(a: &TensorDesc<'_>, b: &TensorDesc<'_>) -> bool {
     a.dtype == b.dtype
         && a.dims == b.dims
         && a.quant.scale == b.quant.scale
