@@ -45,6 +45,14 @@ impl Verifier {
         tables: Tables<'m>,
         mut f: impl FnMut(&mut Self, Table<'m>) -> FbResult<()>,
     ) -> FbResult<()> {
+        self.each_dyn(tables, &mut f)
+    }
+
+    fn each_dyn<'m>(
+        &mut self,
+        tables: Tables<'m>,
+        f: &mut dyn FnMut(&mut Self, Table<'m>) -> FbResult<()>,
+    ) -> FbResult<()> {
         for i in 0..tables.len() {
             let table = tables.get(i)?;
             self.visit(&table)?;
