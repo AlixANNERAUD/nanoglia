@@ -86,6 +86,9 @@ fn analyze(op: &OpDesc<'_, '_>) -> Option<(Params, bool)> {
     let output = op.output(0)?;
     let dtype = input.dtype;
     let int16 = dtype == DataType::I16;
+    // Without the `int16` feature, `select` gives an int16 operator no kernel. Refuse the
+    // operator here, before the int16 checks, so that the compiler removes them from the build.
+    common::int16_built(int16)?;
     let (input_scale, input_zero_point) = common::activation_quant(input, dtype)?;
     let (output_scale, output_zero_point) = common::activation_quant(output, dtype)?;
     if (input_scale - output_scale).abs() > 1.0e-6 || input_zero_point != output_zero_point {

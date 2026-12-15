@@ -30,6 +30,13 @@ pub(crate) fn check_status(status: sys::arm_cmsis_nn_status) -> Result<()> {
     }
 }
 
+/// `None` for an int16 operator when the crate is built without the `int16` feature, which then
+/// has no int16 kernel. The analyses call it before their int16 checks, so that the compiler removes
+/// those checks from such a build.
+pub(crate) fn int16_built(int16: bool) -> Option<()> {
+    (crate::INT16 || !int16).then_some(())
+}
+
 /// The `[qmin, qmax]` range of a quantized type.
 pub(crate) fn type_range(dtype: DataType) -> Option<(i32, i32)> {
     match dtype {
