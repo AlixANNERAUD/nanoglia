@@ -36,7 +36,7 @@ description = "Check out the CMSIS-NN and ESP-NN submodules (run it after clonin
 run = "git submodule update --init --recursive"
 
 [tasks.fmt]
-description = "Check formatting, of the library workspace, of the emulation firmware and of the train-to-device example"
+description = "Check formatting, of the library workspace, of the emulation firmware, of the train-to-device example, of hardware/ and of the language model firmware"
 run = [
   "cargo fmt --all --check",
   # Its own workspace (emulation/Cargo.toml); its clippy runs in test-emulated, which has its
@@ -47,14 +47,18 @@ run = [
   # The runner of the boards and its firmwares, their own workspace too; their clippy runs in
   # test-hardware.
   "cargo fmt --all --check --manifest-path hardware/Cargo.toml",
+  # The language model firmware of the Nano 33 BLE and its library, their own workspace too.
+  "cargo fmt --all --check --manifest-path examples/nano33ble-language-model/Cargo.toml",
 ]
 
 [tasks.clippy]
-description = "Run clippy on the workspace, with all and no features"
+description = "Run clippy on the workspace, with all and no features, and on the library of the language model firmware"
 env.RUSTFLAGS = "-D warnings"
 run = [
   "cargo clippy --workspace --all-targets",
   "cargo clippy --workspace --all-targets --all-features",
+  # The library of the language model firmware (its own workspace), on the host with its tests.
+  "cargo clippy --manifest-path examples/nano33ble-language-model/Cargo.toml -p nanoglia-example-language-model --all-targets",
 ]
 
 [tasks.test]
@@ -398,6 +402,17 @@ run = [
   "arm-none-eabi-size target/thumbv7em-none-eabihf/release/nanoglia-example-nano33ble",
   # A firmware linked without its linker scripts is empty and still "builds": require real code.
   "test $(arm-none-eabi-size target/thumbv7em-none-eabihf/release/nanoglia-example-nano33ble | awk 'NR==2 {print $1}') -gt 100000",
+]
+
+[tasks.example-nano33ble-language-model]
+description = "Test on the host the library of the language model firmware for the Arduino Nano 33 BLE (examples/nano33ble-language-model)"
+# Its own workspace.
+dir = "{{config_root}}/examples/nano33ble-language-model"
+env.RUSTFLAGS = "-D warnings"
+run = [
+  "cargo clippy -p nanoglia-example-language-model --all-targets",
+  "cargo clippy -p nanoglia-example-language-model --target thumbv7em-none-eabihf",
+  "cargo test -p nanoglia-example-language-model",
 ]
 
 [tasks.example-train-to-device]
