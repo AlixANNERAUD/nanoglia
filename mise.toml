@@ -52,13 +52,15 @@ run = [
 ]
 
 [tasks.clippy]
-description = "Run clippy on the workspace, with all and no features, and on the library of the language model firmware"
+description = "Run clippy on the workspace, with all and no features, and on the language model firmware and its library"
 env.RUSTFLAGS = "-D warnings"
 run = [
   "cargo clippy --workspace --all-targets",
   "cargo clippy --workspace --all-targets --all-features",
-  # The library of the language model firmware (its own workspace), on the host with its tests.
+  # The language model firmware and its library (their own workspace): the library on the host
+  # with its tests, the firmware for its board.
   "cargo clippy --manifest-path examples/nano33ble-language-model/Cargo.toml -p nanoglia-example-language-model --all-targets",
+  "cargo clippy --manifest-path examples/nano33ble-language-model/Cargo.toml -p nanoglia-example-nano33ble-language-model --target thumbv7em-none-eabihf",
 ]
 
 [tasks.test]
@@ -123,6 +125,9 @@ run = [
   # The firmwares of hardware/, which are not published: licenses, bans and sources, with their
   # own allow-list (hardware/deny.toml adds the BSD-3-Clause register definitions of the nRF52840).
   "cargo deny --manifest-path hardware/Cargo.toml check licenses bans sources",
+  # The language model firmware, an example that is not published: the same allow-list
+  # (examples/nano33ble-language-model/deny.toml).
+  "cargo deny --manifest-path examples/nano33ble-language-model/Cargo.toml check licenses bans sources",
 ]
 
 [tasks.cross-arm]
@@ -405,15 +410,50 @@ run = [
 ]
 
 [tasks.example-nano33ble-language-model]
-description = "Test on the host the library of the language model firmware for the Arduino Nano 33 BLE (examples/nano33ble-language-model): the greedy tokens of testdata/language-model must be those of LiteRT"
-# Its own workspace.
+description = "Test on the host the library of the language model firmware for the Arduino Nano 33 BLE (examples/nano33ble-language-model), then build the firmware: the greedy tokens of testdata/language-model must be those of LiteRT"
+# Its own workspace. The firmware embeds the model named by `NANOGLIA_LANGUAGE_MODEL` (by default
+# testdata/language-model/model.tflite) and the llama2.c vocabulary named by
+# `NANOGLIA_LANGUAGE_MODEL_TOKENIZER` (by default none: token numbers); the library tests use
+# neither. The linker refuses an image larger than the 960 KiB after the bootloader; an image
+# linked without its linker script is empty and still "builds": require real code. `RUSTFLAGS`
+# replaces the flags of .cargo/config.toml: the build adds the core, as that file does.
 dir = "{{config_root}}/examples/nano33ble-language-model"
 env.RUSTFLAGS = "-D warnings"
-run = [
-  "cargo clippy -p nanoglia-example-language-model --all-targets",
-  "cargo clippy -p nanoglia-example-language-model --target thumbv7em-none-eabihf",
-  "cargo test -p nanoglia-example-language-model",
-]
+run = """
+set -e
+# Relative paths name files from the directory where mise runs: the build script runs in the
+# package directory.
+case "${NANOGLIA_LANGUAGE_MODEL:-/}" in /*) ;; *) export NANOGLIA_LANGUAGE_MODEL="$MISE_ORIGINAL_CWD/$NANOGLIA_LANGUAGE_MODEL" ;; esac
+case "${NANOGLIA_LANGUAGE_MODEL_TOKENIZER:-/}" in /*) ;; *) export NANOGLIA_LANGUAGE_MODEL_TOKENIZER="$MISE_ORIGINAL_CWD/$NANOGLIA_LANGUAGE_MODEL_TOKENIZER" ;; esac
+cargo clippy -p nanoglia-example-language-model --all-targets
+cargo clippy -p nanoglia-example-language-model --target thumbv7em-none-eabihf
+cargo clippy --release --target thumbv7em-none-eabihf -p nanoglia-example-nano33ble-language-model
+cargo test -p nanoglia-example-language-model
+RUSTFLAGS="$RUSTFLAGS -C target-cpu=cortex-m4" cargo build --release --target thumbv7em-none-eabihf -p nanoglia-example-nano33ble-language-model
+arm-none-eabi-size target/thumbv7em-none-eabihf/release/nanoglia-example-nano33ble-language-model
+test $(arm-none-eabi-size target/thumbv7em-none-eabihf/release/nanoglia-example-nano33ble-language-model | awk 'NR==2 {print $1}') -gt 200000
+"""
+
+[tasks.flash-nano33ble-language-model]
+description = "Build the language model firmware and flash it with Arduino's bossac to an Arduino Nano 33 BLE that waits in its bootloader (NANOGLIA_NANO33BLE_PORT names its serial port, ttyACM0 by default)"
+# The same environment variables as `example-nano33ble-language-model`. Arduino's fork of bossac
+# (the mainline one does not know the nRF52840), installed by mise as for `test-hardware-nano33ble`.
+# The command is the upload pattern of ArduinoCore-mbed plus the verification (`-v`), as the host
+# tool of hardware/ runs it: bossac addresses the application from 0, and the bootloader adds
+# 0x10000. Put the board into its bootloader first: double-tap its reset button, or open its port
+# at 1200 baud and close it while the firmware runs.
+dir = "{{config_root}}/examples/nano33ble-language-model"
+tools = { "http:bossac" = { version = "1.9.1-arduino2", bin_path = "bin", platforms = { linux-x64 = { url = "https://downloads.arduino.cc/tools/bossac-1.9.1-arduino2-linux64.tar.gz" }, linux-arm64 = { url = "https://downloads.arduino.cc/tools/bossac-1.9.1-arduino2-linuxaarch64.tar.gz" }, macos-x64 = { url = "https://downloads.arduino.cc/tools/bossac-1.9.1-arduino2-osx.tar.gz" }, macos-arm64 = { url = "https://downloads.arduino.cc/tools/bossac-1.9.1-arduino2-osx.tar.gz" } } } }
+run = """
+set -e
+# Relative paths name files from the directory where mise runs: the build script runs in the
+# package directory.
+case "${NANOGLIA_LANGUAGE_MODEL:-/}" in /*) ;; *) export NANOGLIA_LANGUAGE_MODEL="$MISE_ORIGINAL_CWD/$NANOGLIA_LANGUAGE_MODEL" ;; esac
+case "${NANOGLIA_LANGUAGE_MODEL_TOKENIZER:-/}" in /*) ;; *) export NANOGLIA_LANGUAGE_MODEL_TOKENIZER="$MISE_ORIGINAL_CWD/$NANOGLIA_LANGUAGE_MODEL_TOKENIZER" ;; esac
+RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=cortex-m4" cargo build --release --target thumbv7em-none-eabihf -p nanoglia-example-nano33ble-language-model
+arm-none-eabi-objcopy -O binary target/thumbv7em-none-eabihf/release/nanoglia-example-nano33ble-language-model target/nano33ble-language-model.bin
+bossac -d --port="${NANOGLIA_NANO33BLE_PORT:-ttyACM0}" -U -i -e -w -v target/nano33ble-language-model.bin -R
+"""
 
 [tasks.example-train-to-device]
 description = "Run the Rust and C programs of the train-and-deploy tutorial (examples/train-to-device) on the committed reference model: every test vector must give LiteRT's bytes"

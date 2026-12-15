@@ -120,7 +120,8 @@ jobs:
             task: no-malloc
           - name: Nano 33 BLE firmware
             task: example-nano33ble
-          # The library of the language model firmware, on the host.
+          # The library of the language model firmware on the host, then the firmware with the
+          # default model, testdata/language-model, without a vocabulary.
           - name: Nano 33 BLE language model
             task: example-nano33ble-language-model
           # The C API's static library for Cortex-M4F, linked without any C library.
