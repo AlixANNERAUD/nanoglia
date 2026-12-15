@@ -99,7 +99,9 @@ decomposition it recognizes with this kernel
 ([Fused composites](supported-operators.md#fused-composites)), and the
 operators of the decomposition do not run. A model whose attention is
 fused still needs the features of the operators of a decomposition that
-loading inlines, and `LoadOptions::without_fusion()` inlines them all.
+loading inlines, and `LoadOptions::without_fusion()` inlines them all (in
+C, `forbid_fusion` in `nanoglia_load_options`; in `nanoglia check`,
+`--without-fusion`).
 
 `all-ops`, a default feature, turns them all on. To link only the
 kernels of your models, turn the default features off and list the

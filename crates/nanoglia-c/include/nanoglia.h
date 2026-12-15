@@ -426,6 +426,16 @@ typedef struct {
    * compare the two modes. `false` by default. Any byte other than 0 is `true`.
    */
   bool forbid_in_place;
+  /**
+   * If `true`, loading inlines every composite operator (`STABLEHLO_COMPOSITE`) into the
+   * operators of its decomposition, and fuses none. `false` by default: loading fuses a
+   * composite, such as the scaled dot product attention of a language model, when a backend
+   * has a fused kernel for it. The results are the same. Inlining changes the operator count
+   * (nanoglia_operator_count()), the memory the handle needs and the speed. Use it to compare
+   * the two modes, or to find a fused kernel whose results are wrong. Any byte other than 0
+   * is `true`.
+   */
+  bool forbid_fusion;
 } nanoglia_load_options;
 
 /**

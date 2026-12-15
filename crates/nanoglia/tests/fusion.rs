@@ -192,6 +192,54 @@ fn the_language_model_fuses_its_two_attentions_and_needs_less_memory() {
     }
 }
 
+/// The report names the composite of a fused operator, and only of a fused one: the fused
+/// operators run the attention kernel, and none is fused when the options forbid fusion or when
+/// no backend selects a fused kernel.
+#[cfg(feature = "op-stablehlo-composite")]
+#[test]
+fn a_report_names_each_fused_composite() {
+    const NAME: &str = "odml.scaled_dot_product_attention";
+    let default = Registry::default();
+    let inline_only = InlineOnly(Registry::default());
+    let backends: [&dyn Backend; 1] = [&inline_only];
+    let inline_only = Registry::new(&backends);
+    for (name, composites, inlined) in CASES {
+        let case = case(name);
+        let ways = [
+            (&default, LoadOptions::new(), composites),
+            (&default, LoadOptions::new().without_fusion(), 0),
+            (&inline_only, LoadOptions::new(), 0),
+        ];
+        for (registry, options, expected) in ways {
+            let mut fused = 0;
+            let mut operators = 0;
+            ModelReport::check_with_options(
+                registry,
+                &[case.model.bytes()],
+                Encoding::Autodetect,
+                Target::Auto,
+                options,
+                Global,
+                |op| {
+                    operators += 1;
+                    let kernel = op.kernel().unwrap().name;
+                    match op.fused_composite() {
+                        Some(composite) => {
+                            fused += 1;
+                            assert_eq!(composite.name, NAME, "{name}");
+                            assert_eq!(kernel, ATTENTION, "{name}");
+                        }
+                        None => assert_ne!(kernel, ATTENTION, "{name}"),
+                    }
+                },
+            )
+            .unwrap();
+            assert_eq!(fused, expected, "{name}");
+            assert_eq!(operators, if expected == 0 { inlined } else { composites });
+        }
+    }
+}
+
 #[test]
 fn a_decomposition_that_the_matcher_refuses_is_inlined() {
     // The MUL of the key after its TRANSPOSE: the same operators, one step in another place.
