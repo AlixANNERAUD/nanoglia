@@ -28,6 +28,16 @@ pub enum TextError {
     NotAToken,
 }
 
+impl core::fmt::Display for TextError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::TooLong => "the text is too long",
+            Self::NotANumber => "give token numbers in decimal, separated by spaces",
+            Self::NotAToken => "a number is not a token of the model",
+        })
+    }
+}
+
 impl From<EncodeError> for TextError {
     fn from(error: EncodeError) -> Self {
         match error {
