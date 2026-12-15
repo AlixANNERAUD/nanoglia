@@ -5,6 +5,26 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0](https://github.com/AlixANNERAUD/nanoglia/compare/nanoglia-tools-v0.3.0...nanoglia-tools-v0.4.0) - 2026-12-15
+
+### Added
+
+- add a fused kernel for the scaled dot product attention composite ([#103](https://github.com/AlixANNERAUD/nanoglia/pull/103))
+- fuse the scaled dot product attention composite at load ([#108](https://github.com/AlixANNERAUD/nanoglia/pull/108))
+- *(c)* [**breaking**] expose the fusion switch in the C API and the check tool ([#110](https://github.com/AlixANNERAUD/nanoglia/pull/110))
+
+### Documentation
+
+- name the versions of the coming release in the dependency examples ([#119](https://github.com/AlixANNERAUD/nanoglia/pull/119))
+
+### Miscellaneous
+
+- write the models of the check tests in one rename ([#116](https://github.com/AlixANNERAUD/nanoglia/pull/116))
+
+### Performance
+
+- share the graph block bytes of the planner working memory and the kernel parameters ([#101](https://github.com/AlixANNERAUD/nanoglia/pull/101))
+
 ## [0.3.0](https://github.com/AlixANNERAUD/nanoglia/compare/nanoglia-tools-v0.2.1...nanoglia-tools-v0.3.0) - 2026-12-13
 
 ### Added
