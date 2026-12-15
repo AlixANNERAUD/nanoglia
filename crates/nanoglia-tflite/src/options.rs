@@ -17,44 +17,60 @@ use crate::schema::{
 use crate::schema::{batch_mat_mul, block_size, gelu, l2_norm, pack, unpack};
 use crate::schema::{builtin_options_2 as ty2, stablehlo_composite};
 
+const fn op_entry(op: BuiltinOp, ty: u8) -> (u8, u8) {
+    assert!(op.0 >= 0 && op.0 <= u8::MAX as i32);
+    (op.0 as u8, ty)
+}
+
+const EXPECTED_TYPES: &[(u8, u8)] = &[
+    op_entry(BuiltinOp::CONV_2D, ty::CONV_2D),
+    op_entry(BuiltinOp::DEPTHWISE_CONV_2D, ty::DEPTHWISE_CONV_2D),
+    op_entry(BuiltinOp::FULLY_CONNECTED, ty::FULLY_CONNECTED),
+    op_entry(BuiltinOp::AVERAGE_POOL_2D, ty::POOL_2D),
+    op_entry(BuiltinOp::MAX_POOL_2D, ty::POOL_2D),
+    op_entry(BuiltinOp::ADD, ty::ADD),
+    op_entry(BuiltinOp::SUB, ty::SUB),
+    op_entry(BuiltinOp::MUL, ty::MUL),
+    op_entry(BuiltinOp::DIV, ty::DIV),
+    op_entry(BuiltinOp::SOFTMAX, ty::SOFTMAX),
+    op_entry(BuiltinOp::CONCATENATION, ty::CONCATENATION),
+    op_entry(BuiltinOp::MEAN, ty::REDUCER),
+    op_entry(BuiltinOp::SUM, ty::REDUCER),
+    op_entry(BuiltinOp::REDUCE_MAX, ty::REDUCER),
+    op_entry(BuiltinOp::REDUCE_MIN, ty::REDUCER),
+    op_entry(BuiltinOp::REDUCE_PROD, ty::REDUCER),
+    op_entry(BuiltinOp::LEAKY_RELU, ty::LEAKY_RELU),
+    op_entry(BuiltinOp::SQUEEZE, ty::SQUEEZE),
+    op_entry(BuiltinOp::STRIDED_SLICE, ty::STRIDED_SLICE),
+    op_entry(BuiltinOp::GATHER, ty::GATHER),
+    op_entry(BuiltinOp::SPLIT, ty::SPLIT),
+    op_entry(BuiltinOp::SPLIT_V, ty::SPLIT_V),
+    op_entry(BuiltinOp::ARG_MAX, ty::ARG_MAX),
+    op_entry(BuiltinOp::ARG_MIN, ty::ARG_MIN),
+    op_entry(BuiltinOp::RESIZE_BILINEAR, ty::RESIZE_BILINEAR),
+    op_entry(
+        BuiltinOp::RESIZE_NEAREST_NEIGHBOR,
+        ty::RESIZE_NEAREST_NEIGHBOR,
+    ),
+    op_entry(BuiltinOp::TRANSPOSE_CONV, ty::TRANSPOSE_CONV),
+    op_entry(BuiltinOp::PACK, ty::PACK),
+    op_entry(BuiltinOp::UNPACK, ty::UNPACK),
+    op_entry(BuiltinOp::SPACE_TO_DEPTH, ty::SPACE_TO_DEPTH),
+    op_entry(BuiltinOp::DEPTH_TO_SPACE, ty::DEPTH_TO_SPACE),
+    op_entry(BuiltinOp::L2_NORMALIZATION, ty::L2_NORM),
+    op_entry(BuiltinOp::BATCH_MATMUL, ty::BATCH_MAT_MUL),
+    op_entry(BuiltinOp::GELU, ty::GELU),
+];
+
 /// The `BuiltinOptions` union type carried by `op`, for the operators whose options are decoded.
 pub(crate) fn expected_type(op: BuiltinOp) -> Option<u8> {
-    Some(match op {
-        BuiltinOp::CONV_2D => ty::CONV_2D,
-        BuiltinOp::DEPTHWISE_CONV_2D => ty::DEPTHWISE_CONV_2D,
-        BuiltinOp::FULLY_CONNECTED => ty::FULLY_CONNECTED,
-        BuiltinOp::AVERAGE_POOL_2D | BuiltinOp::MAX_POOL_2D => ty::POOL_2D,
-        BuiltinOp::ADD => ty::ADD,
-        BuiltinOp::SUB => ty::SUB,
-        BuiltinOp::MUL => ty::MUL,
-        BuiltinOp::DIV => ty::DIV,
-        BuiltinOp::SOFTMAX => ty::SOFTMAX,
-        BuiltinOp::CONCATENATION => ty::CONCATENATION,
-        BuiltinOp::MEAN
-        | BuiltinOp::SUM
-        | BuiltinOp::REDUCE_MAX
-        | BuiltinOp::REDUCE_MIN
-        | BuiltinOp::REDUCE_PROD => ty::REDUCER,
-        BuiltinOp::LEAKY_RELU => ty::LEAKY_RELU,
-        BuiltinOp::SQUEEZE => ty::SQUEEZE,
-        BuiltinOp::STRIDED_SLICE => ty::STRIDED_SLICE,
-        BuiltinOp::GATHER => ty::GATHER,
-        BuiltinOp::SPLIT => ty::SPLIT,
-        BuiltinOp::SPLIT_V => ty::SPLIT_V,
-        BuiltinOp::ARG_MAX => ty::ARG_MAX,
-        BuiltinOp::ARG_MIN => ty::ARG_MIN,
-        BuiltinOp::RESIZE_BILINEAR => ty::RESIZE_BILINEAR,
-        BuiltinOp::RESIZE_NEAREST_NEIGHBOR => ty::RESIZE_NEAREST_NEIGHBOR,
-        BuiltinOp::TRANSPOSE_CONV => ty::TRANSPOSE_CONV,
-        BuiltinOp::PACK => ty::PACK,
-        BuiltinOp::UNPACK => ty::UNPACK,
-        BuiltinOp::SPACE_TO_DEPTH => ty::SPACE_TO_DEPTH,
-        BuiltinOp::DEPTH_TO_SPACE => ty::DEPTH_TO_SPACE,
-        BuiltinOp::L2_NORMALIZATION => ty::L2_NORM,
-        BuiltinOp::BATCH_MATMUL => ty::BATCH_MAT_MUL,
-        BuiltinOp::GELU => ty::GELU,
-        _ => return None,
-    })
+    let code = u8::try_from(op.0).ok()?;
+    for &(entry, ty) in EXPECTED_TYPES {
+        if entry == code {
+            return Some(ty);
+        }
+    }
+    None
 }
 
 /// The `BuiltinOptions2` union type carried by `op`, for the operators whose options are decoded.
@@ -88,94 +104,98 @@ pub(crate) fn verify_2(ty: u8, table: &Table<'_>) -> FbResult<Option<i32>> {
 ///
 /// Tables of other types are only checked as tables by the caller: nanoglia never reads them.
 pub(crate) fn verify(ty: u8, table: &Table<'_>) -> FbResult<()> {
-    const BYTE: usize = 1;
-    const INT: usize = 4;
-    let scalars: &[(u16, usize)] = match ty {
+    const BYTE: u8 = 1;
+    const INT: u8 = 4;
+    const fn f(id: u16, size: u8) -> (u8, u8) {
+        assert!(id <= u8::MAX as u16);
+        (id as u8, size)
+    }
+    let scalars: &[(u8, u8)] = match ty {
         ty::CONV_2D => &[
-            (conv_2d::PADDING, BYTE),
-            (conv_2d::STRIDE_W, INT),
-            (conv_2d::STRIDE_H, INT),
-            (conv_2d::FUSED_ACTIVATION_FUNCTION, BYTE),
-            (conv_2d::DILATION_W_FACTOR, INT),
-            (conv_2d::DILATION_H_FACTOR, INT),
-            (conv_2d::QUANTIZED_BIAS_TYPE, BYTE),
+            f(conv_2d::PADDING, BYTE),
+            f(conv_2d::STRIDE_W, INT),
+            f(conv_2d::STRIDE_H, INT),
+            f(conv_2d::FUSED_ACTIVATION_FUNCTION, BYTE),
+            f(conv_2d::DILATION_W_FACTOR, INT),
+            f(conv_2d::DILATION_H_FACTOR, INT),
+            f(conv_2d::QUANTIZED_BIAS_TYPE, BYTE),
         ],
         ty::DEPTHWISE_CONV_2D => &[
-            (depthwise_conv_2d::PADDING, BYTE),
-            (depthwise_conv_2d::STRIDE_W, INT),
-            (depthwise_conv_2d::STRIDE_H, INT),
-            (depthwise_conv_2d::DEPTH_MULTIPLIER, INT),
-            (depthwise_conv_2d::FUSED_ACTIVATION_FUNCTION, BYTE),
-            (depthwise_conv_2d::DILATION_W_FACTOR, INT),
-            (depthwise_conv_2d::DILATION_H_FACTOR, INT),
+            f(depthwise_conv_2d::PADDING, BYTE),
+            f(depthwise_conv_2d::STRIDE_W, INT),
+            f(depthwise_conv_2d::STRIDE_H, INT),
+            f(depthwise_conv_2d::DEPTH_MULTIPLIER, INT),
+            f(depthwise_conv_2d::FUSED_ACTIVATION_FUNCTION, BYTE),
+            f(depthwise_conv_2d::DILATION_W_FACTOR, INT),
+            f(depthwise_conv_2d::DILATION_H_FACTOR, INT),
         ],
         ty::POOL_2D => &[
-            (pool_2d::PADDING, BYTE),
-            (pool_2d::STRIDE_W, INT),
-            (pool_2d::STRIDE_H, INT),
-            (pool_2d::FILTER_WIDTH, INT),
-            (pool_2d::FILTER_HEIGHT, INT),
-            (pool_2d::FUSED_ACTIVATION_FUNCTION, BYTE),
+            f(pool_2d::PADDING, BYTE),
+            f(pool_2d::STRIDE_W, INT),
+            f(pool_2d::STRIDE_H, INT),
+            f(pool_2d::FILTER_WIDTH, INT),
+            f(pool_2d::FILTER_HEIGHT, INT),
+            f(pool_2d::FUSED_ACTIVATION_FUNCTION, BYTE),
         ],
         ty::FULLY_CONNECTED => &[
-            (fully_connected::FUSED_ACTIVATION_FUNCTION, BYTE),
-            (fully_connected::WEIGHTS_FORMAT, BYTE),
-            (fully_connected::KEEP_NUM_DIMS, BYTE),
-            (fully_connected::ASYMMETRIC_QUANTIZE_INPUTS, BYTE),
-            (fully_connected::QUANTIZED_BIAS_TYPE, BYTE),
+            f(fully_connected::FUSED_ACTIVATION_FUNCTION, BYTE),
+            f(fully_connected::WEIGHTS_FORMAT, BYTE),
+            f(fully_connected::KEEP_NUM_DIMS, BYTE),
+            f(fully_connected::ASYMMETRIC_QUANTIZE_INPUTS, BYTE),
+            f(fully_connected::QUANTIZED_BIAS_TYPE, BYTE),
         ],
-        ty::SOFTMAX => &[(softmax::BETA, INT)],
+        ty::SOFTMAX => &[f(softmax::BETA, INT)],
         ty::CONCATENATION => &[
-            (concatenation::AXIS, INT),
-            (concatenation::FUSED_ACTIVATION_FUNCTION, BYTE),
+            f(concatenation::AXIS, INT),
+            f(concatenation::FUSED_ACTIVATION_FUNCTION, BYTE),
         ],
         ty::ADD | ty::SUB => &[
-            (elementwise::FUSED_ACTIVATION_FUNCTION, BYTE),
-            (elementwise::POT_SCALE_INT16, BYTE),
+            f(elementwise::FUSED_ACTIVATION_FUNCTION, BYTE),
+            f(elementwise::POT_SCALE_INT16, BYTE),
         ],
-        ty::MUL | ty::DIV => &[(elementwise::FUSED_ACTIVATION_FUNCTION, BYTE)],
-        ty::REDUCER => &[(reducer::KEEP_DIMS, BYTE)],
-        ty::LEAKY_RELU => &[(leaky_relu::ALPHA, INT)],
+        ty::MUL | ty::DIV => &[f(elementwise::FUSED_ACTIVATION_FUNCTION, BYTE)],
+        ty::REDUCER => &[f(reducer::KEEP_DIMS, BYTE)],
+        ty::LEAKY_RELU => &[f(leaky_relu::ALPHA, INT)],
         ty::STRIDED_SLICE => &[
-            (strided_slice::BEGIN_MASK, INT),
-            (strided_slice::END_MASK, INT),
-            (strided_slice::ELLIPSIS_MASK, INT),
-            (strided_slice::NEW_AXIS_MASK, INT),
-            (strided_slice::SHRINK_AXIS_MASK, INT),
-            (strided_slice::OFFSET, BYTE),
+            f(strided_slice::BEGIN_MASK, INT),
+            f(strided_slice::END_MASK, INT),
+            f(strided_slice::ELLIPSIS_MASK, INT),
+            f(strided_slice::NEW_AXIS_MASK, INT),
+            f(strided_slice::SHRINK_AXIS_MASK, INT),
+            f(strided_slice::OFFSET, BYTE),
         ],
-        ty::GATHER => &[(gather::AXIS, INT), (gather::BATCH_DIMS, INT)],
-        ty::SPLIT | ty::SPLIT_V => &[(split::NUM_SPLITS, INT)],
-        ty::ARG_MAX | ty::ARG_MIN => &[(arg_min_max::OUTPUT_TYPE, BYTE)],
+        ty::GATHER => &[f(gather::AXIS, INT), f(gather::BATCH_DIMS, INT)],
+        ty::SPLIT | ty::SPLIT_V => &[f(split::NUM_SPLITS, INT)],
+        ty::ARG_MAX | ty::ARG_MIN => &[f(arg_min_max::OUTPUT_TYPE, BYTE)],
         ty::RESIZE_BILINEAR => &[
-            (resize_bilinear::ALIGN_CORNERS, BYTE),
-            (resize_bilinear::HALF_PIXEL_CENTERS, BYTE),
+            f(resize_bilinear::ALIGN_CORNERS, BYTE),
+            f(resize_bilinear::HALF_PIXEL_CENTERS, BYTE),
         ],
         ty::RESIZE_NEAREST_NEIGHBOR => &[
-            (resize_nearest_neighbor::ALIGN_CORNERS, BYTE),
-            (resize_nearest_neighbor::HALF_PIXEL_CENTERS, BYTE),
+            f(resize_nearest_neighbor::ALIGN_CORNERS, BYTE),
+            f(resize_nearest_neighbor::HALF_PIXEL_CENTERS, BYTE),
         ],
         ty::TRANSPOSE_CONV => &[
-            (transpose_conv::PADDING, BYTE),
-            (transpose_conv::STRIDE_W, INT),
-            (transpose_conv::STRIDE_H, INT),
-            (transpose_conv::FUSED_ACTIVATION_FUNCTION, BYTE),
-            (transpose_conv::QUANTIZED_BIAS_TYPE, BYTE),
+            f(transpose_conv::PADDING, BYTE),
+            f(transpose_conv::STRIDE_W, INT),
+            f(transpose_conv::STRIDE_H, INT),
+            f(transpose_conv::FUSED_ACTIVATION_FUNCTION, BYTE),
+            f(transpose_conv::QUANTIZED_BIAS_TYPE, BYTE),
         ],
-        ty::PACK => &[(pack::VALUES_COUNT, INT), (pack::AXIS, INT)],
-        ty::UNPACK => &[(unpack::NUM, INT), (unpack::AXIS, INT)],
-        ty::SPACE_TO_DEPTH | ty::DEPTH_TO_SPACE => &[(block_size::BLOCK_SIZE, INT)],
-        ty::L2_NORM => &[(l2_norm::FUSED_ACTIVATION_FUNCTION, BYTE)],
+        ty::PACK => &[f(pack::VALUES_COUNT, INT), f(pack::AXIS, INT)],
+        ty::UNPACK => &[f(unpack::NUM, INT), f(unpack::AXIS, INT)],
+        ty::SPACE_TO_DEPTH | ty::DEPTH_TO_SPACE => &[f(block_size::BLOCK_SIZE, INT)],
+        ty::L2_NORM => &[f(l2_norm::FUSED_ACTIVATION_FUNCTION, BYTE)],
         ty::BATCH_MAT_MUL => &[
-            (batch_mat_mul::ADJ_X, BYTE),
-            (batch_mat_mul::ADJ_Y, BYTE),
-            (batch_mat_mul::ASYMMETRIC_QUANTIZE_INPUTS, BYTE),
+            f(batch_mat_mul::ADJ_X, BYTE),
+            f(batch_mat_mul::ADJ_Y, BYTE),
+            f(batch_mat_mul::ASYMMETRIC_QUANTIZE_INPUTS, BYTE),
         ],
-        ty::GELU => &[(gelu::APPROXIMATE, BYTE)],
+        ty::GELU => &[f(gelu::APPROXIMATE, BYTE)],
         _ => &[],
     };
     for &(id, size) in scalars {
-        table.field(id, size)?;
+        table.field(u16::from(id), usize::from(size))?;
     }
     match ty {
         ty::FULLY_CONNECTED => {
@@ -189,39 +209,90 @@ pub(crate) fn verify(ty: u8, table: &Table<'_>) -> FbResult<()> {
     Ok(())
 }
 
+/// Error recorded while decoding the fields of an options table.
+#[derive(Clone, Copy)]
+enum FieldError {
+    Malformed(usize),
+    Unsupported,
+}
+
 /// Reads the fields of an options table, falling back to the schema defaults when the table or
-/// a field is absent.
+/// a field is absent. Records the first error so callers check once after decoding all fields.
 struct Fields<'m> {
     table: Option<Table<'m>>,
-    /// The error returned for enum values nanoglia does not know.
-    unsupported: Error,
+    error: Option<FieldError>,
 }
 
 impl<'m> Fields<'m> {
+    fn set_unsupported(&mut self) {
+        if self.error.is_none() {
+            self.error = Some(FieldError::Unsupported);
+        }
+    }
+
     // Not inlined: a firmware is smaller when this function stays out of its callers (measured
     // for `thumbv7em-none-eabihf` with `opt-level = "s"`).
     #[inline(never)]
-    fn scalar<T: LeScalar>(&self, id: u16, default: T) -> FbResult<T> {
+    fn scalar<T: LeScalar>(&mut self, id: u16, default: T) -> T {
+        if self.error.is_some() {
+            return default;
+        }
         match &self.table {
-            Some(table) => table.scalar(id, default),
-            None => Ok(default),
+            Some(table) => match table.scalar(id, default) {
+                Ok(value) => value,
+                Err(Malformed(pos)) => {
+                    self.error = Some(FieldError::Malformed(pos));
+                    default
+                }
+            },
+            None => default,
         }
     }
 
-    fn flag(&self, id: u16) -> FbResult<bool> {
-        Ok(self.scalar::<u8>(id, 0)? != 0)
+    #[inline(never)]
+    fn i32(&mut self, id: u16) -> i32 {
+        self.i32_or(id, 0)
     }
 
-    fn padding(&self, id: u16) -> Result<Padding> {
-        match self.scalar::<i8>(id, 0)? {
-            0 => Ok(Padding::Same),
-            1 => Ok(Padding::Valid),
-            _ => Err(self.unsupported),
+    #[inline(never)]
+    fn i32_or(&mut self, id: u16, default: i32) -> i32 {
+        self.scalar(id, default)
+    }
+
+    fn f32(&mut self, id: u16) -> f32 {
+        f32::from_bits(self.i32(id) as u32)
+    }
+
+    #[inline(never)]
+    fn i8(&mut self, id: u16) -> i8 {
+        self.scalar(id, 0)
+    }
+
+    fn flag(&mut self, id: u16) -> bool {
+        self.i8(id) != 0
+    }
+
+    #[inline(never)]
+    fn padding(&mut self, id: u16) -> Padding {
+        match self.i8(id) {
+            0 => Padding::Same,
+            1 => Padding::Valid,
+            _ => {
+                self.set_unsupported();
+                Padding::Same
+            }
         }
     }
 
-    fn activation(&self, id: u16) -> Result<Activation> {
-        Activation::from_tflite(self.scalar(id, 0)?).ok_or(self.unsupported)
+    #[inline(never)]
+    fn activation(&mut self, id: u16) -> Activation {
+        match Activation::from_tflite(self.i8(id)) {
+            Some(activation) => activation,
+            None => {
+                self.set_unsupported();
+                Activation::None
+            }
+        }
     }
 }
 
@@ -246,73 +317,72 @@ pub(crate) fn decode<'m>(
         actual if actual == expected => value,
         _ => return Err(Error::malformed(operator.pos())),
     };
-    let f = Fields {
-        table,
-        unsupported: Error::unsupported(Detail::UnsupportedOp {
-            op_index,
-            opcode: op.0,
-        }),
-    };
-    Ok(match expected {
+    let mut f = Fields { table, error: None };
+    let options = match expected {
         ty::CONV_2D => OpOptions::Conv2D(Conv2DOptions {
-            padding: f.padding(conv_2d::PADDING)?,
-            stride_w: f.scalar(conv_2d::STRIDE_W, 0)?,
-            stride_h: f.scalar(conv_2d::STRIDE_H, 0)?,
-            dilation_w: f.scalar(conv_2d::DILATION_W_FACTOR, 1)?,
-            dilation_h: f.scalar(conv_2d::DILATION_H_FACTOR, 1)?,
-            activation: f.activation(conv_2d::FUSED_ACTIVATION_FUNCTION)?,
+            padding: f.padding(conv_2d::PADDING),
+            stride_w: f.i32(conv_2d::STRIDE_W),
+            stride_h: f.i32(conv_2d::STRIDE_H),
+            dilation_w: f.i32_or(conv_2d::DILATION_W_FACTOR, 1),
+            dilation_h: f.i32_or(conv_2d::DILATION_H_FACTOR, 1),
+            activation: f.activation(conv_2d::FUSED_ACTIVATION_FUNCTION),
         }),
         ty::DEPTHWISE_CONV_2D => OpOptions::DepthwiseConv2D(DepthwiseConv2DOptions {
-            padding: f.padding(depthwise_conv_2d::PADDING)?,
-            stride_w: f.scalar(depthwise_conv_2d::STRIDE_W, 0)?,
-            stride_h: f.scalar(depthwise_conv_2d::STRIDE_H, 0)?,
-            depth_multiplier: f.scalar(depthwise_conv_2d::DEPTH_MULTIPLIER, 0)?,
-            dilation_w: f.scalar(depthwise_conv_2d::DILATION_W_FACTOR, 1)?,
-            dilation_h: f.scalar(depthwise_conv_2d::DILATION_H_FACTOR, 1)?,
-            activation: f.activation(depthwise_conv_2d::FUSED_ACTIVATION_FUNCTION)?,
+            padding: f.padding(depthwise_conv_2d::PADDING),
+            stride_w: f.i32(depthwise_conv_2d::STRIDE_W),
+            stride_h: f.i32(depthwise_conv_2d::STRIDE_H),
+            depth_multiplier: f.i32(depthwise_conv_2d::DEPTH_MULTIPLIER),
+            dilation_w: f.i32_or(depthwise_conv_2d::DILATION_W_FACTOR, 1),
+            dilation_h: f.i32_or(depthwise_conv_2d::DILATION_H_FACTOR, 1),
+            activation: f.activation(depthwise_conv_2d::FUSED_ACTIVATION_FUNCTION),
         }),
         ty::FULLY_CONNECTED => {
             // A non-standard quantization contract must be rejected by runtimes that do not
             // understand it (see the schema).
             if let Some(table) = &f.table {
                 if !table.bytes(fully_connected::QUANT_SPEC)?.is_empty() {
-                    return Err(f.unsupported);
+                    f.set_unsupported();
                 }
             }
+            let activation = f.activation(fully_connected::FUSED_ACTIVATION_FUNCTION);
+            let default_weights_format = match f.i8(fully_connected::WEIGHTS_FORMAT) {
+                0 => true,  // DEFAULT
+                1 => false, // SHUFFLED4x16INT8
+                _ => {
+                    f.set_unsupported();
+                    true
+                }
+            };
             OpOptions::FullyConnected(FullyConnectedOptions {
-                activation: f.activation(fully_connected::FUSED_ACTIVATION_FUNCTION)?,
-                default_weights_format: match f.scalar::<i8>(fully_connected::WEIGHTS_FORMAT, 0)? {
-                    0 => true,  // DEFAULT
-                    1 => false, // SHUFFLED4x16INT8
-                    _ => return Err(f.unsupported),
-                },
-                keep_num_dims: f.flag(fully_connected::KEEP_NUM_DIMS)?,
-                asymmetric_quantize_inputs: f.flag(fully_connected::ASYMMETRIC_QUANTIZE_INPUTS)?,
+                activation,
+                default_weights_format,
+                keep_num_dims: f.flag(fully_connected::KEEP_NUM_DIMS),
+                asymmetric_quantize_inputs: f.flag(fully_connected::ASYMMETRIC_QUANTIZE_INPUTS),
             })
         }
         ty::POOL_2D => OpOptions::Pool2D(Pool2DOptions {
-            padding: f.padding(pool_2d::PADDING)?,
-            stride_w: f.scalar(pool_2d::STRIDE_W, 0)?,
-            stride_h: f.scalar(pool_2d::STRIDE_H, 0)?,
-            filter_w: f.scalar(pool_2d::FILTER_WIDTH, 0)?,
-            filter_h: f.scalar(pool_2d::FILTER_HEIGHT, 0)?,
-            activation: f.activation(pool_2d::FUSED_ACTIVATION_FUNCTION)?,
+            padding: f.padding(pool_2d::PADDING),
+            stride_w: f.i32(pool_2d::STRIDE_W),
+            stride_h: f.i32(pool_2d::STRIDE_H),
+            filter_w: f.i32(pool_2d::FILTER_WIDTH),
+            filter_h: f.i32(pool_2d::FILTER_HEIGHT),
+            activation: f.activation(pool_2d::FUSED_ACTIVATION_FUNCTION),
         }),
         ty::ADD | ty::SUB | ty::MUL | ty::DIV => OpOptions::Elementwise {
-            activation: f.activation(elementwise::FUSED_ACTIVATION_FUNCTION)?,
+            activation: f.activation(elementwise::FUSED_ACTIVATION_FUNCTION),
         },
         ty::SOFTMAX => OpOptions::Softmax {
-            beta: f.scalar(softmax::BETA, 0.0)?,
+            beta: f.f32(softmax::BETA),
         },
         ty::CONCATENATION => OpOptions::Concatenation {
-            axis: f.scalar(concatenation::AXIS, 0)?,
-            activation: f.activation(concatenation::FUSED_ACTIVATION_FUNCTION)?,
+            axis: f.i32(concatenation::AXIS),
+            activation: f.activation(concatenation::FUSED_ACTIVATION_FUNCTION),
         },
         ty::REDUCER => OpOptions::Reducer {
-            keep_dims: f.flag(reducer::KEEP_DIMS)?,
+            keep_dims: f.flag(reducer::KEEP_DIMS),
         },
         ty::LEAKY_RELU => OpOptions::LeakyRelu {
-            alpha: f.scalar(leaky_relu::ALPHA, 0.0)?,
+            alpha: f.f32(leaky_relu::ALPHA),
         },
         ty::SQUEEZE => OpOptions::Squeeze {
             dims: match &f.table {
@@ -321,62 +391,76 @@ pub(crate) fn decode<'m>(
             },
         },
         ty::STRIDED_SLICE => OpOptions::StridedSlice(StridedSliceOptions {
-            begin_mask: f.scalar(strided_slice::BEGIN_MASK, 0)?,
-            end_mask: f.scalar(strided_slice::END_MASK, 0)?,
-            ellipsis_mask: f.scalar(strided_slice::ELLIPSIS_MASK, 0)?,
-            new_axis_mask: f.scalar(strided_slice::NEW_AXIS_MASK, 0)?,
-            shrink_axis_mask: f.scalar(strided_slice::SHRINK_AXIS_MASK, 0)?,
-            offset: f.flag(strided_slice::OFFSET)?,
+            begin_mask: f.i32(strided_slice::BEGIN_MASK),
+            end_mask: f.i32(strided_slice::END_MASK),
+            ellipsis_mask: f.i32(strided_slice::ELLIPSIS_MASK),
+            new_axis_mask: f.i32(strided_slice::NEW_AXIS_MASK),
+            shrink_axis_mask: f.i32(strided_slice::SHRINK_AXIS_MASK),
+            offset: f.flag(strided_slice::OFFSET),
         }),
         ty::GATHER => OpOptions::Gather {
-            axis: f.scalar(gather::AXIS, 0)?,
-            batch_dims: f.scalar(gather::BATCH_DIMS, 0)?,
+            axis: f.i32(gather::AXIS),
+            batch_dims: f.i32(gather::BATCH_DIMS),
         },
         ty::SPLIT | ty::SPLIT_V => OpOptions::Split {
-            num_splits: f.scalar(split::NUM_SPLITS, 0)?,
+            num_splits: f.i32(split::NUM_SPLITS),
         },
-        ty::ARG_MAX | ty::ARG_MIN => OpOptions::ArgMinMax {
-            output_type: DataType::from_tflite(f.scalar(arg_min_max::OUTPUT_TYPE, 0)?)
-                .ok_or(f.unsupported)?,
-        },
+        ty::ARG_MAX | ty::ARG_MIN => {
+            let output_type = match DataType::from_tflite(f.i8(arg_min_max::OUTPUT_TYPE)) {
+                Some(dtype) => dtype,
+                None => {
+                    f.set_unsupported();
+                    DataType::F32
+                }
+            };
+            OpOptions::ArgMinMax { output_type }
+        }
         ty::RESIZE_BILINEAR => OpOptions::Resize {
-            align_corners: f.flag(resize_bilinear::ALIGN_CORNERS)?,
-            half_pixel_centers: f.flag(resize_bilinear::HALF_PIXEL_CENTERS)?,
+            align_corners: f.flag(resize_bilinear::ALIGN_CORNERS),
+            half_pixel_centers: f.flag(resize_bilinear::HALF_PIXEL_CENTERS),
         },
         ty::RESIZE_NEAREST_NEIGHBOR => OpOptions::Resize {
-            align_corners: f.flag(resize_nearest_neighbor::ALIGN_CORNERS)?,
-            half_pixel_centers: f.flag(resize_nearest_neighbor::HALF_PIXEL_CENTERS)?,
+            align_corners: f.flag(resize_nearest_neighbor::ALIGN_CORNERS),
+            half_pixel_centers: f.flag(resize_nearest_neighbor::HALF_PIXEL_CENTERS),
         },
         ty::TRANSPOSE_CONV => OpOptions::TransposeConv(TransposeConvOptions {
-            padding: f.padding(transpose_conv::PADDING)?,
-            stride_w: f.scalar(transpose_conv::STRIDE_W, 0)?,
-            stride_h: f.scalar(transpose_conv::STRIDE_H, 0)?,
-            activation: f.activation(transpose_conv::FUSED_ACTIVATION_FUNCTION)?,
+            padding: f.padding(transpose_conv::PADDING),
+            stride_w: f.i32(transpose_conv::STRIDE_W),
+            stride_h: f.i32(transpose_conv::STRIDE_H),
+            activation: f.activation(transpose_conv::FUSED_ACTIVATION_FUNCTION),
         }),
         ty::PACK => OpOptions::Pack {
-            values_count: f.scalar(pack::VALUES_COUNT, 0)?,
-            axis: f.scalar(pack::AXIS, 0)?,
+            values_count: f.i32(pack::VALUES_COUNT),
+            axis: f.i32(pack::AXIS),
         },
         ty::UNPACK => OpOptions::Unpack {
-            num: f.scalar(unpack::NUM, 0)?,
-            axis: f.scalar(unpack::AXIS, 0)?,
+            num: f.i32(unpack::NUM),
+            axis: f.i32(unpack::AXIS),
         },
         ty::SPACE_TO_DEPTH | ty::DEPTH_TO_SPACE => OpOptions::BlockSize {
-            block_size: f.scalar(block_size::BLOCK_SIZE, 0)?,
+            block_size: f.i32(block_size::BLOCK_SIZE),
         },
         ty::L2_NORM => OpOptions::L2Norm {
-            activation: f.activation(l2_norm::FUSED_ACTIVATION_FUNCTION)?,
+            activation: f.activation(l2_norm::FUSED_ACTIVATION_FUNCTION),
         },
         ty::BATCH_MAT_MUL => OpOptions::BatchMatMul {
-            adj_x: f.flag(batch_mat_mul::ADJ_X)?,
-            adj_y: f.flag(batch_mat_mul::ADJ_Y)?,
-            asymmetric_quantize_inputs: f.flag(batch_mat_mul::ASYMMETRIC_QUANTIZE_INPUTS)?,
+            adj_x: f.flag(batch_mat_mul::ADJ_X),
+            adj_y: f.flag(batch_mat_mul::ADJ_Y),
+            asymmetric_quantize_inputs: f.flag(batch_mat_mul::ASYMMETRIC_QUANTIZE_INPUTS),
         },
         ty::GELU => OpOptions::Gelu {
-            approximate: f.flag(gelu::APPROXIMATE)?,
+            approximate: f.flag(gelu::APPROXIMATE),
         },
         _ => OpOptions::None,
-    })
+    };
+    match f.error {
+        None => Ok(options),
+        Some(FieldError::Malformed(pos)) => Err(Error::malformed(pos)),
+        Some(FieldError::Unsupported) => Err(Error::unsupported(Detail::UnsupportedOp {
+            op_index,
+            opcode: op.0,
+        })),
+    }
 }
 
 /// Decodes the `builtin_options_2` of type `expected` stored in the `Operator` table `operator`.
