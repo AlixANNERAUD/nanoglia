@@ -100,102 +100,138 @@ pub(crate) fn verify_2(ty: u8, table: &Table<'_>) -> FbResult<Option<i32>> {
         .map(Some)
 }
 
+const fn byte_field(id: u16) -> u8 {
+    assert!(id < 128);
+    (id as u8) << 1
+}
+
+const fn int_field(id: u16) -> u8 {
+    assert!(id < 128);
+    ((id as u8) << 1) | 1
+}
+
+macro_rules! verify_table {
+    ($( $ty:expr => [$($field:expr),* $(,)?] ),* $(,)?) => {
+        &[
+            $(
+                $ty,
+                [$($field),*].len() as u8,
+                $($field,)*
+            )*
+        ]
+    };
+}
+
+const VERIFY_SCALARS: &[u8] = verify_table![
+    ty::CONV_2D => [
+        byte_field(conv_2d::PADDING),
+        int_field(conv_2d::STRIDE_W),
+        int_field(conv_2d::STRIDE_H),
+        byte_field(conv_2d::FUSED_ACTIVATION_FUNCTION),
+        int_field(conv_2d::DILATION_W_FACTOR),
+        int_field(conv_2d::DILATION_H_FACTOR),
+        byte_field(conv_2d::QUANTIZED_BIAS_TYPE),
+    ],
+    ty::DEPTHWISE_CONV_2D => [
+        byte_field(depthwise_conv_2d::PADDING),
+        int_field(depthwise_conv_2d::STRIDE_W),
+        int_field(depthwise_conv_2d::STRIDE_H),
+        int_field(depthwise_conv_2d::DEPTH_MULTIPLIER),
+        byte_field(depthwise_conv_2d::FUSED_ACTIVATION_FUNCTION),
+        int_field(depthwise_conv_2d::DILATION_W_FACTOR),
+        int_field(depthwise_conv_2d::DILATION_H_FACTOR),
+    ],
+    ty::POOL_2D => [
+        byte_field(pool_2d::PADDING),
+        int_field(pool_2d::STRIDE_W),
+        int_field(pool_2d::STRIDE_H),
+        int_field(pool_2d::FILTER_WIDTH),
+        int_field(pool_2d::FILTER_HEIGHT),
+        byte_field(pool_2d::FUSED_ACTIVATION_FUNCTION),
+    ],
+    ty::FULLY_CONNECTED => [
+        byte_field(fully_connected::FUSED_ACTIVATION_FUNCTION),
+        byte_field(fully_connected::WEIGHTS_FORMAT),
+        byte_field(fully_connected::KEEP_NUM_DIMS),
+        byte_field(fully_connected::ASYMMETRIC_QUANTIZE_INPUTS),
+        byte_field(fully_connected::QUANTIZED_BIAS_TYPE),
+    ],
+    ty::SOFTMAX => [int_field(softmax::BETA)],
+    ty::CONCATENATION => [
+        int_field(concatenation::AXIS),
+        byte_field(concatenation::FUSED_ACTIVATION_FUNCTION),
+    ],
+    ty::ADD => [
+        byte_field(elementwise::FUSED_ACTIVATION_FUNCTION),
+        byte_field(elementwise::POT_SCALE_INT16),
+    ],
+    ty::SUB => [
+        byte_field(elementwise::FUSED_ACTIVATION_FUNCTION),
+        byte_field(elementwise::POT_SCALE_INT16),
+    ],
+    ty::MUL => [byte_field(elementwise::FUSED_ACTIVATION_FUNCTION)],
+    ty::DIV => [byte_field(elementwise::FUSED_ACTIVATION_FUNCTION)],
+    ty::REDUCER => [byte_field(reducer::KEEP_DIMS)],
+    ty::LEAKY_RELU => [int_field(leaky_relu::ALPHA)],
+    ty::STRIDED_SLICE => [
+        int_field(strided_slice::BEGIN_MASK),
+        int_field(strided_slice::END_MASK),
+        int_field(strided_slice::ELLIPSIS_MASK),
+        int_field(strided_slice::NEW_AXIS_MASK),
+        int_field(strided_slice::SHRINK_AXIS_MASK),
+        byte_field(strided_slice::OFFSET),
+    ],
+    ty::GATHER => [int_field(gather::AXIS), int_field(gather::BATCH_DIMS)],
+    ty::SPLIT => [int_field(split::NUM_SPLITS)],
+    ty::SPLIT_V => [int_field(split::NUM_SPLITS)],
+    ty::ARG_MAX => [byte_field(arg_min_max::OUTPUT_TYPE)],
+    ty::ARG_MIN => [byte_field(arg_min_max::OUTPUT_TYPE)],
+    ty::RESIZE_BILINEAR => [
+        byte_field(resize_bilinear::ALIGN_CORNERS),
+        byte_field(resize_bilinear::HALF_PIXEL_CENTERS),
+    ],
+    ty::RESIZE_NEAREST_NEIGHBOR => [
+        byte_field(resize_nearest_neighbor::ALIGN_CORNERS),
+        byte_field(resize_nearest_neighbor::HALF_PIXEL_CENTERS),
+    ],
+    ty::TRANSPOSE_CONV => [
+        byte_field(transpose_conv::PADDING),
+        int_field(transpose_conv::STRIDE_W),
+        int_field(transpose_conv::STRIDE_H),
+        byte_field(transpose_conv::FUSED_ACTIVATION_FUNCTION),
+        byte_field(transpose_conv::QUANTIZED_BIAS_TYPE),
+    ],
+    ty::PACK => [int_field(pack::VALUES_COUNT), int_field(pack::AXIS)],
+    ty::UNPACK => [int_field(unpack::NUM), int_field(unpack::AXIS)],
+    ty::SPACE_TO_DEPTH => [int_field(block_size::BLOCK_SIZE)],
+    ty::DEPTH_TO_SPACE => [int_field(block_size::BLOCK_SIZE)],
+    ty::L2_NORM => [byte_field(l2_norm::FUSED_ACTIVATION_FUNCTION)],
+    ty::BATCH_MAT_MUL => [
+        byte_field(batch_mat_mul::ADJ_X),
+        byte_field(batch_mat_mul::ADJ_Y),
+        byte_field(batch_mat_mul::ASYMMETRIC_QUANTIZE_INPUTS),
+    ],
+    ty::GELU => [byte_field(gelu::APPROXIMATE)],
+];
+
 /// Checks that the fields `decode` reads from an options table of union type `ty` are in bounds.
 ///
 /// Tables of other types are only checked as tables by the caller: nanoglia never reads them.
 pub(crate) fn verify(ty: u8, table: &Table<'_>) -> FbResult<()> {
-    const BYTE: u8 = 1;
-    const INT: u8 = 4;
-    const fn f(id: u16, size: u8) -> (u8, u8) {
-        assert!(id <= u8::MAX as u16);
-        (id as u8, size)
-    }
-    let scalars: &[(u8, u8)] = match ty {
-        ty::CONV_2D => &[
-            f(conv_2d::PADDING, BYTE),
-            f(conv_2d::STRIDE_W, INT),
-            f(conv_2d::STRIDE_H, INT),
-            f(conv_2d::FUSED_ACTIVATION_FUNCTION, BYTE),
-            f(conv_2d::DILATION_W_FACTOR, INT),
-            f(conv_2d::DILATION_H_FACTOR, INT),
-            f(conv_2d::QUANTIZED_BIAS_TYPE, BYTE),
-        ],
-        ty::DEPTHWISE_CONV_2D => &[
-            f(depthwise_conv_2d::PADDING, BYTE),
-            f(depthwise_conv_2d::STRIDE_W, INT),
-            f(depthwise_conv_2d::STRIDE_H, INT),
-            f(depthwise_conv_2d::DEPTH_MULTIPLIER, INT),
-            f(depthwise_conv_2d::FUSED_ACTIVATION_FUNCTION, BYTE),
-            f(depthwise_conv_2d::DILATION_W_FACTOR, INT),
-            f(depthwise_conv_2d::DILATION_H_FACTOR, INT),
-        ],
-        ty::POOL_2D => &[
-            f(pool_2d::PADDING, BYTE),
-            f(pool_2d::STRIDE_W, INT),
-            f(pool_2d::STRIDE_H, INT),
-            f(pool_2d::FILTER_WIDTH, INT),
-            f(pool_2d::FILTER_HEIGHT, INT),
-            f(pool_2d::FUSED_ACTIVATION_FUNCTION, BYTE),
-        ],
-        ty::FULLY_CONNECTED => &[
-            f(fully_connected::FUSED_ACTIVATION_FUNCTION, BYTE),
-            f(fully_connected::WEIGHTS_FORMAT, BYTE),
-            f(fully_connected::KEEP_NUM_DIMS, BYTE),
-            f(fully_connected::ASYMMETRIC_QUANTIZE_INPUTS, BYTE),
-            f(fully_connected::QUANTIZED_BIAS_TYPE, BYTE),
-        ],
-        ty::SOFTMAX => &[f(softmax::BETA, INT)],
-        ty::CONCATENATION => &[
-            f(concatenation::AXIS, INT),
-            f(concatenation::FUSED_ACTIVATION_FUNCTION, BYTE),
-        ],
-        ty::ADD | ty::SUB => &[
-            f(elementwise::FUSED_ACTIVATION_FUNCTION, BYTE),
-            f(elementwise::POT_SCALE_INT16, BYTE),
-        ],
-        ty::MUL | ty::DIV => &[f(elementwise::FUSED_ACTIVATION_FUNCTION, BYTE)],
-        ty::REDUCER => &[f(reducer::KEEP_DIMS, BYTE)],
-        ty::LEAKY_RELU => &[f(leaky_relu::ALPHA, INT)],
-        ty::STRIDED_SLICE => &[
-            f(strided_slice::BEGIN_MASK, INT),
-            f(strided_slice::END_MASK, INT),
-            f(strided_slice::ELLIPSIS_MASK, INT),
-            f(strided_slice::NEW_AXIS_MASK, INT),
-            f(strided_slice::SHRINK_AXIS_MASK, INT),
-            f(strided_slice::OFFSET, BYTE),
-        ],
-        ty::GATHER => &[f(gather::AXIS, INT), f(gather::BATCH_DIMS, INT)],
-        ty::SPLIT | ty::SPLIT_V => &[f(split::NUM_SPLITS, INT)],
-        ty::ARG_MAX | ty::ARG_MIN => &[f(arg_min_max::OUTPUT_TYPE, BYTE)],
-        ty::RESIZE_BILINEAR => &[
-            f(resize_bilinear::ALIGN_CORNERS, BYTE),
-            f(resize_bilinear::HALF_PIXEL_CENTERS, BYTE),
-        ],
-        ty::RESIZE_NEAREST_NEIGHBOR => &[
-            f(resize_nearest_neighbor::ALIGN_CORNERS, BYTE),
-            f(resize_nearest_neighbor::HALF_PIXEL_CENTERS, BYTE),
-        ],
-        ty::TRANSPOSE_CONV => &[
-            f(transpose_conv::PADDING, BYTE),
-            f(transpose_conv::STRIDE_W, INT),
-            f(transpose_conv::STRIDE_H, INT),
-            f(transpose_conv::FUSED_ACTIVATION_FUNCTION, BYTE),
-            f(transpose_conv::QUANTIZED_BIAS_TYPE, BYTE),
-        ],
-        ty::PACK => &[f(pack::VALUES_COUNT, INT), f(pack::AXIS, INT)],
-        ty::UNPACK => &[f(unpack::NUM, INT), f(unpack::AXIS, INT)],
-        ty::SPACE_TO_DEPTH | ty::DEPTH_TO_SPACE => &[f(block_size::BLOCK_SIZE, INT)],
-        ty::L2_NORM => &[f(l2_norm::FUSED_ACTIVATION_FUNCTION, BYTE)],
-        ty::BATCH_MAT_MUL => &[
-            f(batch_mat_mul::ADJ_X, BYTE),
-            f(batch_mat_mul::ADJ_Y, BYTE),
-            f(batch_mat_mul::ASYMMETRIC_QUANTIZE_INPUTS, BYTE),
-        ],
-        ty::GELU => &[f(gelu::APPROXIMATE, BYTE)],
-        _ => &[],
-    };
-    for &(id, size) in scalars {
-        table.field(u16::from(id), usize::from(size))?;
+    let mut cursor = VERIFY_SCALARS;
+    while let [entry_ty, count, rest @ ..] = cursor {
+        let Some((fields, next)) = rest.split_at_checked(usize::from(*count)) else {
+            break;
+        };
+        if *entry_ty == ty {
+            for &encoded in fields {
+                let id = u16::from(encoded >> 1);
+                let size = if encoded & 1 != 0 { 4 } else { 1 };
+                table.field(id, size)?;
+            }
+            break;
+        }
+        cursor = next;
     }
     match ty {
         ty::FULLY_CONNECTED => {
