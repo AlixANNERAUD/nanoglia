@@ -3,7 +3,15 @@ cmake_minimum_required(VERSION 3.21)
 # Builds libnanoglia_c.a with Cargo and exposes it as the `nanoglia` target (alias
 # `nanoglia::nanoglia`), with the header include/nanoglia.h. Add this directory to your project
 # (add_subdirectory) or install it and use find_package(nanoglia).
-project(nanoglia VERSION 0.1.0 LANGUAGES C)
+# The package has the version of the crate nanoglia-c, read from its Cargo.toml: a release changes
+# the crate version only.
+file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/Cargo.toml" nanoglia_version
+    REGEX "^version = \"[0-9]+\\.[0-9]+\\.[0-9]+\"$" LIMIT_COUNT 1)
+string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" nanoglia_version "${nanoglia_version}")
+if(NOT nanoglia_version)
+    message(FATAL_ERROR "No version in ${CMAKE_CURRENT_LIST_DIR}/Cargo.toml")
+endif()
+project(nanoglia VERSION ${nanoglia_version} LANGUAGES C)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
