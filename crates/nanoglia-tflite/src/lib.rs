@@ -16,7 +16,7 @@ mod options;
 mod schema;
 mod verify;
 
-use fb::{Table, TableSpan};
+use fb::{FbResult, Malformed, Table, TableSpan};
 use schema::{
     buffer, model, operator, operator_code, quantization, signature_def, subgraph, tensor,
     tensor_map,
@@ -188,18 +188,18 @@ impl<'m> Model<'m> {
 }
 
 /// The contents of buffer `index`, `None` for buffer 0 (the empty sentinel) and empty buffers.
-fn buffer_data<'m>(bytes: &'m [u8], buffers: &TableSpan, index: u32) -> Result<Option<&'m [u8]>> {
+fn buffer_data<'m>(bytes: &'m [u8], buffers: &TableSpan, index: u32) -> FbResult<Option<&'m [u8]>> {
     if index == 0 {
         return Ok(None);
     }
     let table = buffers
         .get(bytes, index as usize)
-        .map_err(|_| Error::malformed(0))?;
+        .map_err(|_| Malformed(0))?;
     let offset: u64 = table.scalar(buffer::OFFSET, 0)?;
     let data = if offset > 1 {
         // Data stored after the flatbuffer, at an offset from the start of the file.
         let size: u64 = table.scalar(buffer::SIZE, 0)?;
-        external(bytes, offset, size).ok_or(Error::malformed(table.pos()))?
+        external(bytes, offset, size).ok_or(Malformed(table.pos()))?
     } else {
         table.bytes(buffer::DATA)?
     };
@@ -382,7 +382,7 @@ impl<'m> SubGraph<'m> {
     ///
     /// [`Detail::IndexOutOfRange`] if `index >= self.tensor_count()`.
     pub fn tensor_is_variable(&self, index: usize) -> Result<bool> {
-        get(self.bytes, &self.tensors, index)?.flag(tensor::IS_VARIABLE, false)
+        Ok(get(self.bytes, &self.tensors, index)?.flag(tensor::IS_VARIABLE, false)?)
     }
 
     /// The indices of the input tensors, all in range.
@@ -438,15 +438,15 @@ impl<'m> SubGraph<'m> {
     ///
     /// [`Detail::IndexOutOfRange`] if `index >= self.operator_count()`.
     pub fn operator_header(&self, index: usize) -> Result<OperatorHeader<'m>> {
-        self.header(&get(self.bytes, &self.operators, index)?)
+        Ok(self.header(&get(self.bytes, &self.operators, index)?)?)
     }
 
-    fn header(&self, op: &Table<'m>) -> Result<OperatorHeader<'m>> {
+    fn header(&self, op: &Table<'m>) -> FbResult<OperatorHeader<'m>> {
         let opcode_index: u32 = op.scalar(operator::OPCODE_INDEX, 0)?;
         let code_table = self
             .opcodes
             .get(self.bytes, opcode_index as usize)
-            .map_err(|_| Error::malformed(op.pos()))?;
+            .map_err(|_| Malformed(op.pos()))?;
         Ok(OperatorHeader {
             code: op_code(&code_table)?,
             version: code_table.scalar(operator_code::VERSION, 1)?,
@@ -495,7 +495,7 @@ fn get<'m>(bytes: &'m [u8], tables: &TableSpan, index: usize) -> Result<Table<'m
             index: u32::try_from(index).unwrap_or(u32::MAX),
         }));
     }
-    tables.get(bytes, index)
+    Ok(tables.get(bytes, index)?)
 }
 
 /// The `size` bytes at `offset` from the start of the file, if in bounds.
@@ -508,19 +508,19 @@ pub(crate) fn external(bytes: &[u8], offset: u64, size: u64) -> Option<&[u8]> {
 /// The builtin operator of an `OperatorCode` table, [`BuiltinOp::CUSTOM`] for a custom operator.
 ///
 /// Reads only scalars: unlike [`op_code`], it does not check the custom code string.
-pub(crate) fn builtin_op(code: &Table<'_>) -> Result<BuiltinOp> {
+pub(crate) fn builtin_op(code: &Table<'_>) -> FbResult<BuiltinOp> {
     let deprecated: i8 = code.scalar(operator_code::DEPRECATED_BUILTIN_CODE, 0)?;
     let builtin: i32 = code.scalar(operator_code::BUILTIN_CODE, 0)?;
     Ok(BuiltinOp(i32::from(deprecated).max(builtin)))
 }
 
 /// Decodes an `OperatorCode` table.
-pub(crate) fn op_code<'m>(code: &Table<'m>) -> Result<OpCode<'m>> {
+pub(crate) fn op_code<'m>(code: &Table<'m>) -> FbResult<OpCode<'m>> {
     let builtin = builtin_op(code)?;
     if builtin == BuiltinOp::CUSTOM {
         let name = code
             .str(operator_code::CUSTOM_CODE)?
-            .ok_or(Error::malformed(code.pos()))?;
+            .ok_or(Malformed(code.pos()))?;
         Ok(OpCode::Custom(name))
     } else {
         Ok(OpCode::Builtin(builtin))
@@ -528,7 +528,7 @@ pub(crate) fn op_code<'m>(code: &Table<'m>) -> Result<OpCode<'m>> {
 }
 
 /// The custom options an operator stores after the flatbuffer (`large_custom_options_*`), if any.
-pub(crate) fn large_custom_options<'m>(op: &Table<'m>) -> Result<Option<&'m [u8]>> {
+pub(crate) fn large_custom_options<'m>(op: &Table<'m>) -> FbResult<Option<&'m [u8]>> {
     let offset: u64 = op.scalar(operator::LARGE_CUSTOM_OPTIONS_OFFSET, 0)?;
     if offset <= 1 {
         return Ok(None);
@@ -536,5 +536,5 @@ pub(crate) fn large_custom_options<'m>(op: &Table<'m>) -> Result<Option<&'m [u8]
     let size: u64 = op.scalar(operator::LARGE_CUSTOM_OPTIONS_SIZE, 0)?;
     external(op.buf(), offset, size)
         .map(Some)
-        .ok_or(Error::malformed(op.pos()))
+        .ok_or(Malformed(op.pos()))
 }

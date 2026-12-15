@@ -8,7 +8,7 @@ use nanoglia_core::{
     StridedSliceOptions, TransposeConvOptions,
 };
 
-use crate::fb::Table;
+use crate::fb::{FbResult, Malformed, Table};
 use crate::schema::{
     arg_min_max, builtin_options as ty, concatenation, conv_2d, depthwise_conv_2d, elementwise,
     fully_connected, gather, leaky_relu, operator, pool_2d, reducer, resize_bilinear,
@@ -72,7 +72,7 @@ pub(crate) fn expected_type_2(op: BuiltinOp) -> Option<u8> {
 /// string, with a cost against its work budget, because operators can share one long name. The
 /// caller also checks that the index is a subgraph of the model. Tables of other types are only
 /// checked as tables by the caller: nanoglia never reads them.
-pub(crate) fn verify_2(ty: u8, table: &Table<'_>) -> Result<Option<i32>> {
+pub(crate) fn verify_2(ty: u8, table: &Table<'_>) -> FbResult<Option<i32>> {
     if ty != ty2::STABLEHLO_COMPOSITE {
         return Ok(None);
     }
@@ -87,7 +87,7 @@ pub(crate) fn verify_2(ty: u8, table: &Table<'_>) -> Result<Option<i32>> {
 /// Checks that the fields `decode` reads from an options table of union type `ty` are in bounds.
 ///
 /// Tables of other types are only checked as tables by the caller: nanoglia never reads them.
-pub(crate) fn verify(ty: u8, table: &Table<'_>) -> Result<()> {
+pub(crate) fn verify(ty: u8, table: &Table<'_>) -> FbResult<()> {
     const BYTE: usize = 1;
     const INT: usize = 4;
     let scalars: &[(u16, usize)] = match ty {
@@ -201,14 +201,14 @@ impl<'m> Fields<'m> {
     // Not inlined: a firmware is smaller when this function stays out of its callers (measured
     // for `thumbv7em-none-eabihf` with `opt-level = "s"`).
     #[inline(never)]
-    fn scalar<T: LeScalar>(&self, id: u16, default: T) -> Result<T> {
+    fn scalar<T: LeScalar>(&self, id: u16, default: T) -> FbResult<T> {
         match &self.table {
             Some(table) => table.scalar(id, default),
             None => Ok(default),
         }
     }
 
-    fn flag(&self, id: u16) -> Result<bool> {
+    fn flag(&self, id: u16) -> FbResult<bool> {
         Ok(self.scalar::<u8>(id, 0)? != 0)
     }
 
@@ -235,7 +235,7 @@ pub(crate) fn decode<'m>(
     op_index: u32,
 ) -> Result<OpOptions<'m>> {
     if let Some(expected) = expected_type_2(op) {
-        return decode_2(expected, operator);
+        return Ok(decode_2(expected, operator)?);
     }
     let Some(expected) = expected_type(op) else {
         return Ok(OpOptions::None);
@@ -383,16 +383,16 @@ pub(crate) fn decode<'m>(
 ///
 /// Errors: [`Error::malformed`] if the options table is absent, has the type of another
 /// operator or holds a negative subgraph index. The verifier rejects these models first.
-fn decode_2<'m>(expected: u8, operator: &Table<'m>) -> Result<OpOptions<'m>> {
+fn decode_2<'m>(expected: u8, operator: &Table<'m>) -> FbResult<OpOptions<'m>> {
     let (actual, table) = operator.union(operator::BUILTIN_OPTIONS_2_TYPE)?;
     let table = match table {
         Some(table) if actual == expected => table,
-        _ => return Err(Error::malformed(operator.pos())),
+        _ => return Err(Malformed(operator.pos())),
     };
     let index: i32 = table.scalar(stablehlo_composite::DECOMPOSITION_SUBGRAPH_INDEX, 0)?;
     Ok(OpOptions::Composite(CompositeOptions::new(
         table.str(stablehlo_composite::NAME)?.unwrap_or(""),
-        usize::try_from(index).map_err(|_| Error::malformed(table.pos()))?,
+        usize::try_from(index).map_err(|_| Malformed(table.pos()))?,
         table.bytes(stablehlo_composite::COMPOSITE_ATTRIBUTES)?,
         table.scalar(stablehlo_composite::COMPOSITE_ATTRIBUTES_FORMAT, 0)?,
         table.scalar(stablehlo_composite::VERSION, 0)?,
