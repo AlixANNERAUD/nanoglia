@@ -57,11 +57,11 @@ Which kernels exist also depends on the Cargo features
   kernel. No variable tensors, at most 16 inputs and 8
   outputs per operator, static shapes of rank 6 at most. Element counts
   must fit an `i32`, as in TFLite.
-- Quantized activations are quantized per tensor, with a finite, positive
-  scale; the CMSIS-NN kernels and `rust/binary_q` also need the zero point
-  inside the range of the type. int16 activations are symmetric: zero
-  point 0 (the 16x8 scheme of TFLite); only `QUANTIZE` (except from int16
-  to int16) accepts other int16 zero points.
+- Quantized activations use per-tensor quantization with a finite,
+  positive scale. The zero point must fit the tensor's element type.
+  Int16 activations use zero point 0 (the 16x8 scheme of TFLite).
+  `QUANTIZE` also accepts other in-range int16 zero points for
+  conversions between different types.
 - Quantized weights are symmetric (zero point 0), quantized per tensor or
   per output channel, with finite, non-negative scales.
 - Fused activations of the quantized and float kernels: `NONE`, `RELU`,
@@ -430,6 +430,8 @@ must have the size the forward convolution computes from the output
 int16. The fused activation comes from the options (operator version 4;
 absent before). int16 (16x8) transpose convolutions and hybrid ones (f32
 input, int8 weights) are refused.
+
+For int8, the input and output zero points must fit int8.
 
 - `cmsis-nn/transpose_conv_s8`: weights per tensor or per output channel
   (axis 0), int32 bias with zero point 0, every dimension in `1..=65535`.
@@ -800,7 +802,8 @@ with a non-empty output is refused (TFLite would read before the input).
 - `rust/requantize`: per-tensor quantization on both sides; int16 to
   int16 needs zero points 0.
 - `rust/dequantize`: int8 and uint8 per tensor or per channel, int16 per
-  tensor with zero point 0, f16.
+  tensor with zero point 0, f16. Each integer zero point must fit the
+  input's element type.
 
 ### MEAN, SUM, REDUCE_MAX, REDUCE_MIN
 
@@ -948,6 +951,10 @@ Two inputs of the output's type, broadcasting up to rank 6.
   are converted. TensorFlow Lite Micro has no uint8 or int64 version.
 
 ### Activations
+
+For quantized `RELU`, `RELU6`, `RELU_N1_TO_1`, `LEAKY_RELU`, `LOGISTIC`,
+`TANH` and `HARD_SWISH`, the input and output zero points must fit their
+element types.
 
 - `rust/relu_q`: int16 needs zero points 0 and is not supported for
   `RELU_N1_TO_1`.

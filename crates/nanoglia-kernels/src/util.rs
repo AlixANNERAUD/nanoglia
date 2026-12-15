@@ -202,21 +202,25 @@ pub(crate) fn read_index(tensor: &TensorDesc<'_>, data: &[u8], i: usize) -> Opti
     }
 }
 
-/// The per-tensor scale and zero point of `tensor`; fails if it is not per-tensor quantized or if
-/// the scale is not a positive finite number.
+/// Reads the per-tensor scale and zero point. Requires a positive, finite scale and a zero
+/// point within the range of the tensor type.
 pub(crate) fn per_tensor(tensor: &TensorDesc<'_>) -> Result<(f32, i32)> {
     let q = &tensor.quant;
     let scale = q.scale();
-    if !q.is_per_tensor()
-        || q.zero_point.len() > 1
-        || !(scale > 0.0 && scale.is_finite())
-        || q.zero_point
-            .get(0)
-            .is_some_and(|z| i32::try_from(z).is_err())
-    {
+    if !q.is_per_tensor() || q.zero_point.len() > 1 || !(scale > 0.0 && scale.is_finite()) {
         return Err(unsupported_type(tensor));
     }
-    Ok((scale, q.zero_point()))
+    let zero_point = checked_zero_point(tensor, q.zero_point.get(0).unwrap_or(0))?;
+    Ok((scale, zero_point))
+}
+
+/// Converts a zero point to `i32` and checks the range of narrower quantized types.
+pub(crate) fn checked_zero_point(tensor: &TensorDesc<'_>, zero_point: i64) -> Result<i32> {
+    let zero_point = i32::try_from(zero_point).map_err(|_| unsupported_type(tensor))?;
+    if int_range(tensor.dtype).is_some_and(|(min, max)| !(min..=max).contains(&zero_point)) {
+        return Err(unsupported_type(tensor));
+    }
+    Ok(zero_point)
 }
 
 /// The value range of a quantized integer type.

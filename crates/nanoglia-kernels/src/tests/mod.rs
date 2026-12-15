@@ -131,6 +131,14 @@ pub(crate) fn select(op: &OpDesc<'_, '_>) -> Option<&'static dyn Kernel> {
     BACKEND.select(op)
 }
 
+#[track_caller]
+fn assert_zero_point_refused(kernel: &dyn Kernel, op: &OpDesc<'_, '_>, tensor: u32) {
+    let expected = Error::unsupported(Detail::UnsupportedType { tensor });
+    assert!(select(op).is_none());
+    assert_eq!(kernel.plan(op).unwrap_err(), expected);
+    assert_eq!(kernel.prepare(op, &mut []).unwrap_err(), expected);
+}
+
 /// Runs `op`: constant inputs come from their tensors, the others from `activations` in order.
 /// Returns the outputs.
 pub(crate) fn run(op: &OpDesc<'_, '_>, activations: &[&[u8]]) -> Result<Vec<&'static mut [u8]>> {
