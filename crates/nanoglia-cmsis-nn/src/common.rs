@@ -41,7 +41,9 @@ pub(crate) fn int16_built(int16: bool) -> Option<()> {
 pub(crate) fn type_range(dtype: DataType) -> Option<(i32, i32)> {
     match dtype {
         DataType::I8 => Some((i8::MIN as i32, i8::MAX as i32)),
-        DataType::I16 => Some((i16::MIN as i32, i16::MAX as i32)),
+        // Without the `int16` feature, no caller passes int16: each analysis refuses an int16
+        // operator first. The constant lets the compiler remove the int16 range from such a build.
+        DataType::I16 if crate::INT16 => Some((i16::MIN as i32, i16::MAX as i32)),
         _ => None,
     }
 }
