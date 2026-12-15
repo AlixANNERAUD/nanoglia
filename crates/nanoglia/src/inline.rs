@@ -123,20 +123,25 @@ impl<'m> Scope<'m> {
     /// tensor id; `None` for `-1`. The input or output of a decomposition is described as the
     /// tensor of the composite operator that it stands for.
     pub(crate) fn tensor(&self, raw: i32) -> Result<Option<TensorDesc<'m>>> {
+        self.tensor_inner(raw, false)
+    }
+
+    /// As [`Self::tensor`], refusing variable tensors with [`Detail::UnsupportedStructure`].
+    pub(crate) fn input_tensor(&self, raw: i32) -> Result<Option<TensorDesc<'m>>> {
+        self.tensor_inner(raw, true)
+    }
+
+    fn tensor_inner(&self, raw: i32, reject_variable: bool) -> Result<Option<TensorDesc<'m>>> {
         let Some((level, t)) = self.owner(raw)? else {
             return Ok(None);
         };
         let base = self.frames.get(level).ok_or_else(unsupported)?.base;
-        let id = base + t as u32;
-        tensor_with_id(&self.subgraph_at(level)?, t, id).map(Some)
-    }
-
-    /// Whether tensor `raw` of the subgraph is a variable.
-    pub(crate) fn is_variable(&self, raw: i32) -> Result<bool> {
-        match self.owner(raw)? {
-            Some((level, t)) => self.subgraph_at(level)?.tensor_is_variable(t),
-            None => Ok(false),
+        let subgraph = self.subgraph_at(level)?;
+        if reject_variable && subgraph.tensor_is_variable(t)? {
+            return Err(unsupported());
         }
+        let id = base + t as u32;
+        tensor_with_id(&subgraph, t, id).map(Some)
     }
 
     /// The options of the innermost composite operator the operator was inlined from, `None`

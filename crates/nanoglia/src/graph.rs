@@ -549,15 +549,11 @@ impl<'m, A: Allocator> Graph<'m, A> {
             kernel.prepare(&desc, region)?;
 
             let (inputs, outputs) = (desc.inputs.len(), desc.outputs.len());
-            let ids = (&descs.input_ids[..inputs], &descs.output_ids[..outputs]);
             // Every location was written by the walk above.
-            let in_place = grant_in_place(plan, ids, sections.locations.get(memory))?;
+            let in_place = grant_in_place(plan, &desc, sections.locations.get(memory))?;
             let io_slots = sections.io.uninit(memory);
             let io_start = io_next;
-            let ids = descs.input_ids[..inputs]
-                .iter()
-                .chain(&descs.output_ids[..outputs]);
-            for &id in ids {
+            for id in input_ids(&desc).chain(output_ids(&desc)) {
                 io_slots
                     .get_mut(io_next)
                     .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?
@@ -2070,23 +2066,20 @@ fn merge_in_place(
         };
         let mut descs = OpDescs::new();
         let desc = describe(scope, op, index, fused, &mut descs)?;
-        let (inputs, outputs) = (desc.inputs.len(), desc.outputs.len());
         let plan = select(registry, target, &desc)?.kernel.plan(&desc)?;
         let Some(pair) = plan.in_place else {
             return Ok(());
         };
-        let inputs = &descs.input_ids[..inputs];
-        let outputs = &descs.output_ids[..outputs];
-        let (Some(&t), Some(&u), Some(Some(input))) = (
-            inputs.get(pair.input),
-            outputs.get(pair.output),
-            descs.inputs.get(pair.input),
-        ) else {
+        let Some(Some(input)) = desc.inputs.get(pair.input) else {
             return Ok(());
         };
         if input.is_constant() {
             return Ok(());
         }
+        let Some(output) = desc.outputs.get(pair.output) else {
+            return Ok(());
+        };
+        let (t, u) = (input.index as i32, output.index as i32);
         // Both tensors are present: the input is not omitted, and an output never is.
         let r = root(intervals, t)?.ok_or_else(malformed)?;
         let u = tensor_index(u, intervals.len())?.ok_or_else(malformed)?;
@@ -2097,7 +2090,7 @@ fn merge_in_place(
         let last_reader = root_iv.first != u32::MAX && root_iv.last == index as u32;
         let same_size = root_iv.size == u_iv.size && u_iv.size > 0;
         let mut alone = true;
-        for (i, &raw) in inputs.iter().enumerate() {
+        for (i, raw) in input_ids(&desc).enumerate() {
             alone &= i == pair.input || root(intervals, raw)? != Some(r);
         }
         let allowed = refused.get(r) != Some(&REFUSED);
@@ -2126,16 +2119,15 @@ fn root_of(intervals: &[Interval], t: usize) -> Result<usize> {
     })
 }
 
-/// The in-place pair that an operator runs with, from its `plan` and the tensor ids of its inputs
-/// and outputs (`-1` for an omitted input): the pair it declares, if the planner merged it, that
-/// is, if its input and output have the same range of the arena.
+/// The in-place pair that the operator `desc` runs with, from its `plan`: the pair it declares, if
+/// the planner merged it, that is, if its input and output have the same range of the arena.
 ///
 /// Fails if another output shares memory with an output or an input of the operator. Two tensors
 /// alive at the same operator share memory only if the planner merged them, so this happens only
 /// if the backend planned differently while planning the memory.
 fn grant_in_place(
     plan: KernelPlan,
-    (inputs, outputs): (&[i32], &[i32]),
+    desc: &OpDesc<'_, '_>,
     locations: &[Location],
 ) -> Result<Option<InPlace>> {
     let range = |raw: i32| match tensor_index(raw, locations.len()) {
@@ -2149,23 +2141,22 @@ fn grant_in_place(
         _ => None,
     };
     let granted = plan.in_place.filter(|pair| {
-        let input = inputs.get(pair.input).and_then(|&raw| range(raw));
-        input.is_some() && input == outputs.get(pair.output).and_then(|&raw| range(raw))
+        let input = input_ids(desc).nth(pair.input).and_then(range);
+        input.is_some() && input == output_ids(desc).nth(pair.output).and_then(range)
     });
-    for (o, &output) in outputs.iter().enumerate() {
+    for (o, output) in output_ids(desc).enumerate() {
         let Some((start, end)) = range(output) else {
             continue;
         };
-        let inputs = inputs.iter().enumerate();
-        let other_inputs = inputs.filter(|&(i, _)| {
+        let other_inputs = input_ids(desc).enumerate().filter(|&(i, _)| {
             granted
                 != Some(InPlace {
                     input: i,
                     output: o,
                 })
         });
-        let other_outputs = outputs.iter().enumerate().filter(|&(j, _)| j != o);
-        for (_, &raw) in other_inputs.chain(other_outputs) {
+        let other_outputs = output_ids(desc).enumerate().filter(|&(j, _)| j != o);
+        for (_, raw) in other_inputs.chain(other_outputs) {
             if range(raw).is_some_and(|(s, e)| s < end && start < e) {
                 return Err(Error::new(ErrorCode::Unknown, Detail::None));
             }
@@ -2174,13 +2165,10 @@ fn grant_in_place(
     Ok(granted)
 }
 
-/// The operator descriptions of one operator, built on the stack, and the tensor ids of its
-/// inputs (`-1` for an omitted optional input) and outputs.
+/// The tensor descriptions of one operator, built on the stack.
 struct OpDescs<'m> {
     inputs: [Option<TensorDesc<'m>>; MAX_OP_INPUTS],
     outputs: [TensorDesc<'m>; MAX_OP_OUTPUTS],
-    input_ids: [i32; MAX_OP_INPUTS],
-    output_ids: [i32; MAX_OP_OUTPUTS],
 }
 
 impl OpDescs<'_> {
@@ -2188,15 +2176,26 @@ impl OpDescs<'_> {
         Self {
             inputs: [None; MAX_OP_INPUTS],
             outputs: [NO_TENSOR; MAX_OP_OUTPUTS],
-            input_ids: [-1; MAX_OP_INPUTS],
-            output_ids: [-1; MAX_OP_OUTPUTS],
         }
     }
 }
 
+/// The tensor ids of the inputs of the operator `desc`, `-1` for an omitted optional input.
+/// [`describe`] sets the index of each tensor description to the tensor id.
+fn input_ids<'d>(desc: &'d OpDesc<'_, '_>) -> impl Iterator<Item = i32> + 'd {
+    let inputs = desc.inputs.iter();
+    inputs.map(|input| input.as_ref().map_or(-1, |tensor| tensor.index as i32))
+}
+
+/// The tensor ids of the outputs of the operator `desc`.
+fn output_ids<'d>(desc: &'d OpDesc<'_, '_>) -> impl Iterator<Item = i32> + 'd {
+    desc.outputs.iter().map(|tensor| tensor.index as i32)
+}
+
 /// Builds in `descs` the description of operator `op` of the subgraph of `scope`, at `index` in
-/// the inlined graph. With `fused`, the operator is a composite operator that runs as this fused
-/// operation: its options are [`OpOptions::FusedComposite`].
+/// the inlined graph. The index of each tensor description is the tensor id. With `fused`, the
+/// operator is a composite operator that runs as this fused operation: its options are
+/// [`OpOptions::FusedComposite`].
 fn describe<'m, 'd>(
     scope: &Scope<'m>,
     op: usize,
@@ -2208,18 +2207,17 @@ fn describe<'m, 'd>(
     if operator.inputs.len() > MAX_OP_INPUTS || operator.outputs.len() > MAX_OP_OUTPUTS {
         return Err(Error::unsupported(Detail::UnsupportedStructure));
     }
-    let inputs = descs.inputs.iter_mut().zip(descs.input_ids.iter_mut());
-    for ((slot, id), raw) in inputs.zip(operator.inputs.iter()) {
-        if scope.is_variable(raw)? {
-            return Err(Error::unsupported(Detail::UnsupportedStructure));
-        }
-        *slot = scope.tensor(raw)?;
-        *id = slot.map_or(-1, |desc| desc.index as i32);
+    // The number of entries written: the description holds these entries only.
+    let (mut inputs, mut outputs) = (0usize, 0usize);
+    for raw in operator.inputs.iter() {
+        let tensor = scope.input_tensor(raw)?;
+        *descs.inputs.get_mut(inputs).ok_or_else(malformed)? = tensor;
+        inputs += 1;
     }
-    let outputs = descs.outputs.iter_mut().zip(descs.output_ids.iter_mut());
-    for ((slot, id), raw) in outputs.zip(operator.outputs.iter()) {
-        *slot = scope.tensor(raw)?.ok_or_else(malformed)?;
-        *id = slot.index as i32;
+    for raw in operator.outputs.iter() {
+        let tensor = scope.tensor(raw)?.ok_or_else(malformed)?;
+        *descs.outputs.get_mut(outputs).ok_or_else(malformed)? = tensor;
+        outputs += 1;
     }
     let options = match (fused, operator.options) {
         (None, options) => options,
@@ -2232,8 +2230,8 @@ fn describe<'m, 'd>(
         index: u32::try_from(index).map_err(|_| Error::unsupported(Detail::None))?,
         code: operator.code,
         options,
-        inputs: &descs.inputs[..operator.inputs.len()],
-        outputs: &descs.outputs[..operator.outputs.len()],
+        inputs: descs.inputs.get(..inputs).ok_or_else(malformed)?,
+        outputs: descs.outputs.get(..outputs).ok_or_else(malformed)?,
     })
 }
 
