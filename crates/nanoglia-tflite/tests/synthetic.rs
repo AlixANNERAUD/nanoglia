@@ -843,6 +843,49 @@ fn unsupported_tensors() {
 }
 
 #[test]
+fn sparsity_tables_are_verified_but_their_tensors_are_unsupported() {
+    // `DimensionMetadata`: `array_segments_type` is field 2 and `array_indices_type` field 4,
+    // each followed by the table of its value, which holds a single `values` vector. The types
+    // are 1 (`Int32Vector`), 2 (`Uint16Vector`), 3 (`Uint8Vector`) and 9 (a member nanoglia does
+    // not know, whose table is not read).
+    let dimension = |segments: u8, indices: u8| {
+        vec![
+            (0, Field::I8(1)),
+            (1, Field::I32(4)),
+            (2, Field::U8(segments)),
+            (3, table(vec![(0, ints(&[0, 2]))])),
+            (4, Field::U8(indices)),
+            (5, table(vec![(0, ints(&[1, 3]))])),
+        ]
+    };
+    for (segments, indices) in [(1, 1), (2, 3), (3, 2), (9, 9), (0, 0)] {
+        let mut spec = Spec::default();
+        spec.tensors[2].push((
+            id::tensor::SPARSITY,
+            table(vec![
+                (0, ints(&[0])),
+                (1, ints(&[0])),
+                (2, tables(vec![dimension(segments, indices)])),
+            ]),
+        ));
+        let bytes = spec.bytes();
+        let model = Model::parse(&bytes).unwrap();
+        let err = model.subgraph(0).unwrap().tensor(2).unwrap_err();
+        assert_eq!(err.code, ErrorCode::UnsupportedOperation);
+        assert_eq!(err.detail, Detail::UnsupportedType { tensor: 2 });
+    }
+}
+
+#[test]
+fn a_model_is_printed_without_its_bytes() {
+    let bytes = Spec::default().bytes();
+    let model = Model::parse(&bytes).unwrap();
+    let text = format!("{model:?}");
+    assert!(text.starts_with("Model {"), "{text}");
+    assert!(text.contains("subgraphs: 1"), "{text}");
+}
+
+#[test]
 fn variable_tensors() {
     let mut spec = Spec::default();
     spec.tensors[2].push((id::tensor::IS_VARIABLE, Field::U8(1)));

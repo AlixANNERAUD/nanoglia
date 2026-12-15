@@ -250,10 +250,7 @@ impl Verifier {
         tensor_count: usize,
     ) -> FbResult<()> {
         let opcode_index: u32 = op.scalar(operator::OPCODE_INDEX, 0)?;
-        let code = counts
-            .opcodes
-            .get(opcode_index as usize)
-            .map_err(|_| Malformed(op.pos()))?;
+        let code = counts.opcodes.get_or(opcode_index as usize, op.pos())?;
         self.indices(op.slice(operator::INPUTS)?, tensor_count, true, op.pos())?;
         self.indices(op.slice(operator::OUTPUTS)?, tensor_count, false, op.pos())?;
 

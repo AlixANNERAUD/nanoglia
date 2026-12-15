@@ -113,6 +113,16 @@ impl TableSpan {
         }
         Table::at(buf, follow(buf, self.start + index * 4)?)
     }
+
+    /// The table at `index` inside `buf`; every failure is a malformed model at `pos`.
+    pub(crate) fn get_or<'m>(
+        &self,
+        buf: &'m [u8],
+        index: usize,
+        pos: usize,
+    ) -> FbResult<Table<'m>> {
+        self.get(buf, index).map_err(|_| Malformed(pos))
+    }
 }
 
 /// A vector of tables (a vector of offsets to tables).
@@ -144,6 +154,11 @@ impl<'m> Tables<'m> {
     /// The table at `index`.
     pub(crate) fn get(&self, index: usize) -> FbResult<Table<'m>> {
         self.span.get(self.buf, index)
+    }
+
+    /// The table at `index`; every failure is a malformed model at `pos`.
+    pub(crate) fn get_or(&self, index: usize, pos: usize) -> FbResult<Table<'m>> {
+        self.span.get_or(self.buf, index, pos)
     }
 }
 

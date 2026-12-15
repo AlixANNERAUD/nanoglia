@@ -192,9 +192,7 @@ fn buffer_data<'m>(bytes: &'m [u8], buffers: &TableSpan, index: u32) -> FbResult
     if index == 0 {
         return Ok(None);
     }
-    let table = buffers
-        .get(bytes, index as usize)
-        .map_err(|_| Malformed(0))?;
+    let table = buffers.get_or(bytes, index as usize, 0)?;
     let offset: u64 = table.scalar(buffer::OFFSET, 0)?;
     let data = if offset > 1 {
         // Data stored after the flatbuffer, at an offset from the start of the file.
@@ -445,8 +443,7 @@ impl<'m> SubGraph<'m> {
         let opcode_index: u32 = op.scalar(operator::OPCODE_INDEX, 0)?;
         let code_table = self
             .opcodes
-            .get(self.bytes, opcode_index as usize)
-            .map_err(|_| Malformed(op.pos()))?;
+            .get_or(self.bytes, opcode_index as usize, op.pos())?;
         Ok(OperatorHeader {
             code: op_code(&code_table)?,
             version: code_table.scalar(operator_code::VERSION, 1)?,

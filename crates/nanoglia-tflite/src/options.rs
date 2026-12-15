@@ -385,10 +385,9 @@ pub(crate) fn decode<'m>(
 /// operator or holds a negative subgraph index. The verifier rejects these models first.
 fn decode_2<'m>(expected: u8, operator: &Table<'m>) -> FbResult<OpOptions<'m>> {
     let (actual, table) = operator.union(operator::BUILTIN_OPTIONS_2_TYPE)?;
-    let table = match table {
-        Some(table) if actual == expected => table,
-        _ => return Err(Malformed(operator.pos())),
-    };
+    let table = table
+        .filter(|_| actual == expected)
+        .ok_or(Malformed(operator.pos()))?;
     let index: i32 = table.scalar(stablehlo_composite::DECOMPOSITION_SUBGRAPH_INDEX, 0)?;
     Ok(OpOptions::Composite(CompositeOptions::new(
         table.str(stablehlo_composite::NAME)?.unwrap_or(""),
