@@ -110,6 +110,8 @@ let mut ctx = graph.init_execution_context_in(&arena)?;
 
 The [first-inference tutorial](documentation/tutorials/first-inference.md) walks through both,
 and [`examples/nano33ble`](examples/nano33ble) is a complete firmware for the Arduino Nano 33 BLE.
+[`examples/nano33ble-language-model`](examples/nano33ble-language-model) runs a small language model
+on the same board behind its USB serial port (not yet run on a board).
 
 ## C and C++
 

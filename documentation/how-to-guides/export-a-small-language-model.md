@@ -206,8 +206,11 @@ with zeros in its states: create a new context to start a new text.
 
 The tokenizer is not part of the model: the application turns text into
 token numbers and back. For stories260K, the tokenizer is
-`tok512.model` (SentencePiece) next to the checkpoint, and token 1
-starts a text.
+`tok512.model` (SentencePiece) next to the checkpoint, or `tok512.bin`,
+the same vocabulary in the format of llama2.c, and token 1 starts a
+text. The library of
+[`examples/nano33ble-language-model`](../../examples/nano33ble-language-model)
+has a `no_std` port of llama2.c's encoder and decoder for `tok512.bin`.
 
 This is the loop of `crates/nanoglia/tests/language_model.rs`, shortened.
 It builds the `StatePair`s from the names of the inputs. It loads with
@@ -419,7 +422,10 @@ converter writes weights from -127 to 127.
   copy them.
 - **Host only.** No board has run a language model (issue #2). On a
   microcontroller, float32 arithmetic is slow without a floating-point
-  unit.
+  unit. [`examples/nano33ble-language-model`](../../examples/nano33ble-language-model)
+  is a firmware for the Arduino Nano 33 BLE that embeds an export of this
+  recipe and its vocabulary, and talks to the user over the USB serial
+  port; no board has run it yet.
 
 ## See also
 
