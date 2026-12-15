@@ -361,6 +361,9 @@ fn walk_dyn<'m>(
 ///
 /// `inlined` is what the instances before it used of the budget, `tensors` the number of tensor
 /// ids before it.
+// Not inlined: a firmware is smaller when this function stays out of `walk_dyn` (measured for
+// `thumbv7em-none-eabihf` with `opt-level = "s"`).
+#[inline(never)]
 fn enter<'m>(
     scope: &Scope<'m>,
     subgraph: &SubGraph<'m>,

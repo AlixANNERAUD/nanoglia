@@ -2195,6 +2195,9 @@ fn output_ids<'d>(desc: &'d OpDesc<'_, '_>) -> impl Iterator<Item = i32> + 'd {
 /// in the inlined graph. The index of each tensor description is the tensor id. With `fused`,
 /// the operator is a composite operator that runs as this fused operation: its options are
 /// [`OpOptions::FusedComposite`].
+// Not inlined: a firmware is smaller when this function stays out of `walk_planned_ops`
+// (measured for `thumbv7em-none-eabihf` with `opt-level = "s"`).
+#[inline(never)]
 fn describe<'m, 'd>(
     scope: &Scope<'m>,
     op: usize,
