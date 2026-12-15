@@ -1,11 +1,14 @@
-//! Host tests: the tokenizer on a small vocabulary in the layout of llama2.c, and on the
-//! vocabulary of stories260K, `testdata/language-model/tok512.bin`.
+//! Host tests: the tokenizer on a small vocabulary in the layout of llama2.c and on the vocabulary
+//! of stories260K (`testdata/language-model/tok512.bin`), and the generation on the random model
+//! of `testdata/language-model` against the tokens LiteRT chose (`greedy.json`).
 
 extern crate std;
 
+use crate::decoder::find_states;
 use crate::text::NUMBER_BYTES;
 use crate::tokenizer::{self, BEGIN, BYTES, VocabularyError};
 use crate::*;
+use nanoglia::{Arena, Encoding, Graph, Target};
 use std::vec;
 use std::vec::Vec;
 
@@ -226,4 +229,240 @@ fn token_numbers_are_decimal_words() {
     assert_eq!(numbers.decode(BEGIN, 52, &mut buffer), b" 52");
     assert_eq!(numbers.decode(BEGIN, 0, &mut buffer), b" 0");
     assert_eq!(numbers.decode(BEGIN, u32::MAX, &mut buffer), b" 4294967295");
+}
+
+/// The model bytes, aligned for their constant buffers.
+#[repr(C, align(16))]
+struct Aligned<T: ?Sized>(T);
+
+static MODEL: &Aligned<[u8]> = &Aligned(*include_bytes!(
+    "../../../../testdata/language-model/model.tflite"
+));
+
+/// The numbers of the array `key` of `greedy.json`, or the number `key`.
+fn greedy(key: &str) -> Vec<u32> {
+    let text = include_str!("../../../../testdata/language-model/greedy.json");
+    let start = text.find(&std::format!("\"{key}\":")).unwrap() + key.len() + 3;
+    let rest = text[start..].trim_start();
+    let values = match rest.strip_prefix('[') {
+        Some(array) => &array[..array.find(']').unwrap()],
+        None => &rest[..rest.find([',', '}']).unwrap()],
+    };
+    let values = values.split(',').map(str::trim);
+    values
+        .filter(|v| !v.is_empty())
+        .map(|v| v.parse().unwrap())
+        .collect()
+}
+
+/// Collects the tokens and the tokens before them, with a clock that ticks once per reading.
+#[derive(Default)]
+struct Collector {
+    ticks: u32,
+    steps: usize,
+    previous: Vec<u32>,
+    tokens: Vec<u32>,
+}
+
+impl Listener for Collector {
+    fn now(&mut self) -> u32 {
+        self.ticks += 1;
+        self.ticks
+    }
+
+    fn stepped(&mut self) {
+        self.steps += 1;
+    }
+
+    fn token(&mut self, previous: u32, token: u32) {
+        self.previous.push(previous);
+        self.tokens.push(token);
+    }
+}
+
+/// Generates after each prompt with one decoder over `memory`, and returns the tokens and the
+/// report of each.
+fn run(memory: &mut [u8], prompts: &[&[u32]], limit: usize) -> Vec<(Vec<u32>, Report)> {
+    let available = memory.len();
+    let arena = Arena::new(memory);
+    let loaded = load(&MODEL.0, &arena, available).unwrap();
+    let mut decoder = Decoder::new(&loaded.graph, &arena).unwrap();
+    assert_eq!(decoder.cache_length(), 32);
+    assert_eq!(decoder.vocabulary(), 128);
+    prompts
+        .iter()
+        .map(|prompt| {
+            let mut collector = Collector::default();
+            let report = generate(&mut decoder, prompt, limit, &mut collector).unwrap();
+            // The listener receives the token before each one, and each step.
+            let tokens = collector.tokens;
+            let mut expected = vec![*prompt.last().unwrap()];
+            expected.extend(&tokens[..tokens.len().saturating_sub(1)]);
+            assert_eq!(collector.previous, expected);
+            assert_eq!(collector.steps, report.steps);
+            (tokens, report)
+        })
+        .collect()
+}
+
+#[test]
+fn greedy_generation_gives_the_tokens_of_litert() {
+    let expected = greedy("tokens");
+    assert_eq!(greedy("first_token"), [BEGIN]);
+    assert_eq!(expected.len(), 16);
+    let mut memory = vec![0; 64 * 1024];
+    let results = run(&mut memory, &[&[BEGIN]], 16);
+    let (tokens, report) = &results[0];
+    assert_eq!(*tokens, expected);
+    assert_eq!(
+        *report,
+        Report {
+            prompt: 1,
+            generated: 16,
+            steps: 16,
+            time: 16,
+            stop: Stop::Limit,
+        }
+    );
+}
+
+#[test]
+fn the_prompt_is_fed_token_by_token_and_a_text_does_not_depend_on_the_text_before() {
+    let expected = greedy("tokens");
+    let prompt = [BEGIN, expected[0], expected[1], expected[2]];
+    let mut memory = vec![0; 64 * 1024];
+    let results = run(&mut memory, &[&prompt, &[BEGIN, 7, 9], &prompt], 13);
+    for (tokens, report) in [&results[0], &results[2]] {
+        assert_eq!(*tokens, expected[3..]);
+        assert_eq!((report.prompt, report.generated, report.steps), (4, 13, 16));
+    }
+}
+
+#[test]
+fn generation_stops_at_the_end_of_the_caches() {
+    let mut memory = vec![0; 64 * 1024];
+    let results = run(&mut memory, &[&[BEGIN; 30]], usize::MAX);
+    let (tokens, report) = &results[0];
+    // The prompt fills 30 positions: the step of its last token and the steps of the 2
+    // positions left each give a token.
+    assert_eq!(tokens.len(), 3);
+    assert_eq!(
+        *report,
+        Report {
+            prompt: 30,
+            generated: 3,
+            steps: 32,
+            time: 32,
+            stop: Stop::CacheFull,
+        }
+    );
+}
+
+#[test]
+fn generation_stops_at_the_end_of_the_text_without_giving_the_end_token() {
+    let mut memory = vec![0; 64 * 1024];
+    // After this prompt, the random model ends the text after 6 tokens.
+    let results = run(&mut memory, &[&[BEGIN, 0, 63]], usize::MAX);
+    let (tokens, report) = &results[0];
+    assert_eq!(tokens.len(), 6);
+    assert!(!tokens.contains(&BEGIN) && !tokens.contains(&tokenizer::END));
+    assert_eq!(
+        *report,
+        Report {
+            prompt: 3,
+            generated: 6,
+            steps: 9,
+            time: 9,
+            stop: Stop::EndOfText,
+        }
+    );
+}
+
+#[test]
+fn prompts_that_do_not_fit_are_refused() {
+    let mut memory = vec![0; 64 * 1024];
+    let available = memory.len();
+    let arena = Arena::new(&mut memory);
+    let loaded = load(&MODEL.0, &arena, available).unwrap();
+    let mut decoder = Decoder::new(&loaded.graph, &arena).unwrap();
+    let cases = [
+        (&[][..], GenerationError::EmptyPrompt),
+        (&[BEGIN; 33], GenerationError::PromptTooLong),
+    ];
+    for (prompt, error) in cases {
+        let result = generate(&mut decoder, prompt, 1, &mut Collector::default());
+        assert_eq!(result, Err(error));
+    }
+}
+
+#[test]
+fn models_and_graphs_without_caches_as_states_are_refused() {
+    let mut memory = vec![0; 64 * 1024];
+    let arena = Arena::new(&mut memory);
+    let add = Aligned(*include_bytes!(
+        "../../../../testdata/ops/add_f32/model.tflite"
+    ));
+    assert!(matches!(
+        find_states(&add.0, &arena),
+        Err(SetupError::NoCaches)
+    ));
+    let graph = Graph::load_in(&[&MODEL.0], Encoding::Autodetect, Target::Auto, &arena).unwrap();
+    assert!(matches!(
+        Decoder::new(&graph, &arena),
+        Err(SetupError::NoStates)
+    ));
+}
+
+#[test]
+fn loading_holds_the_caches_as_states_and_checks_the_memory_first() {
+    let mut memory = vec![0; 64 * 1024];
+    let arena = Arena::new(&mut memory);
+    let states = find_states(&MODEL.0, &arena).unwrap();
+    assert_eq!(states.as_slice().len(), 4);
+    // The probe load frees its memory.
+    assert_eq!(arena.used(), 0);
+    let loaded = load(&MODEL.0, &arena, 64 * 1024).unwrap();
+    assert_eq!(loaded.graph.states().count(), 4);
+    assert!(loaded.graph.states().all(|state| state.in_place));
+    // Four caches of 32 positions, 2 heads of 8 float32 values.
+    assert_eq!(loaded.state_bytes, 4 * 32 * 2 * 8 * 4);
+    let needed = loaded.requirements.arena_bytes(1);
+    drop(loaded);
+
+    let mut small = vec![0; needed - 1];
+    let available = small.len();
+    let arena = Arena::new(&mut small);
+    match load(&MODEL.0, &arena, available) {
+        Err(SetupError::Memory {
+            needed: reported,
+            available: reported_available,
+        }) => assert_eq!((reported, reported_available), (needed, available)),
+        Err(error) => panic!("{error:?}"),
+        Ok(_) => panic!("loaded in {available} bytes"),
+    }
+    let mut exact = vec![0; needed];
+    let arena = Arena::new(&mut exact);
+    let loaded = load(&MODEL.0, &arena, needed).unwrap();
+    Decoder::new(&loaded.graph, &arena).unwrap();
+}
+
+#[test]
+fn a_new_text_starts_with_empty_caches() {
+    let mut memory = vec![0; 64 * 1024];
+    let available = memory.len();
+    let arena = Arena::new(&mut memory);
+    let loaded = load(&MODEL.0, &arena, available).unwrap();
+    let mut decoder = Decoder::new(&loaded.graph, &arena).unwrap();
+    let caches = |decoder: &Decoder<_, _>| -> Vec<u8> {
+        let context = decoder.context();
+        let states: Vec<_> = context.graph().states().collect();
+        let bytes = states
+            .iter()
+            .map(|state| context.output(state.output).unwrap().bytes());
+        bytes.flatten().copied().collect()
+    };
+    generate(&mut decoder, &[BEGIN, 5], 3, &mut Collector::default()).unwrap();
+    assert!(caches(&decoder).iter().any(|&byte| byte != 0));
+    decoder.reset().unwrap();
+    assert!(caches(&decoder).iter().all(|&byte| byte == 0));
 }

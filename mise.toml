@@ -405,7 +405,7 @@ run = [
 ]
 
 [tasks.example-nano33ble-language-model]
-description = "Test on the host the library of the language model firmware for the Arduino Nano 33 BLE (examples/nano33ble-language-model)"
+description = "Test on the host the library of the language model firmware for the Arduino Nano 33 BLE (examples/nano33ble-language-model): the greedy tokens of testdata/language-model must be those of LiteRT"
 # Its own workspace.
 dir = "{{config_root}}/examples/nano33ble-language-model"
 env.RUSTFLAGS = "-D warnings"

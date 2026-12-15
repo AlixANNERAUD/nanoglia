@@ -1,10 +1,38 @@
 [package]
 name = "nanoglia-example-language-model"
-description = "The tokenizer of the language model firmware of the Arduino Nano 33 BLE: no_std, tested on the host."
+description = "The tokenizer, the decoder and the greedy generation of the language model firmware of the Arduino Nano 33 BLE, on top of nanoglia: no_std, tested on the host."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 license.workspace = true
+
+[dependencies]
+# The kernels of the operators of the decode export of tools/llm-export (`nanoglia check` lists
+# them), float32 only: the weights are int8, the activations float32. `op-stablehlo-composite`
+# with `float` fuses each attention composite into one kernel; the RMS normalizations are
+# composites too, which loading replaces by their MUL, MEAN, ADD and RSQRT. Every kernel is in the
+# Rust backend: no C code, no CMSIS-NN.
+nanoglia = { path = "../../../crates/nanoglia", default-features = false, features = [
+  "kernels",
+  "float",
+  "op-add",
+  "op-cast",
+  "op-concatenation",
+  "op-cos",
+  "op-dynamic-update-slice",
+  "op-embedding-lookup",
+  "op-fully-connected",
+  "op-logistic",
+  "op-mean",
+  "op-mul",
+  "op-pack",
+  "op-reshape",
+  "op-rsqrt",
+  "op-sin",
+  "op-slice",
+  "op-stablehlo-composite",
+  "op-sub",
+] }
 
 [lints]
 workspace = true
