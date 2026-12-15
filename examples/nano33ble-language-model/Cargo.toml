@@ -1,11 +1,14 @@
 # A small decoder-only language model on an Arduino Nano 33 BLE, behind its USB serial port. A
 # workspace of its own, outside the library workspace:
 #
-# - `language-model`: the tokenizer, the decoder and the generation loop, tested on the host.
+# - `language-model`: the tokenizer, the decoder and the generation loop, tested on the host;
+# - `firmware`: the firmware of the board, which builds for `thumbv7em-none-eabihf` only.
 
 [workspace]
 resolver = "3"
-members = ["language-model"]
+members = ["language-model", "firmware"]
+# `cargo test` and `cargo clippy` without `-p` check the library on the host.
+default-members = ["language-model"]
 
 [workspace.package]
 version = "0.0.0"

@@ -1,0 +1,4 @@
+[target.thumbv7em-none-eabihf]
+# The core of the nRF52840, as examples/nano33ble, so that times are comparable. A `RUSTFLAGS`
+# variable replaces these flags: the mise tasks add `-C target-cpu=cortex-m4` to it.
+rustflags = ["-C", "target-cpu=cortex-m4"]
