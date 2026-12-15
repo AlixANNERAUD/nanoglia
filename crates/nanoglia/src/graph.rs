@@ -533,22 +533,8 @@ impl<'m, A: Allocator> Graph<'m, A> {
         let mut persist_offset = sizing.persist_start;
         let mut io_next = 0usize;
         let mut segment = 0usize;
-        inline::walk(&opened, registry, target, |visit| {
-            let (index, scope, op, starts, fused) = match visit {
-                Visit::Instance { .. } => return Ok(()),
-                Visit::Refused { error, .. } => return Err(error),
-                Visit::Operator {
-                    index,
-                    scope,
-                    op,
-                    segment,
-                    fused,
-                } => (index, scope, op, segment, fused),
-            };
-            let mut descs = OpDescs::new();
-            let desc = describe(scope, op, index, fused, &mut descs)?;
-            let kernel = select(registry, target, &desc)?.kernel;
-            let plan = kernel.plan(&desc)?;
+        walk_planned_ops(&opened, registry, target, |planned| {
+            let plan = planned.plan;
             if plan.scratch > sizing.scratch_size {
                 // The backend selected or planned differently in the first pass.
                 return Err(Error::new(ErrorCode::Unknown, Detail::None));
@@ -563,40 +549,40 @@ impl<'m, A: Allocator> Graph<'m, A> {
                 .filter(|&end| persist_end.is_some_and(|limit| end <= limit))
                 .and_then(|end| memory.get_mut(persist_offset..end))
                 .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?;
-            kernel.prepare(&desc, region)?;
+            planned.selected.kernel.prepare(planned.desc, region)?;
 
-            let (inputs, outputs) = (desc.inputs.len(), desc.outputs.len());
+            let desc = planned.desc;
             // Every location was written by the walk above.
-            let in_place = grant_in_place(plan, &desc, sections.locations.get(memory))?;
+            let in_place = grant_in_place(plan, desc, sections.locations.get(memory))?;
             let io_slots = sections.io.uninit(memory);
             let io_start = io_next;
-            for id in input_ids(&desc).chain(output_ids(&desc)) {
+            for id in input_ids(desc).chain(output_ids(desc)) {
                 io_slots
                     .get_mut(io_next)
                     .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?
                     .write(id);
                 io_next += 1;
             }
-            sections.ops.uninit(memory)[index].write(OpEntry {
-                kernel,
+            sections.ops.uninit(memory)[planned.index].write(OpEntry {
+                kernel: planned.selected.kernel,
                 persist_offset: persist_offset as u32,
                 persist_len: persist_len as u32,
                 io_start: io_start as u32,
-                inputs: inputs as u8,
-                outputs: outputs as u8,
+                inputs: desc.inputs.len() as u8,
+                outputs: desc.outputs.len() as u8,
                 in_place_input: in_place.map_or(NO_SLOT, |pair| pair.input as u8),
                 in_place_output: in_place.map_or(NO_SLOT, |pair| pair.output as u8),
             });
             // A graph without composite operator has no table of segments.
             let segments = sections.segments.uninit(memory);
-            if starts && !segments.is_empty() {
+            if planned.segment && !segments.is_empty() {
                 segments
                     .get_mut(segment)
                     .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?
                     .write(Segment {
-                        start: index as u32,
-                        op: op as u32,
-                        subgraph: scope.subgraph_index()? as u32,
+                        start: planned.index as u32,
+                        op: planned.op as u32,
+                        subgraph: planned.subgraph as u32,
                     });
                 segment += 1;
             }
@@ -1647,28 +1633,16 @@ impl Sizing<'_> {
         let mut scratch_size = 0usize;
         let mut io_total = 0usize;
         let mut npu_ops = 0usize;
-        let counts = inline::walk(opened, registry, target, |visit| {
-            let (index, scope, op, fused) = match visit {
-                Visit::Instance { .. } => return Ok(()),
-                Visit::Refused { error, .. } => return Err(error),
-                Visit::Operator {
-                    index,
-                    scope,
-                    op,
-                    fused,
-                    ..
-                } => (index, scope, op, fused),
-            };
-            let choice = choose(registry, target, scope, op, index, fused, None)?;
-            npu_ops += usize::from(choice.kind == BackendKind::Npu);
-            let plan = choice.plan;
+        let counts = walk_planned_ops(opened, registry, target, |planned| {
+            npu_ops += usize::from(planned.selected.kind == BackendKind::Npu);
             persist_total = persist_total
                 .checked_add(
-                    align_up(plan.persistent).ok_or_else(|| Error::out_of_memory(usize::MAX))?,
+                    align_up(planned.plan.persistent)
+                        .ok_or_else(|| Error::out_of_memory(usize::MAX))?,
                 )
                 .ok_or_else(|| Error::out_of_memory(usize::MAX))?;
-            scratch_size = scratch_size.max(plan.scratch);
-            io_total += choice.io;
+            scratch_size = scratch_size.max(planned.plan.scratch);
+            io_total += planned.desc.inputs.len() + planned.desc.outputs.len();
             Ok(())
         })?;
         if target == Target::Npu && npu_ops == 0 {
@@ -2089,24 +2063,11 @@ fn merge_in_place(
             None => Ok(None),
         }
     };
-    inline::walk(opened, registry, target, |visit| {
-        let (index, scope, op, fused) = match visit {
-            Visit::Instance { .. } => return Ok(()),
-            Visit::Refused { error, .. } => return Err(error),
-            Visit::Operator {
-                index,
-                scope,
-                op,
-                fused,
-                ..
-            } => (index, scope, op, fused),
-        };
-        let mut descs = OpDescs::new();
-        let desc = describe(scope, op, index, fused, &mut descs)?;
-        let plan = select(registry, target, &desc)?.kernel.plan(&desc)?;
-        let Some(pair) = plan.in_place else {
+    walk_planned_ops(opened, registry, target, |planned| {
+        let Some(pair) = planned.plan.in_place else {
             return Ok(());
         };
+        let desc = planned.desc;
         let Some(Some(input)) = desc.inputs.get(pair.input) else {
             return Ok(());
         };
@@ -2124,14 +2085,15 @@ fn merge_in_place(
         let u_iv = *intervals.get(u).ok_or_else(malformed)?;
         // The root of `t` ends at `k` only if `t` does: the lifetime of a root ends with that of
         // its last alias, and an alias that an operator reads is the last one.
-        let last_reader = root_iv.first != u32::MAX && root_iv.last == index as u32;
+        let index = planned.index as u32;
+        let last_reader = root_iv.first != u32::MAX && root_iv.last == index;
         let same_size = root_iv.size == u_iv.size && u_iv.size > 0;
         let mut alone = true;
-        for (i, raw) in input_ids(&desc).enumerate() {
+        for (i, raw) in input_ids(desc).enumerate() {
             alone &= i == pair.input || root(intervals, raw)? != Some(r);
         }
         let allowed = refused.get(r) != Some(&REFUSED);
-        if !(last_reader && same_size && alone && allowed && u_iv.first == index as u32) {
+        if !(last_reader && same_size && alone && allowed && u_iv.first == index) {
             return Ok(());
         }
         intervals[r].last = root_iv.last.max(u_iv.last);
@@ -2203,12 +2165,12 @@ fn grant_in_place(
 }
 
 /// The tensor descriptions of one operator, built on the stack.
-struct OpDescs<'m> {
+struct OpTensors<'m> {
     inputs: [Option<TensorDesc<'m>>; MAX_OP_INPUTS],
     outputs: [TensorDesc<'m>; MAX_OP_OUTPUTS],
 }
 
-impl OpDescs<'_> {
+impl OpTensors<'_> {
     const fn new() -> Self {
         Self {
             inputs: [None; MAX_OP_INPUTS],
@@ -2229,16 +2191,16 @@ fn output_ids<'d>(desc: &'d OpDesc<'_, '_>) -> impl Iterator<Item = i32> + 'd {
     desc.outputs.iter().map(|tensor| tensor.index as i32)
 }
 
-/// Builds in `descs` the description of operator `op` of the subgraph of `scope`, at `index` in
-/// the inlined graph. The index of each tensor description is the tensor id. With `fused`, the
-/// operator is a composite operator that runs as this fused operation: its options are
+/// Builds in `tensors` the description of operator `op` of the subgraph of `scope`, at `index`
+/// in the inlined graph. The index of each tensor description is the tensor id. With `fused`,
+/// the operator is a composite operator that runs as this fused operation: its options are
 /// [`OpOptions::FusedComposite`].
 fn describe<'m, 'd>(
     scope: &Scope<'m>,
     op: usize,
     index: usize,
     fused: Option<FusedComposite>,
-    descs: &'d mut OpDescs<'m>,
+    tensors: &'d mut OpTensors<'m>,
 ) -> Result<OpDesc<'m, 'd>> {
     let operator = scope.subgraph()?.operator(op)?;
     if operator.inputs.len() > MAX_OP_INPUTS || operator.outputs.len() > MAX_OP_OUTPUTS {
@@ -2248,12 +2210,12 @@ fn describe<'m, 'd>(
     let (mut inputs, mut outputs) = (0usize, 0usize);
     for raw in operator.inputs.iter() {
         let tensor = scope.input_tensor(raw)?;
-        *descs.inputs.get_mut(inputs).ok_or_else(malformed)? = tensor;
+        *tensors.inputs.get_mut(inputs).ok_or_else(malformed)? = tensor;
         inputs += 1;
     }
     for raw in operator.outputs.iter() {
         let tensor = scope.tensor(raw)?.ok_or_else(malformed)?;
-        *descs.outputs.get_mut(outputs).ok_or_else(malformed)? = tensor;
+        *tensors.outputs.get_mut(outputs).ok_or_else(malformed)? = tensor;
         outputs += 1;
     }
     let options = match (fused, operator.options) {
@@ -2263,12 +2225,14 @@ fn describe<'m, 'd>(
         }
         (Some(_), _) => return Err(malformed()),
     };
+    let inputs = tensors.inputs.get(..inputs).ok_or_else(malformed)?;
+    let outputs = tensors.outputs.get(..outputs).ok_or_else(malformed)?;
     Ok(OpDesc {
         index: u32::try_from(index).map_err(|_| Error::unsupported(Detail::None))?,
         code: operator.code,
         options,
-        inputs: descs.inputs.get(..inputs).ok_or_else(malformed)?,
-        outputs: descs.outputs.get(..outputs).ok_or_else(malformed)?,
+        inputs,
+        outputs,
     })
 }
 
@@ -2312,8 +2276,86 @@ pub(crate) struct Choice<'r> {
     pub backend: &'static str,
     pub kind: BackendKind,
     pub plan: KernelPlan,
-    /// Number of inputs and outputs.
-    pub io: usize,
+}
+
+/// An operator of the inlined graph with its description, its kernel and the plan of the kernel:
+/// what [`walk_planned_ops`] gives each pass of loading.
+struct PlannedOp<'m, 'd, 'r> {
+    /// Index of the operator in the inlined graph.
+    index: usize,
+    /// Index of the operator in its subgraph.
+    op: usize,
+    /// Index of its subgraph in the model.
+    subgraph: usize,
+    /// Whether the operator starts a segment (see [`Visit::Operator`]).
+    segment: bool,
+    desc: &'d OpDesc<'m, 'd>,
+    selected: Selected<'r>,
+    plan: KernelPlan,
+}
+
+/// What [`walk_planned_ops`] calls for each operator. A trait with one method, and not
+/// `dyn FnMut`: a firmware is smaller with it (measured for `thumbv7em-none-eabihf` with
+/// `opt-level = "s"`).
+trait PlannedOpVisitor<'m, 'r> {
+    fn visit(&mut self, planned: &PlannedOp<'m, '_, 'r>) -> Result<()>;
+}
+
+impl<'m, 'r, F> PlannedOpVisitor<'m, 'r> for F
+where
+    F: FnMut(&PlannedOp<'m, '_, 'r>) -> Result<()>,
+{
+    fn visit(&mut self, planned: &PlannedOp<'m, '_, 'r>) -> Result<()> {
+        self(planned)
+    }
+}
+
+/// Walks the inlined graph of `opened` ([`inline::walk`]). For each operator, describes it,
+/// selects its kernel in `registry` and plans it, then calls `f`. An error of one of these
+/// steps, or a composite operator that cannot be inlined, stops the walk and is returned.
+///
+/// The passes of loading share this function: a firmware holds these steps once.
+fn walk_planned_ops<'m, 'r>(
+    opened: &Opened<'m>,
+    registry: &Registry<'r>,
+    target: Target,
+    mut f: impl FnMut(&PlannedOp<'m, '_, 'r>) -> Result<()>,
+) -> Result<Counts> {
+    walk_planned_ops_dyn(opened, registry, target, &mut f)
+}
+
+fn walk_planned_ops_dyn<'m, 'r>(
+    opened: &Opened<'m>,
+    registry: &Registry<'r>,
+    target: Target,
+    f: &mut dyn PlannedOpVisitor<'m, 'r>,
+) -> Result<Counts> {
+    inline::walk(opened, registry, target, |visit| {
+        let (index, scope, op, segment, fused) = match visit {
+            Visit::Instance { .. } => return Ok(()),
+            Visit::Refused { error, .. } => return Err(error),
+            Visit::Operator {
+                index,
+                scope,
+                op,
+                segment,
+                fused,
+            } => (index, scope, op, segment, fused),
+        };
+        let mut tensors = OpTensors::new();
+        let desc = describe(scope, op, index, fused, &mut tensors)?;
+        let selected = select(registry, target, &desc)?;
+        let plan = selected.kernel.plan(&desc)?;
+        f.visit(&PlannedOp {
+            index,
+            op,
+            subgraph: scope.subgraph_index()?,
+            segment,
+            desc: &desc,
+            selected,
+            plan,
+        })
+    })
 }
 
 /// Describes operator `op` of the subgraph of `scope`, at `index` in the inlined graph (as the
@@ -2330,8 +2372,8 @@ pub(crate) fn choose<'r>(
     fused: Option<FusedComposite>,
     persist: Option<&mut [u8]>,
 ) -> Result<Choice<'r>> {
-    let mut descs = OpDescs::new();
-    let desc = describe(scope, op, index, fused, &mut descs)?;
+    let mut tensors = OpTensors::new();
+    let desc = describe(scope, op, index, fused, &mut tensors)?;
     let selected = select(registry, target, &desc)?;
     let plan = selected.kernel.plan(&desc)?;
     if let Some(persist) = persist {
@@ -2347,7 +2389,6 @@ pub(crate) fn choose<'r>(
         backend: selected.backend,
         kind: selected.kind,
         plan,
-        io: desc.inputs.len() + desc.outputs.len(),
     })
 }
 #[cfg(test)]
