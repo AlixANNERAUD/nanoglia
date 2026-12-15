@@ -145,6 +145,7 @@ each.
 | `compute`, `compute_with` | `InvalidArgument` / `IndexOutOfRange` | A `GATHER` index computed by the model is negative or not below the size of the gathered axis, or an `EMBEDDING_LOOKUP` index is negative or not below the number of rows of the table (as in TFLite); `index` is its position in the indices tensor. |
 | `compute`, `compute_with` | `InvalidArgument` / `None` | An int8 `RSQRT` input is below its zero point (a negative value), or an int32 `DIV` denominator is zero, as TFLite fails; nothing is written then. |
 | `compute`, `compute_with` | `InvalidArgument` / `SizeMismatch`, `Misaligned` | A kernel found buffers that do not match its prepared parameters. This does not happen with buffers laid out by `Graph`. |
+| `compute`, `compute_with` | `Unknown` / `None` | The output of a state in copy mode and its state buffer overlap or are not in the arena, so the copy that ends the inference is not possible. This does not happen with the memory plan that `Graph` makes. |
 | `compute`, `compute_with` | any | A kernel of your own failed. `compute_with` passes the error to `Observer::after`, then returns it. |
 | `compute_with`, `step_with`, `compute_async_with` | `Timeout` / `Interrupted` | The observer stopped the computation ([Run long inferences](../how-to-guides/run-long-inferences.md)). |
 | `step`, `step_with`, `compute_async*` | as `compute` | The same errors as `compute`, for the operator that ran; the inference is then abandoned. |

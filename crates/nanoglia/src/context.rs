@@ -71,6 +71,15 @@ impl<'g, 'm, A: Allocator, B: Allocator> ExecutionContext<'g, 'm, A, B> {
     }
 }
 
+/// The error of an internal inconsistency.
+// Cold and not inlined: a firmware is smaller when the inference does not build this error in
+// line (measured for `thumbv7em-none-eabihf` with `opt-level = "s"`).
+#[cold]
+#[inline(never)]
+fn inconsistent() -> Error {
+    Error::new(ErrorCode::Unknown, Detail::None)
+}
+
 impl<G: GraphHandle, B: Allocator> GraphExecutionContext<G, B> {
     /// Retains `graph` and allocates one arena from `alloc`. Inference allocates nothing.
     pub fn new_in(graph: G, alloc: B) -> Result<Self> {
@@ -237,23 +246,39 @@ impl<G: GraphHandle, B: Allocator> GraphExecutionContext<G, B> {
         for index in 0..self.graph.graph().operator_count() {
             self.run_operator(index, observer)?;
         }
-        self.copy_states();
-        Ok(())
+        self.copy_states()
     }
 
     /// Copies the output of each state in copy mode into its state buffer, at the end of a
     /// successful inference.
-    fn copy_states(&mut self) {
+    ///
+    /// Fails if the two ranges of a state overlap or are not in the arena. This does not happen
+    /// with a memory plan made by loading.
+    fn copy_states(&mut self) -> Result<()> {
         let graph = self.graph.graph();
         let arena = self.arena.as_mut_slice();
         for (output, buffer, len) in graph.state_copies() {
+            if len == 0 {
+                continue;
+            }
             // The two ranges are in the arena and do not overlap: both tensors are alive after
-            // the last operator, so the planner placed them apart.
-            let fits = |start: usize| start.checked_add(len).is_some_and(|end| end <= arena.len());
-            if fits(output) && fits(buffer) {
-                arena.copy_within(output..output + len, buffer);
+            // the last operator, so the planner placed them apart. Splitting the arena lets the
+            // copy use `memcpy` instead of linking `memmove` into every firmware.
+            let (low, high) = (output.min(buffer), output.max(buffer));
+            let ranges = arena.split_at_mut_checked(high).and_then(|(left, right)| {
+                // `left` ends where the higher range starts: it holds the lower range only if
+                // the two ranges do not overlap.
+                let low = left.get_mut(low..low.checked_add(len)?)?;
+                Some((low, right.get_mut(..len)?))
+            });
+            let (low, high) = ranges.ok_or_else(inconsistent)?;
+            if output < buffer {
+                high.copy_from_slice(low);
+            } else {
+                low.copy_from_slice(high);
             }
         }
+        Ok(())
     }
 
     /// Runs the next operator of the current inference, starting a new inference (on the current
@@ -310,7 +335,7 @@ impl<G: GraphHandle, B: Allocator> GraphExecutionContext<G, B> {
         // `next` stays `None` if the operator fails: the inference is abandoned.
         self.run_operator(index, observer)?;
         if index + 1 == count {
-            self.copy_states();
+            self.copy_states()?;
             Ok(Step::Done)
         } else {
             self.next = Some(index + 1);
