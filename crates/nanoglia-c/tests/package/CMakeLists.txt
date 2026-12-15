@@ -4,7 +4,11 @@ cmake_minimum_required(VERSION 3.21)
 # nanoglia::nanoglia, run on golden sample 0 (`mise run test-c`).
 project(nanoglia_package_test LANGUAGES C)
 
-find_package(nanoglia 0.1 REQUIRED)
+# The installed package must have the version of the crate.
+file(STRINGS "${CMAKE_CURRENT_LIST_DIR}/../../Cargo.toml" nanoglia_version
+    REGEX "^version = \"[0-9]+\\.[0-9]+\\.[0-9]+\"$" LIMIT_COUNT 1)
+string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" nanoglia_version "${nanoglia_version}")
+find_package(nanoglia ${nanoglia_version} EXACT REQUIRED)
 
 add_executable(keyword_spotting ../../examples/keyword_spotting.c)
 target_link_libraries(keyword_spotting PRIVATE nanoglia::nanoglia)
