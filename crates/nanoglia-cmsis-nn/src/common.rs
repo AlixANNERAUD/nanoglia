@@ -245,6 +245,9 @@ pub(crate) const fn nhwc(n: i32, h: i32, w: i32, c: i32) -> sys::cmsis_nn_dims {
 
 /// The number of elements described by a `cmsis_nn_dims` (all dimensions were checked positive
 /// and their product to fit an `i32` before the parameters were written).
+// Not inlined: a firmware is smaller with one copy of the three saturating products (measured
+// for `thumbv7em-none-eabihf` with `opt-level = "s"`).
+#[inline(never)]
 pub(crate) fn dims_len(d: &sys::cmsis_nn_dims) -> i32 {
     d.n.saturating_mul(d.h)
         .saturating_mul(d.w)
