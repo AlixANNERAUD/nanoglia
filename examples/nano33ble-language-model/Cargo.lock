@@ -435,7 +435,7 @@ checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 
 [[package]]
 name = "nanoglia"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "nanoglia-cmsis-nn",
  "nanoglia-core",
@@ -511,7 +511,7 @@ dependencies = [
 
 [[package]]
 name = "nanoglia-tflite"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "nanoglia-core",
 ]
