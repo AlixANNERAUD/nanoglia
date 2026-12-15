@@ -735,7 +735,7 @@ dependencies = [
 
 [[package]]
 name = "nanoglia"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "nanoglia-cmsis-nn",
  "nanoglia-core",
@@ -792,7 +792,7 @@ dependencies = [
 
 [[package]]
 name = "nanoglia-tflite"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "nanoglia-core",
 ]
