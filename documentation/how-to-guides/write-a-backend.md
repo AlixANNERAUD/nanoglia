@@ -17,9 +17,9 @@ depend on the versions released with your `nanoglia`, so that all share one
 
 ```toml
 [dependencies]
-nanoglia = "0.3"
-nanoglia-cmsis-nn = "0.2"
-nanoglia-kernels = "0.2"
+nanoglia = "0.5"
+nanoglia-cmsis-nn = "0.3"
+nanoglia-kernels = "0.3"
 ```
 
 ## 2. Write the kernel

@@ -65,7 +65,7 @@ and name the backends, the types and the operators:
 
 ```toml
 [dependencies]
-nanoglia = { version = "0.3", default-features = false, features = [
+nanoglia = { version = "0.5", default-features = false, features = [
   "cmsis-nn",
   "kernels",
   "op-average-pool-2d",
