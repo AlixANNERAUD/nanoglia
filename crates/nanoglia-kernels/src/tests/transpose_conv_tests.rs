@@ -95,6 +95,23 @@ fn transpose_conv_int8_matches_float() {
 }
 
 #[test]
+fn transpose_conv_refuses_out_of_range_zero_point() {
+    let shape = &[1, 1, 1, 1];
+    let weights = q(konst(t(2, DataType::I8, shape), &[1i8]), 1.0, 0);
+    for (input_zero_point, output_zero_point, tensor) in [(i64::from(i32::MIN), 0, 0), (0, 128, 3)]
+    {
+        let op = tconv(
+            options(Padding::Same, 1, Activation::None),
+            q(t(0, DataType::I8, shape), 0.5, input_zero_point),
+            weights,
+            None,
+            q(t(3, DataType::I8, shape), 0.5, output_zero_point),
+        );
+        assert_zero_point_refused(&crate::transpose_conv::TRANSPOSE_CONV_S8, &op, tensor);
+    }
+}
+
+#[test]
 fn transpose_conv_refusals() {
     let input = || q(t(0, DataType::I8, &[1, 2, 2, 2]), 0.5, 1);
     let weights = || {

@@ -113,6 +113,24 @@ fn dequantize_per_channel_and_f16() {
 }
 
 #[test]
+fn dequantize_per_tensor_refuses_out_of_range_zero_point() {
+    for (dtype, zero_point) in [(DataType::I8, 128), (DataType::U8, -1), (DataType::U8, 256)] {
+        let x = q(t(0, dtype, &[2]), 0.5, zero_point);
+        let op = unary(BuiltinOp::DEQUANTIZE, x, t(1, DataType::F32, &[2]));
+        assert_zero_point_refused(&crate::quantize::DEQUANTIZE, &op, 0);
+    }
+}
+
+#[test]
+fn dequantize_per_channel_refuses_out_of_range_zero_point() {
+    for zero_points in [&[0, i64::from(i32::MAX)][..], &[-129][..]] {
+        let x = qc(t(0, DataType::I8, &[2]), &[0.5, 0.25], zero_points, 0);
+        let op = unary(BuiltinOp::DEQUANTIZE, x, t(1, DataType::F32, &[2]));
+        assert_zero_point_refused(&crate::quantize::DEQUANTIZE, &op, 0);
+    }
+}
+
+#[test]
 fn relu_float() {
     let input = [-3.0f32, -0.5, 0.0, 0.5, 3.0, 7.5];
     let cases: [(BuiltinOp, [f32; 6]); 3] = [
@@ -146,6 +164,49 @@ fn relu_int16() {
         run1::<i16>(&op1, &[buf(&[-4i16, 3, 11, 100])]),
         [0, 6, 22, 24]
     );
+}
+
+#[test]
+fn relu_refuses_out_of_range_zero_point() {
+    for (input_zero_point, output_zero_point, tensor) in [(-129, 0, 0), (0, 128, 1)] {
+        let x = q(t(0, DataType::I8, &[2]), 0.5, input_zero_point);
+        let y = q(t(1, DataType::I8, &[2]), 0.25, output_zero_point);
+        let op = unary(BuiltinOp::RELU, x, y);
+        assert_zero_point_refused(&crate::activation::RELU_Q, &op, tensor);
+    }
+}
+
+#[test]
+fn leaky_relu_refuses_out_of_range_zero_point() {
+    let x = q(t(0, DataType::I8, &[2]), 0.5, i64::from(i32::MAX));
+    let y = q(t(1, DataType::I8, &[2]), 0.25, 0);
+    let op = op(
+        BuiltinOp::LEAKY_RELU,
+        OpOptions::LeakyRelu { alpha: 0.5 },
+        &[Some(x)],
+        &[y],
+    );
+    assert_zero_point_refused(&crate::activation::LEAKY_RELU_Q, &op, 0);
+}
+
+#[test]
+fn hard_swish_refuses_out_of_range_zero_point() {
+    for (input_zero_point, output_zero_point, tensor) in
+        [(i64::from(i32::MIN), 0, 0), (0, i64::from(i32::MAX), 1)]
+    {
+        let x = q(t(0, DataType::I8, &[2]), 0.03, input_zero_point);
+        let y = q(t(1, DataType::I8, &[2]), 0.02, output_zero_point);
+        let op = unary(BuiltinOp::HARD_SWISH, x, y);
+        assert_zero_point_refused(&crate::activation::HARD_SWISH_Q, &op, tensor);
+    }
+}
+
+#[test]
+fn logistic_refuses_out_of_range_zero_point() {
+    let x = q(t(0, DataType::I8, &[2]), 0.1, i64::from(i32::MIN));
+    let y = q(t(1, DataType::I8, &[2]), 1.0 / 256.0, -128);
+    let op = unary(BuiltinOp::LOGISTIC, x, y);
+    assert_zero_point_refused(&crate::activation::LUT_Q, &op, 0);
 }
 
 #[test]

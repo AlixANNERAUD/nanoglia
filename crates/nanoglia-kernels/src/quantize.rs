@@ -1,8 +1,9 @@
 //! `QUANTIZE` and `DEQUANTIZE` (TFLite `quantize.cc` and `dequantize.cc`, reference kernels).
 
 use crate::util::{
-    expect_arity, expect_type, fixed_kernel, in_slice, input, int_range, out_slice, output,
-    per_tensor, pod_struct, same_elements, type_code, unsupported, unsupported_type,
+    checked_zero_point, expect_arity, expect_type, fixed_kernel, in_slice, input, int_range,
+    out_slice, output, per_tensor, pod_struct, same_elements, type_code, unsupported,
+    unsupported_type,
 };
 use nanoglia_core::backend::{EvalCtx, FnKernel, KernelPlan};
 use nanoglia_core::pod::{self, Layout, Region};
@@ -238,6 +239,9 @@ fn dequantize_header(op: &OpDesc<'_, '_>) -> Result<DequantizeHeader> {
         || !(q.zero_point.len() == channels || q.zero_point.len() == 1)
     {
         return Err(unsupported_type(input));
+    }
+    for zero_point in q.zero_point.iter() {
+        checked_zero_point(input, zero_point)?;
     }
     header.channels = channels as u32;
     header.inner = dims[axis + 1..].iter().map(|&d| d as u32).product();
