@@ -288,10 +288,13 @@ jobs:
       - run: mise run doc
 
   fuzz:
-    name: Fuzz the model reader (1 min)
+    name: Fuzz the reader and the loader (1 min)
     runs-on: ubuntu-latest
     steps:
+      # The target `load` compiles the CMSIS-NN and ESP-NN sources with clang (on the runner image).
       - uses: actions/checkout@v7
+        with:
+          submodules: recursive
       - uses: jdx/mise-action@v5
       - run: mise run fuzz
 

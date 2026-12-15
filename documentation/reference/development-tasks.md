@@ -20,7 +20,7 @@ at once.
 | cargo-deny | latest (task tool) | `deny` |
 | wasi-sdk | `wasi-sdk-33` (task tool) | `cross-wasm32`, `test-wasip1`, `bench-wasm` |
 | wasmtime | 50.0.0 (task tool) | `test-wasip1`, `bench-wasm` |
-| Rust nightly, cargo-fuzz | task tools | `fuzz` |
+| Rust nightly, cargo-fuzz | task tools | `fuzz`, `fuzz-parse`, `fuzz-load` |
 | Rust 1.85 | task tool | `msrv` |
 | espup | 0.19.0 (task tool) | `install-esp` |
 | cbindgen | 0.29.4 (task tool; Linux x86_64 and aarch64 binaries only) | `header`, `check-header` |
@@ -99,7 +99,9 @@ them): CMake runs Cargo with the mise environment it inherits.
 | `msrv` | With Rust 1.85: `cargo check --workspace` (with the default features, then with all features) and `cargo check --workspace --lib --target thumbv7em-none-eabihf`, in `target/msrv`. It does not check tests, benchmarks or examples. In `ci.yml`, the job first runs `cargo update` with `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=allow`, to check the latest dependencies. | `ci.yml` MSRV |
 | `doc` | `cargo doc --no-deps --workspace` with `DOCS_RS=1` and `RUSTDOCFLAGS=-D warnings`. | `ci.yml` Docs (docs.rs mode) |
 | `package` | Removes `target/package` and the nanoglia sources Cargo extracted into `$CARGO_HOME/registry/src` on an earlier run, then `cargo package --workspace` in `target/package` (mbx's build-script cache off): packages every crate as crates.io would and builds each one from its package, against the current sources. | `release.yml` validate |
-| `fuzz` | `cargo fuzz run parse` for 60 seconds (inputs up to 400000 bytes) in `fuzz/`, seeded with the MLPerf Tiny models. | `ci.yml` Fuzz the model reader (1 min) |
+| `fuzz` | Runs `fuzz-parse` (20 seconds), then `fuzz-load` (40 seconds). The environment variable `NANOGLIA_FUZZ_SECONDS` sets the duration of both. | `ci.yml` Fuzz the reader and the loader (1 min) |
+| `fuzz-parse` | `cargo fuzz run parse` in `fuzz/` for 20 seconds (inputs up to 400000 bytes), seeded with the MLPerf Tiny models. The environment variable `NANOGLIA_FUZZ_SECONDS` sets the duration. | `fuzz` |
+| `fuzz-load` | `fuzz/seed-corpus.sh` copies every `.tflite` file of `testdata/` into `fuzz/corpus/load`, then `cargo fuzz run load` for 40 seconds (inputs up to 400000 bytes, 20 seconds per input). For each input, with the CMSIS-NN registry (and for two variants with the default registry, ESP-NN first), the target runs `ModelReport::check_with_options`, `MemoryRequirements::compute_with_options` and `Graph::load_with_options` with the default options, without fusion, without in-place pairs, with a pinned input, with a state, and by each signature name (at most four). A model that loads in an arena of at most 1 MiB, with at most 256 operators and a context of at most 256 KiB, gets one execution context and two inferences on pseudo-random inputs, for the base options of each signature, for the options with a state and for the default registry only. The target also runs the report on the bytes at an odd address. It checks that the three functions agree on the memory and on the refusal of a model. It compiles the C sources of CMSIS-NN and ESP-NN (portable code on the host) with clang, the address sanitizer and the coverage instrumentation of libFuzzer (`CC` and `CFLAGS` of the task): it needs the submodules and clang. A valid model that runs slowly can make libFuzzer report a timeout (20 seconds per input): that is not a failure of nanoglia. The environment variable `NANOGLIA_FUZZ_SECONDS` sets the duration. | `fuzz` |
 
 ## CI jobs without a task
 
@@ -120,7 +122,7 @@ an int8-only firmware with every operator) and "ESP-NN"
 
 Every job that compiles the CMSIS-NN or ESP-NN sources, and the release
 jobs (which package and publish the `-sys` crates), checks out with
-`submodules: recursive`; Format, Dependencies and Fuzz do not need them.
+`submodules: recursive`; Format and Dependencies do not need them.
 Dependabot (`.github/dependabot.yml`) opens weekly pull requests for the
 Cargo, uv and GitHub Actions dependencies and for the two submodules. It
 proposes the head of the upstream default branch: pin the new release tag

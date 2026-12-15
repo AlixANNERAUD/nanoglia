@@ -12,6 +12,12 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 nanoglia-core = { path = "../crates/nanoglia-core" }
 nanoglia-tflite = { path = "../crates/nanoglia-tflite" }
+# The target `load` runs the whole loading path with every backend and every operator, the C
+# kernels of CMSIS-NN and ESP-NN (portable code on the host) included. It needs the git
+# submodules of the two `-sys` crates and a C compiler.
+nanoglia = { path = "../crates/nanoglia", default-features = false, features = ["alloc", "cmsis-nn", "esp-nn", "kernels", "float", "int16", "all-ops"] }
+nanoglia-cmsis-nn = { path = "../crates/nanoglia-cmsis-nn" }
+nanoglia-kernels = { path = "../crates/nanoglia-kernels" }
 
 # Not part of the main workspace: fuzzing needs a nightly toolchain.
 [workspace]
@@ -23,6 +29,13 @@ debug = 1
 [[bin]]
 name = "parse"
 path = "fuzz_targets/parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "load"
+path = "fuzz_targets/load.rs"
 test = false
 doc = false
 bench = false
