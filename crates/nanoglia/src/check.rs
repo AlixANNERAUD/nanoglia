@@ -44,6 +44,8 @@ pub struct SelectedKernel {
 pub struct OperatorReport<'a> {
     scope: Scope<'a>,
     index: usize,
+    /// Index of the subgraph of `scope` in the model.
+    subgraph: usize,
     header: OperatorHeader<'a>,
     fused: Option<CompositeOptions<'a>>,
     kernel: Result<SelectedKernel>,
@@ -77,7 +79,7 @@ impl<'a> OperatorReport<'a> {
     /// Index of the subgraph of the model that holds the operator: the entry subgraph, or the
     /// decomposition subgraph it was inlined from.
     pub fn subgraph(&self) -> usize {
-        self.scope.subgraph_index()
+        self.subgraph
     }
 
     /// The options of the innermost `STABLEHLO_COMPOSITE` operator whose decomposition holds
@@ -395,6 +397,7 @@ impl ModelReport {
             visit(&OperatorReport {
                 scope: *scope,
                 index,
+                subgraph: scope.subgraph_index()?,
                 header,
                 fused,
                 kernel,

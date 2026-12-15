@@ -69,12 +69,13 @@ pub(crate) struct Scope<'m> {
 }
 
 impl<'m> Scope<'m> {
-    fn frame(&self) -> Frame {
-        self.frames[self.depth]
+    fn frame(&self) -> Result<Frame> {
+        self.frames.get(self.depth).copied().ok_or_else(unsupported)
     }
 
     fn subgraph_at(&self, level: usize) -> Result<SubGraph<'m>> {
-        self.model.subgraph(self.frames[level].subgraph as usize)
+        let frame = self.frames.get(level).ok_or_else(unsupported)?;
+        self.model.subgraph(frame.subgraph as usize)
     }
 
     /// The subgraph of the operator.
@@ -83,8 +84,8 @@ impl<'m> Scope<'m> {
     }
 
     /// Index of the subgraph of the operator in the model.
-    pub(crate) fn subgraph_index(&self) -> usize {
-        self.frame().subgraph as usize
+    pub(crate) fn subgraph_index(&self) -> Result<usize> {
+        Ok(self.frame()?.subgraph as usize)
     }
 
     /// The tensor that `raw`, a tensor index of the subgraph (`-1` for an omitted optional
@@ -107,7 +108,8 @@ impl<'m> Scope<'m> {
                 break;
             };
             let caller = self.subgraph_at(level - 1)?;
-            let call = caller.operator_header(self.frames[level].call as usize)?;
+            let call_op = self.frames.get(level).ok_or_else(unsupported)?.call as usize;
+            let call = caller.operator_header(call_op)?;
             let arguments = if list == 0 { call.inputs } else { call.outputs };
             let raw = arguments.get(i).ok_or_else(malformed)?;
             t = tensor_index(raw, caller.tensor_count())?.ok_or_else(unsupported)?;
@@ -124,7 +126,8 @@ impl<'m> Scope<'m> {
         let Some((level, t)) = self.owner(raw)? else {
             return Ok(None);
         };
-        let id = self.frames[level].base + t as u32;
+        let base = self.frames.get(level).ok_or_else(unsupported)?.base;
+        let id = base + t as u32;
         tensor_with_id(&self.subgraph_at(level)?, t, id).map(Some)
     }
 
@@ -143,7 +146,11 @@ impl<'m> Scope<'m> {
             return None;
         }
         let caller = self.subgraph_at(self.depth - 1).ok()?;
-        match caller.operator(self.frame().call as usize).ok()?.options {
+        match caller
+            .operator(self.frame().ok()?.call as usize)
+            .ok()?
+            .options
+        {
             OpOptions::Composite(options) => Some(options),
             _ => None,
         }
@@ -248,7 +255,10 @@ fn walk_dyn<'m>(
     let mut subgraph = entry_subgraph;
     loop {
         let level = scope.depth;
-        let op = next[level];
+        let op = match next.get(level) {
+            Some(&op) => op,
+            None => return Err(unsupported()),
+        };
         if op >= subgraph.operator_count() {
             if level == 0 {
                 break;
@@ -257,10 +267,10 @@ fn walk_dyn<'m>(
             subgraph = scope.subgraph()?;
             continue;
         }
-        next[level] += 1;
+        *next.get_mut(level).ok_or_else(unsupported)? += 1;
         let index = counts.operators;
         counts.operators = index.checked_add(1).ok_or_else(unsupported)?;
-        let instance = scope.frame().instance;
+        let instance = scope.frame()?.instance;
         let segment = previous != Some((instance, op.wrapping_sub(1)));
         previous = Some((instance, op));
 
@@ -321,8 +331,12 @@ fn walk_dyn<'m>(
                     base: frame.base,
                 })?;
                 scope.depth += 1;
-                scope.frames[scope.depth] = frame;
-                next[scope.depth] = 0;
+                let slots = (scope.frames.get_mut(scope.depth), next.get_mut(scope.depth));
+                let (Some(frame_slot), Some(next_slot)) = slots else {
+                    return Err(unsupported());
+                };
+                *frame_slot = frame;
+                *next_slot = 0;
                 subgraph = callee;
             }
             Err(error) => visit(Visit::Refused {
@@ -357,8 +371,10 @@ fn enter<'m>(
     // A decomposition that calls itself, directly or through other decompositions, never ends.
     // The cycle is checked before the depth: a cycle longer than the depth limit is a malformed
     // model too.
-    if scope.frames[..=scope.depth]
+    if scope
+        .frames
         .iter()
+        .take(scope.depth + 1)
         .any(|frame| frame.subgraph as usize == target)
     {
         return Err(malformed());
@@ -398,7 +414,9 @@ fn enter<'m>(
         (callee.outputs(), header.outputs),
     ];
     for (list, arguments) in parameters {
-        for (parameter, argument) in list.iter().zip(arguments.iter()) {
+        for i in 0..list.len() {
+            let parameter = list.get(i).ok_or_else(malformed)?;
+            let argument = arguments.get(i).ok_or_else(malformed)?;
             let t = tensor_index(parameter, callee.tensor_count())?.ok_or_else(malformed)?;
             let uses = position_count(callee.inputs(), t) + position_count(callee.outputs(), t);
             let argument = scope.tensor(argument)?.ok_or_else(unsupported)?;

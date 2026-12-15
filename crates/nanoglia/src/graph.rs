@@ -583,7 +583,7 @@ impl<'m, A: Allocator> Graph<'m, A> {
                     .write(Segment {
                         start: index as u32,
                         op: op as u32,
-                        subgraph: scope.subgraph_index() as u32,
+                        subgraph: scope.subgraph_index()? as u32,
                     });
                 segment += 1;
             }
