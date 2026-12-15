@@ -1744,7 +1744,7 @@ const REFUSED: u32 = 1;
 /// Fills `intervals` (see [`lifetimes`]; a merged tensor is an alias of its root, see
 /// [`ALIASED`]) and returns the size of the activation area. Unless `options` forbid it, merges
 /// the in-place pairs that the kernels declare ([`merge_in_place`]). The kernels are chosen from
-/// `registry` as loading chooses them.
+/// `registry` as loading chooses them. Checks the pinned inputs and the states of `options`.
 ///
 /// The states of `options` ([`LoadOptions::with_states`]) are planned in this order:
 ///
@@ -1772,7 +1772,19 @@ fn plan_activations(
     intervals: &mut [Interval],
     order: &mut [u32],
 ) -> Result<Planned> {
-    let op_count = lifetimes(opened, registry, target, options, intervals)?;
+    let (op_count, size_error) = lifetimes(opened, registry, target, intervals)?;
+    // The pinned inputs, the states, then the size error: a model refused for several reasons
+    // gets the error of the first of them. With the default options the two lists are empty:
+    // these tests let the compiler remove the two functions from a firmware that loads so.
+    if !options.pinned_inputs.is_empty() {
+        apply_pinned_inputs(&opened.subgraph, options, op_count, intervals)?;
+    }
+    if !options.states.is_empty() {
+        check_states(&opened.subgraph, options.states, intervals.len())?;
+    }
+    if let Some(error) = size_error {
+        return Err(error);
+    }
     // `ALIASED` must not be an operator index.
     if !options.forbid_in_place && op_count < ALIASED {
         order.fill(0);
@@ -1787,7 +1799,10 @@ fn plan_activations(
             }
         }
         if again {
-            lifetimes(opened, registry, target, options, intervals)?;
+            lifetimes(opened, registry, target, intervals)?;
+            if !options.pinned_inputs.is_empty() {
+                apply_pinned_inputs(&opened.subgraph, options, op_count, intervals)?;
+            }
             merge_in_place(opened, registry, target, intervals, order)?;
         }
     }
@@ -1881,24 +1896,54 @@ fn check_states(subgraph: &SubGraph<'_>, states: &[StatePair], tensor_count: usi
     Ok(())
 }
 
+/// Checks the pinned inputs of `options` and makes each of them alive until after the last
+/// operator (`op_count`), like a graph output: no tensor produced during the inference can share
+/// its memory. A pinned input that is the input of a state is not extended:
+/// [`plan_activations`] extends it after the merge.
+///
+/// Fails with [`Detail::IndexOutOfRange`] for an index that is not an input.
+fn apply_pinned_inputs(
+    subgraph: &SubGraph<'_>,
+    options: LoadOptions<'_>,
+    op_count: u32,
+    intervals: &mut [Interval],
+) -> Result<()> {
+    let tensor_count = intervals.len();
+    for &index in options.pinned_inputs {
+        let raw = subgraph.inputs().get(index).ok_or_else(|| {
+            Error::invalid_argument(Detail::IndexOutOfRange {
+                index: u32::try_from(index).unwrap_or(u32::MAX),
+            })
+        })?;
+        let t = tensor_index(raw, tensor_count)?.ok_or_else(malformed)?;
+        let state = |pair: &StatePair| {
+            let input = subgraph.inputs().get(pair.input);
+            input.is_some_and(|raw| tensor_index(raw, tensor_count) == Ok(Some(t)))
+        };
+        if !options.states.iter().any(state) {
+            intervals[t].last = op_count;
+        }
+    }
+    Ok(())
+}
+
 /// Computes when each activation tensor is alive.
 ///
 /// Fills `intervals` (one per tensor: size, first and last operator; `first == u32::MAX` for
 /// tensors no operator uses) and returns the number of operators. Checks the dataflow: every
 /// activation is produced once, before it is consumed. A tensor without elements that operators
 /// read and no operator produces is accepted: the kernels see a tensor that is not constant and
-/// has no elements. Checks the pinned inputs and the states of `options`.
+/// has no elements.
 ///
-/// A pinned input, like a graph output, is alive until after the last operator: no tensor
-/// produced during the inference can share its memory. A pinned input that is the input of a
-/// state is not: [`plan_activations`] extends it after the merge.
+/// A tensor whose size cannot be computed does not stop the walk. The error of the tensor of
+/// the lowest id is returned with the number of operators: the caller returns it after its own
+/// checks of the options ([`plan_activations`]).
 fn lifetimes(
     opened: &Opened<'_>,
     registry: &Registry<'_>,
     target: Target,
-    options: LoadOptions<'_>,
     intervals: &mut [Interval],
-) -> Result<u32> {
+) -> Result<(u32, Option<Error>)> {
     let subgraph = &opened.subgraph;
     let tensor_count = intervals.len();
     intervals.fill(Interval {
@@ -2001,26 +2046,7 @@ fn lifetimes(
         }
         iv.last = op_count;
     }
-    for &index in options.pinned_inputs {
-        let raw = subgraph.inputs().get(index).ok_or_else(|| {
-            Error::invalid_argument(Detail::IndexOutOfRange {
-                index: u32::try_from(index).unwrap_or(u32::MAX),
-            })
-        })?;
-        let t = tensor_index(raw, tensor_count)?.ok_or_else(malformed)?;
-        let state = |pair: &StatePair| {
-            let input = subgraph.inputs().get(pair.input);
-            input.is_some_and(|raw| tensor_index(raw, tensor_count) == Ok(Some(t)))
-        };
-        if !options.states.iter().any(state) {
-            intervals[t].last = op_count;
-        }
-    }
-    check_states(subgraph, options.states, tensor_count)?;
-    if let Some((_, error)) = size_error {
-        return Err(error);
-    }
-    Ok(op_count)
+    Ok((op_count, size_error.map(|(_, error)| error)))
 }
 
 /// Value of `Interval::first` for a tensor merged with an input: its `last` is the id of the
