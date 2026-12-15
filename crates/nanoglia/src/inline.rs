@@ -214,6 +214,15 @@ pub(crate) fn walk<'m>(
     target: Target,
     mut visit: impl FnMut(Visit<'_, 'm>) -> Result<()>,
 ) -> Result<Counts> {
+    walk_dyn(opened, registry, target, &mut visit)
+}
+
+fn walk_dyn<'m>(
+    opened: &Opened<'m>,
+    registry: &Registry<'_>,
+    target: Target,
+    visit: &mut dyn FnMut(Visit<'_, 'm>) -> Result<()>,
+) -> Result<Counts> {
     let (model, entry) = (opened.model, opened.entry);
     let entry_subgraph = model.subgraph(entry)?;
     let mut scope = Scope {
