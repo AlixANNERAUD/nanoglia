@@ -33,7 +33,7 @@ let scores = ctx.output(0)?.as_slice::<i8>()?;
 | Memory | **One allocation per model, one per inference context, none per inference**, all from the allocator you pass: the global allocator, your own, or a static buffer. Keyword spotting needs **23.3 KiB** for the model ([measured](documentation/reference/memory.md)), 28.3 KiB with the stack in a Cortex-M4 firmware ([measured](documentation/reference/performance.md#keyword-spotting-firmware)) |
 | Speed | CMSIS-NN (Cortex-M DSP and Helium), ESP-NN (ESP32-S3 SIMD); in WebAssembly, SIMD128 makes the models **2 to 3.3 times faster** ([measured](documentation/reference/performance.md)). On a laptop CPU (Linux virtual machine), the fastest of the five Rust engines compared on the four MLPerf Tiny models ([compared](documentation/reference/performance.md#compared-with-other-rust-engines)) |
 | Types | int8 (the TinyML standard), int16 (16x8) and float32, 72 operators ([list](documentation/reference/supported-operators.md)) |
-| Safety | Untrusted models are fully verified before use: errors, never panics. The model reader is `#![forbid(unsafe_code)]` and fuzzed in CI |
+| Safety | Untrusted models are fully verified before use: errors, never panics. The model reader is `#![forbid(unsafe_code)]`; the reader and the whole loading path are fuzzed in CI |
 | Targets | Cortex-M0+, M4F, M33, ESP32-S3 (Xtensa), RISC-V, WebAssembly and desktops, each built in CI ([see below](#supported-platforms)) |
 | Languages | Rust, and C or C++ through a static library, a header and a CMake project ([see below](#c-and-c)) |
 

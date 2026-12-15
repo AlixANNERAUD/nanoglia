@@ -313,12 +313,32 @@ run = [
 ]
 
 [tasks.fuzz]
-description = "Fuzz the TFLite reader for a minute, seeded with the MLPerf Tiny models"
+description = "Fuzz the TFLite reader, then the whole loading path (20 and 40 seconds; NANOGLIA_FUZZ_SECONDS sets both)"
+run = [{ task = "fuzz-parse" }, { task = "fuzz-load" }]
+
+[tasks.fuzz-parse]
+description = "Fuzz the TFLite reader (target parse), seeded with the MLPerf Tiny models"
+# NANOGLIA_FUZZ_SECONDS sets the duration, 20 seconds by default.
 tools = { rust = { version = "nightly" }, "cargo:cargo-fuzz" = "latest" }
 dir = "{{config_root}}/fuzz"
 run = [
   "mkdir -p corpus/parse",
-  "cargo fuzz run parse corpus/parse ../testdata/mlperf-tiny -- -max_total_time=60 -max_len=400000",
+  "cargo fuzz run parse corpus/parse ../testdata/mlperf-tiny -- -max_total_time=${NANOGLIA_FUZZ_SECONDS:-20} -max_len=400000",
+]
+
+[tasks.fuzz-load]
+description = "Fuzz the whole loading path (target load): report, sizing, load, some inferences. Needs the submodules and clang"
+# Seeded with every model of testdata/. NANOGLIA_FUZZ_SECONDS sets the duration, 40 seconds by
+# default. The target runs the C kernels of CMSIS-NN and ESP-NN. clang builds them with the
+# address sanitizer and the coverage instrumentation of libFuzzer (`cc` reads CC and CFLAGS), so
+# that an out-of-bounds access in C is reported and guides the fuzzer.
+tools = { rust = { version = "nightly" }, "cargo:cargo-fuzz" = "latest" }
+dir = "{{config_root}}/fuzz"
+env.CC = "clang"
+env.CFLAGS = "-fsanitize=address,fuzzer-no-link"
+run = [
+  "./seed-corpus.sh corpus/load",
+  "cargo fuzz run load corpus/load -- -max_total_time=${NANOGLIA_FUZZ_SECONDS:-40} -max_len=400000 -timeout=20",
 ]
 
 [tasks.msrv]
