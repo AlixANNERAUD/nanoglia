@@ -1,6 +1,7 @@
 //! Host tests: the tokenizer on a small vocabulary in the layout of llama2.c and on the vocabulary
 //! of stories260K (`testdata/language-model/tok512.bin`), and the generation on the random model
-//! of `testdata/language-model` against the tokens LiteRT chose (`greedy.json`).
+//! of `testdata/language-model` against the tokens LiteRT chose (`greedy.json`), the line editor
+//! and the commands.
 
 extern crate std;
 
@@ -465,4 +466,103 @@ fn a_new_text_starts_with_empty_caches() {
     assert!(caches(&decoder).iter().any(|&byte| byte != 0));
     decoder.reset().unwrap();
     assert!(caches(&decoder).iter().all(|&byte| byte == 0));
+}
+
+/// Pushes `bytes` and returns the edits.
+fn type_bytes(editor: &mut LineEditor, bytes: &[u8]) -> Vec<Edit> {
+    bytes.iter().map(|&byte| editor.push(byte)).collect()
+}
+
+#[test]
+fn a_carriage_return_a_line_feed_or_both_end_a_line() {
+    let mut editor = LineEditor::new();
+    assert_eq!(
+        type_bytes(&mut editor, b"hi\r"),
+        [Edit::Echo(b'h'), Edit::Echo(b'i'), Edit::Enter]
+    );
+    assert_eq!(editor.take(), (&b"hi"[..], false));
+    // The line feed after a carriage return ends nothing; a second one ends an empty line.
+    assert_eq!(
+        type_bytes(&mut editor, b"\n\n"),
+        [Edit::Nothing, Edit::Enter]
+    );
+    assert_eq!(editor.take(), (&b""[..], false));
+    assert_eq!(
+        type_bytes(&mut editor, b"a\n"),
+        [Edit::Echo(b'a'), Edit::Enter]
+    );
+    assert_eq!(editor.take(), (&b"a"[..], false));
+}
+
+#[test]
+fn backspace_removes_a_whole_character_and_nothing_on_an_empty_line() {
+    let mut editor = LineEditor::new();
+    assert_eq!(type_bytes(&mut editor, b"\x08\x7F"), [Edit::Nothing; 2]);
+    type_bytes(&mut editor, "aé日".as_bytes());
+    assert_eq!(type_bytes(&mut editor, b"\x7F\x08"), [Edit::Erase; 2]);
+    type_bytes(&mut editor, b"b\r");
+    assert_eq!(editor.take(), (&b"ab"[..], false));
+}
+
+#[test]
+fn escape_sequences_and_control_characters_are_dropped() {
+    let mut editor = LineEditor::new();
+    // Up, Left with a parameter, F1 (ESC O P), Alt+x, a tab and a bell.
+    let keys = b"a\x1b[A\x1b[1;5D\x1bOP\x1bx\t\x07b";
+    let edits = type_bytes(&mut editor, keys);
+    let echoed: Vec<_> = edits
+        .iter()
+        .filter(|edit| **edit != Edit::Nothing)
+        .collect();
+    assert_eq!(echoed, [&Edit::Echo(b'a'), &Edit::Echo(b'b')]);
+    editor.push(b'\r');
+    assert_eq!(editor.take(), (&b"ab"[..], false));
+}
+
+#[test]
+fn a_byte_that_cannot_continue_an_escape_sequence_is_processed() {
+    let mut editor = LineEditor::new();
+    // A lone ESC, then Enter.
+    assert_eq!(
+        type_bytes(&mut editor, b"x\x1b\r"),
+        [Edit::Echo(b'x'), Edit::Nothing, Edit::Enter]
+    );
+    assert_eq!(editor.take(), (&b"x"[..], false));
+    // ESC ESC [ A is one Up key.
+    type_bytes(&mut editor, b"\x1b\x1b[Ab\r");
+    assert_eq!(editor.take(), (&b"b"[..], false));
+    // Enter inside a control sequence. After ESC O, Delete; after ESC, a UTF-8 character.
+    assert_eq!(
+        type_bytes(&mut editor, b"\x1b[1\r"),
+        [Edit::Nothing, Edit::Nothing, Edit::Nothing, Edit::Enter]
+    );
+    assert_eq!(editor.take(), (&b""[..], false));
+    type_bytes(&mut editor, b"\x1bO\x7fc\x1b\xc3\xa9\r");
+    assert_eq!(editor.take(), ("cé".as_bytes(), false));
+}
+
+#[test]
+fn a_full_line_drops_the_rest_and_says_so() {
+    let mut editor = LineEditor::new();
+    let mut text = vec![b'x'; LINE - 1];
+    text.extend("é!".as_bytes());
+    let edits = type_bytes(&mut editor, &text);
+    // "é" needs 2 bytes and 1 is left: it is dropped whole, then "!".
+    assert_eq!(edits[LINE - 1..], [Edit::Full, Edit::Nothing, Edit::Full]);
+    editor.push(b'\r');
+    assert_eq!(editor.take(), (&text[..LINE - 1], true));
+    // The next line starts empty.
+    type_bytes(&mut editor, b"y\r");
+    assert_eq!(editor.take(), (&b"y"[..], false));
+}
+
+#[test]
+fn commands_start_with_a_slash() {
+    assert_eq!(command(b"Once upon a time"), None);
+    assert_eq!(command(b"/limit 12"), Some(Command::Limit(Some(12))));
+    assert_eq!(command(b"/ limit   7 "), Some(Command::Limit(Some(7))));
+    assert_eq!(command(b"/limit 0"), Some(Command::Limit(None)));
+    for help in [&b"/help"[..], b"/limit", b"/limit x", b"/limit12", b"/"] {
+        assert_eq!(command(help), Some(Command::Help), "{help:?}");
+    }
 }
