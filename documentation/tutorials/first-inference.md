@@ -39,7 +39,7 @@ cargo add nanoglia --features alloc
 
 ```toml
 [dependencies]
-nanoglia = { version = "0.3.0", features = ["alloc"] }
+nanoglia = { version = "0.5.0", features = ["alloc"] }
 ```
 
 ## 3. Download the model

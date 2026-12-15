@@ -51,7 +51,7 @@ cmake --install build --prefix /opt/nanoglia
 ```
 
 ```cmake
-find_package(nanoglia 0.1 REQUIRED)  # with CMAKE_PREFIX_PATH=/opt/nanoglia
+find_package(nanoglia 0.4 REQUIRED)  # with CMAKE_PREFIX_PATH=/opt/nanoglia
 target_link_libraries(app PRIVATE nanoglia::nanoglia)
 ```
 

@@ -118,4 +118,4 @@ Only the nanoglia crates: the arguments (one command, a few options) and the JSO
 
 ## Versions
 
-The tool is released with the libraries, under its own version number, and checks with the kernels of the `nanoglia` release it was built on (its `nanoglia` dependency on crates.io). Use a release of the tool built on the `nanoglia` version of your firmware: `nanoglia-tools` 0.2 is built on `nanoglia` 0.3, and 0.1 on `nanoglia` 0.2 (before the `op-*` features). Install a given release with `cargo install nanoglia-tools --version <VERSION>`.
+The tool is released with the libraries, under its own version number, and checks with the kernels of the `nanoglia` release it was built on (its `nanoglia` dependency on crates.io). Use a release of the tool built on the `nanoglia` version of your firmware: `nanoglia-tools` 0.4 is built on `nanoglia` 0.5, 0.3 on `nanoglia` 0.4, 0.2 on `nanoglia` 0.3, and 0.1 on `nanoglia` 0.2 (before the `op-*` features). Install a given release with `cargo install nanoglia-tools --version <VERSION>`.

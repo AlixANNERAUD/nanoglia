@@ -71,7 +71,7 @@ Add [`nanoglia`](https://crates.io/crates/nanoglia) from crates.io:
 
 ```toml
 [dependencies]
-nanoglia = { version = "0.3", features = ["alloc"] }
+nanoglia = { version = "0.5", features = ["alloc"] }
 ```
 
 Run the MLPerf Tiny keyword-spotting model on your computer:
