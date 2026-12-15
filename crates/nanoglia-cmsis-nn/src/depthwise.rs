@@ -1,5 +1,6 @@
 //! `DEPTHWISE_CONV_2D` with int8 activations, int8 weights (per-tensor or per-output-channel) and
-//! int32 bias, through `arm_depthwise_conv_wrapper_s8`, and with int16 activations (16x8: zero
+//! int32 bias, through a direct nine-tap loop or `arm_depthwise_conv_wrapper_s8`.
+//! The kernel also supports int16 activations (16x8: zero
 //! points 0, int8 weights, int64 bias) through `arm_depthwise_conv_wrapper_s16`.
 //!
 //! Port of TFLite Micro's `kernels/cmsis_nn/depthwise_conv.cc` and of
@@ -253,6 +254,54 @@ fn prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {
     layout.write(persist, a.params, multipliers)
 }
 
+/// For a single input channel the depth multiplier is the number of filters.
+/// Read the nine weights of each channel once, then slide the filter across the
+/// input. Every window is complete, so its zero-point correction is constant.
+fn nine_taps(
+    p: &Params,
+    input: &[u8],
+    filter: &[u8],
+    bias: &[i32],
+    multiplier: &[i32],
+    shift: &[i32],
+    output: &mut [u8],
+) {
+    let channels = p.channels as usize;
+    let activation = p.conv.activation;
+    for channel in 0..channels {
+        let weights: [i32; 9] =
+            core::array::from_fn(|tap| i32::from(filter[tap * channels + channel] as i8));
+        let correction = p.conv.input_offset * weights.iter().sum::<i32>();
+        let initial = bias
+            .get(channel)
+            .copied()
+            .unwrap_or(0)
+            .wrapping_add(correction);
+        let factor = i64::from(multiplier[channel]);
+        let exponent = -shift[channel];
+        for (x, pixel) in output.chunks_exact_mut(channels).enumerate() {
+            let samples = &input[2 * x..2 * x + 9];
+            // Spell out the dot product. Size-optimized builds keep a loop here otherwise.
+            let product = |tap: usize| i32::from(samples[tap] as i8) * weights[tap];
+            let dot = product(0)
+                + product(1)
+                + product(2)
+                + product(3)
+                + product(4)
+                + product(5)
+                + product(6)
+                + product(7)
+                + product(8);
+            let sum = initial.wrapping_add(dot);
+            // The multiplier is nonnegative. The rounded high product cannot saturate.
+            let high = ((i64::from(sum) * factor + (1 << 30)) >> 31) as i32;
+            let value =
+                quant::rounding_divide_by_pot(high, exponent).wrapping_add(p.conv.output_offset);
+            pixel[channel] = value.max(activation.min).min(activation.max) as u8;
+        }
+    }
+}
+
 fn eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
     let p: Params = read_params(ctx.persist)?;
     let layout = ChannelLayout::<Params>::new(p.channels as usize, 0);
@@ -268,11 +317,38 @@ fn eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
     let filter = common::input(ctx.inputs, 1);
     common::check_len(input, common::dims_len(&p.input))?;
     common::check_len(filter, common::dims_len(&p.filter))?;
-    let bias = common::optional_i32(common::input(ctx.inputs, 2), p.has_bias != 0, p.channels)?;
+    let bias_bytes = common::input(ctx.inputs, 2);
+    let bias = common::optional_i32(bias_bytes, p.has_bias != 0, p.channels)?;
     let bias_dims = nhwc(1, 1, 1, p.channels);
     let scratch = common::scratch_context(ctx.scratch, p.scratch)?;
     let output = ctx.output(0);
     common::check_len(output, common::dims_len(&p.output))?;
+
+    // Keep the optimized CMSIS-NN paths for multiplier one and for Helium
+    // (its conversion to a regular convolution requests scratch space).
+    if !quant::SINGLE_ROUNDING
+        && p.scratch == 0
+        && p.channels > 1
+        && p.input.n == 1
+        && p.input.h == 1
+        && p.input.c == 1
+        && p.filter.h == 1
+        && p.filter.w == 9
+        && p.conv.stride.w == 2
+        && p.conv.dilation.w == 1
+        && p.conv.padding.w == 0
+        && p.input.w >= 9
+        && p.output.w == (p.input.w - 9) / 2 + 1
+        && shift.iter().all(|&s| (-31..=0).contains(&s))
+    {
+        let biases = if bias.is_null() {
+            &[]
+        } else {
+            cast_slice::<i32>(bias_bytes)?
+        };
+        nine_taps(&p, input, filter, biases, multiplier, shift, output);
+        return Ok(());
+    }
 
     // SAFETY: every buffer was checked against the sizes CMSIS-NN derives from the dimensions,
     // the bias is aligned, the scratch buffer is as large as CMSIS-NN asked for, and the

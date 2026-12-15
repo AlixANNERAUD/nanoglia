@@ -250,6 +250,11 @@ input, int8 weights) are refused.
   and dilation limits as `conv2d_s8`, plus `(output height - 1) ×
   stride_h - padding_h` and the same for the width at most 32767, with
   paddings up to 32767: CMSIS-NN keeps the window origin in an `int16_t`.
+  For input `[1, 1, width, 1]`, a 1 by 9 filter with horizontal stride 2,
+  no horizontal dilation or padding and more than one output channel can
+  use a direct loop. It reuses the weights of each channel across the row.
+  This path requires double rounding, channel shifts from -31 to 0 and
+  zero scratch bytes. Other cases use the CMSIS-NN wrapper.
 - `cmsis-nn/depthwise_conv2d_s16`: as `depthwise_conv2d_s8`, with input
   and output zero points 0 and an int64 bias (int32 biases are refused, as
   for `conv2d_s16`), plus two conditions under which CMSIS-NN computes

@@ -99,6 +99,34 @@ fn run_all(case: &Case, seed: u64) {
 }
 
 #[test]
+fn depthwise_nine_taps() {
+    // Even widths leave one unused sample. Odd widths consume the last sample.
+    for (width, channels) in [(9, 3), (10, 4), (37, 7), (799, 16), (800, 32)] {
+        for bias in [false, true] {
+            for per_channel in [false, true] {
+                let case = Case {
+                    input: [1, 1, width, 1],
+                    kernel: (1, 9),
+                    depth_multiplier: channels,
+                    stride: (1, 2),
+                    dilation: (1, 1),
+                    padding: Padding::Valid,
+                    per_channel,
+                    bias,
+                };
+                for (index, activation) in ACTIVATIONS.into_iter().enumerate() {
+                    let seed = width as u64 * 64
+                        + index as u64 * 4
+                        + u64::from(bias) * 2
+                        + u64::from(per_channel);
+                    run(&case, activation, seed, width > 10);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn depthwise_3x3_same() {
     // Unit multiplier, 3x3, padding <= 1: arm_depthwise_conv_3x3_s8 without Helium.
     run_all(
