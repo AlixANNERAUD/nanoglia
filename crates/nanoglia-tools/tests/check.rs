@@ -420,9 +420,7 @@ fn signatures_calling(decomposition: i32, prefill_size: i32, file: &str) -> Path
             ]),
         ),
     ]));
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(file);
-    std::fs::write(&path, bytes).unwrap();
-    path
+    write_model(file, &bytes)
 }
 
 #[test]
@@ -496,9 +494,22 @@ fn signatures_are_listed_and_checked() {
 }
 
 /// Writes `bytes` to a file named `name` in the directory of the test files, and returns its path.
+///
+/// Tests run in parallel, and two of them can write the same model while the binary started by a
+/// third reads it. `std::fs::write` empties the file before it writes, so that binary could read a
+/// short file. The bytes go to a file of this call only, which then replaces `name` in one rename.
 fn write_model(name: &str, bytes: &[u8]) -> PathBuf {
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    std::fs::write(&path, bytes).unwrap();
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static WRITES: AtomicUsize = AtomicUsize::new(0);
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let path = dir.join(name);
+    let partial = dir.join(format!(
+        "{name}.{}.{}.partial",
+        std::process::id(),
+        WRITES.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&partial, bytes).unwrap();
+    std::fs::rename(&partial, &path).unwrap();
     path
 }
 
