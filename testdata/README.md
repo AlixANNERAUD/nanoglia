@@ -19,6 +19,7 @@ testdata/
 └── language-model/                     a small language model with random weights
     ├── model.tflite, model.json        written by tools/llm-export/export.py
     ├── greedy.json, greedy_logits.bin  16 greedy steps computed by LiteRT
+    ├── tok512.bin, tok512.bin.license  the vocabulary of stories260K (MIT)
     └── step_5/                         one step: input_<i>.bin, output_<i>.bin, case.json
 ```
 
@@ -335,6 +336,15 @@ logit and the caches of the step before:
   step, little-endian float32) are read by `crates/nanoglia/tests/language_model.rs`,
   which runs the 16 steps with nanoglia, with the caches as states (in place
   and in copy mode) and as pinned inputs, and compares every logit bit for bit.
+
+`tok512.bin` is not the vocabulary of this model, which has none: it is the vocabulary of
+stories260K, a model of llama2.c, in the llama2.c `tokenizer.bin` format (6227 bytes, SHA-256
+`037cb335abb25d1fa9e8ecae30ed2a3a8ace9302862ebcdc05d51a6bbb10c312`). It comes unchanged from
+`stories260K/tok512.bin` of the [tinyllamas](https://huggingface.co/karpathy/tinyllamas)
+repository at revision `0bd21da7698eaf29a0d7de3992de8a46ef624add`, under the MIT license;
+`tok512.bin.license` holds the notice of [llama2.c](https://github.com/karpathy/llama2.c), the
+project of the same author. The tests of `examples/nano33ble-language-model` compare their
+encoder with llama2.c's on it. The task below does not write it.
 
 Regenerate it with `mise run oracle-language-model` (x86_64 Linux or macOS
 arm64, where litert-torch's converter has wheels). The export and the golden

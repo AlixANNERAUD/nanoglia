@@ -1,0 +1,31 @@
+# A small decoder-only language model on an Arduino Nano 33 BLE, behind its USB serial port. A
+# workspace of its own, outside the library workspace:
+#
+# - `language-model`: the tokenizer, the decoder and the generation loop, tested on the host.
+
+[workspace]
+resolver = "3"
+members = ["language-model"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
+[profile.release]
+# Speed: a float32 model, and flash to spare after the model.
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+[profile.dev]
+# The kernels are slow unoptimized (host tests).
+opt-level = 1
