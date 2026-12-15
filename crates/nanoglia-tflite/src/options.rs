@@ -198,6 +198,9 @@ struct Fields<'m> {
 }
 
 impl<'m> Fields<'m> {
+    // Not inlined: a firmware is smaller when this function stays out of its callers (measured
+    // for `thumbv7em-none-eabihf` with `opt-level = "s"`).
+    #[inline(never)]
     fn scalar<T: LeScalar>(&self, id: u16, default: T) -> Result<T> {
         match &self.table {
             Some(table) => table.scalar(id, default),

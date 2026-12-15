@@ -489,10 +489,10 @@ code and constants, **the model included**; `data` is 56 bytes and `bss`
 
 | `nanoglia` features, besides `cmsis-nn`, `kernels`, `defmt` | Keyword spotting (model: 53936 B) | Gesture classifier (model: 5048 B) |
 | --- | ---: | ---: |
-| `all-ops`, `float`, `int16` (the default operators and types) | 362664 | 313784 |
-| `all-ops` (int8 only, every operator) | 298628 | 249748 |
-| the operators of the model, `float`, `int16` | 192156 | 138964 |
-| the operators of the model (int8 only) | 157696 | 111112 |
+| `all-ops`, `float`, `int16` (the default operators and types) | 352456 | 303576 |
+| `all-ops` (int8 only, every operator) | 287700 | 238820 |
+| the operators of the model, `float`, `int16` | 181308 | 128124 |
+| the operators of the model (int8 only) | 146600 | 100024 |
 
 - The operators of the keyword-spotting model
   (`testdata/mlperf-tiny/kws_ref_model.tflite`): `op-conv-2d`,
@@ -503,9 +503,9 @@ code and constants, **the model included**; `data` is 56 bytes and `bss`
   (`examples/train-to-device/reference/model.tflite`, built into the same
   firmware in place of the keyword-spotting model): `op-conv-2d`,
   `op-max-pool-2d`, `op-mean`, `op-fully-connected`, `op-softmax`.
-- Listing the operators of the model saves 140932 bytes of an int8-only
-  keyword-spotting firmware (298628 to 157696) and 138636 bytes of the
-  gesture one (249748 to 111112). Without the model, 103760 bytes remain
+- Listing the operators of the model saves 141100 bytes of an int8-only
+  keyword-spotting firmware (287700 to 146600) and 138796 bytes of the
+  gesture one (238820 to 100024). Without the model, 92664 bytes remain
   for keyword spotting: the firmware's own code (startup, `defmt`), the model
   verifier, the memory planner, and the kernels of six operators.
 - The C kernels go too: the int8-only keyword-spotting firmware links 53
@@ -515,30 +515,36 @@ code and constants, **the model included**; `data` is 56 bytes and `bss`
   `arm_elementwise_add_s8`, `arm_elementwise_mul_s8`, `arm_maximum_s8`,
   `arm_minimum_s8`, `arm_max_pool_s8`, `arm_pad_s8`,
   `arm_transpose_conv_s8` and their helpers.
-- Every cell grew since the previous measurement (2026-12-09, on a Linux
+- Every cell is larger than at the measurement of 2026-12-09 (on a Linux
   x86-64 host, commit `00a9cc8` with the change that added the hybrid
-  `FULLY_CONNECTED` kernel). The rows of the operators of the model grew
-  by 18944 to 19092 bytes. The `all-ops` rows grew by 23780 bytes (int8
-  only) and 38016 bytes (`float`, `int16`): they also link the operators
-  added since. The growth per operator was not measured.
+  `FULLY_CONNECTED` kernel). The rows of the operators of the model are
+  7964 to 8176 bytes larger. The `all-ops` rows are 12852 bytes (int8
+  only) and 27808 bytes (`float`, `int16`) larger: they also link the
+  operators added since. The growth per operator was not measured.
 - The host does not cause the growth. The int8-only keyword-spotting
   firmware built again at `00a9cc8` on the host of this measurement is
   138556 bytes, 48 bytes fewer than the earlier figure. That build does
   not have the hybrid `FULLY_CONNECTED` change, which adds a float32
   kernel that an int8-only firmware does not link.
-- In the int8-only keyword-spotting firmware, the symbols of the
-  `nanoglia` and `nanoglia-core` crates grew from 5107 to 18604 bytes,
-  and those of `nanoglia-tflite` from 14078 to 16714 bytes
-  (`arm-none-eabi-nm --size-sort`, by symbol name; generic code inlined
-  into other crates is not counted). This is the code that loads a
-  model, which every firmware links. The CMSIS-NN C code is 20010 bytes
-  of `arm_*` symbols in the two builds.
+- The growth is in the code that loads a model, which every firmware
+  links: since 2026-12-09 loading gained signatures, the inlining of
+  composite operators, in-place pairs and states. In the int8-only
+  keyword-spotting firmware, the symbols of the `nanoglia` and
+  `nanoglia-core` crates are 12840 bytes (5486 bytes at `00a9cc8`), and
+  those of `nanoglia-tflite` 16482 bytes (14056 bytes at `00a9cc8`)
+  (`arm-none-eabi-nm --size-sort -S -C`, the symbols whose name holds
+  the path of the crate; code inlined into other crates is not
+  counted). The CMSIS-NN C code is 20010 bytes in the two builds.
+- On 2026-12-15, at `e180f06`, the int8-only keyword-spotting firmware
+  was 157696 bytes: the loader and the state copy were then made 11096
+  bytes smaller.
 - Before the `op-*` features (commit `6825380`, release 0.2.0) the same
   firmware measured 313872 bytes with `float` and `int16` and 274920
   bytes without, for keyword spotting; 264992 and 226040 bytes for the
   gesture classifier.
 
-Measured on 2026-12-15, on commit `e180f06`, on a Linux aarch64 host
+Measured on 2026-12-15, on the changes that make the loader and the
+state copy smaller, on top of commit `d9d5e4a`, on a Linux aarch64 host
 with rustc 1.100.0 and `arm-none-eabi-gcc` 14.2.1: for each cell, the
 `features` of `nanoglia` in `examples/nano33ble/Cargo.toml` set to the
 row's, the model of `src/main.rs` to the column's, then

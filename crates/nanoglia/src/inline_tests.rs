@@ -35,7 +35,7 @@ fn parameters_stand_for_the_tensors_of_their_callers() {
     let model = Model::parse(&bytes).unwrap();
     // `u` is `p`, which is `x`. `v` is `r`, which is `y`. `c` is a tensor of subgraph 2.
     let inner = scope(model, &[(0, 0, 0), (1, 2, 0), (2, 5, 0)]);
-    assert_eq!(inner.subgraph_index(), 2);
+    assert_eq!(inner.subgraph_index(), Ok(2));
     for (raw, expected) in [(0, Some(0)), (1, Some(1)), (2, Some(7)), (-1, None)] {
         assert_eq!(id(&inner, raw).unwrap(), expected);
     }

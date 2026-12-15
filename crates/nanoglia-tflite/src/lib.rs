@@ -85,6 +85,9 @@ impl<'m> Model<'m> {
     ///   carry the `TFL3` identifier;
     /// - [`Detail::MalformedModel`] with the offending offset if verification fails;
     /// - [`Detail::UnsupportedSchema`] if the schema version is not [`SCHEMA_VERSION`].
+    // Not inlined: a firmware is smaller when this function stays out of its callers (measured
+    // for `thumbv7em-none-eabihf` with `opt-level = "s"`).
+    #[inline(never)]
     pub fn parse(bytes: &'m [u8]) -> Result<Self> {
         if !Self::is_tflite(bytes) {
             return Err(Error::new(
@@ -481,6 +484,9 @@ pub struct Operator<'m> {
 }
 
 /// The table at `index` of `tables`, or [`Detail::IndexOutOfRange`].
+// Not inlined: a firmware is smaller when this function stays out of its callers (measured
+// for `thumbv7em-none-eabihf` with `opt-level = "s"`).
+#[inline(never)]
 fn get<'m>(tables: &Tables<'m>, index: usize) -> Result<Table<'m>> {
     if index >= tables.len() {
         return Err(Error::invalid_argument(Detail::IndexOutOfRange {

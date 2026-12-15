@@ -92,13 +92,30 @@ pub(crate) struct Section<T> {
     _type: PhantomData<T>,
 }
 
+/// Appends to `layout` an array of `len` elements of `elem_size` bytes, aligned to `elem_align`
+/// bytes, and returns its offset. One function for every element type: a generic one is compiled
+/// once for each section of the graph block.
+fn extend_array(
+    layout: &mut Layout,
+    elem_size: usize,
+    elem_align: usize,
+    len: usize,
+) -> Result<usize> {
+    let bytes = elem_size
+        .checked_mul(len)
+        .ok_or_else(|| Error::out_of_memory(usize::MAX))?;
+    let array =
+        Layout::from_size_align(bytes, elem_align).map_err(|_| Error::out_of_memory(usize::MAX))?;
+    let (extended, offset) = layout
+        .extend(array)
+        .map_err(|_| Error::out_of_memory(usize::MAX))?;
+    *layout = extended;
+    Ok(offset)
+}
+
 impl<T> Section<T> {
     fn new(layout: &mut Layout, len: usize) -> Result<Self> {
-        let array = Layout::array::<T>(len).map_err(|_| Error::out_of_memory(usize::MAX))?;
-        let (extended, offset) = layout
-            .extend(array)
-            .map_err(|_| Error::out_of_memory(usize::MAX))?;
-        *layout = extended;
+        let offset = extend_array(layout, size_of::<T>(), align_of::<T>(), len)?;
         Ok(Self {
             offset,
             len,
@@ -516,22 +533,8 @@ impl<'m, A: Allocator> Graph<'m, A> {
         let mut persist_offset = sizing.persist_start;
         let mut io_next = 0usize;
         let mut segment = 0usize;
-        inline::walk(&opened, registry, target, |visit| {
-            let (index, scope, op, starts, fused) = match visit {
-                Visit::Instance { .. } => return Ok(()),
-                Visit::Refused { error, .. } => return Err(error),
-                Visit::Operator {
-                    index,
-                    scope,
-                    op,
-                    segment,
-                    fused,
-                } => (index, scope, op, segment, fused),
-            };
-            let mut descs = OpDescs::new();
-            let desc = describe(scope, op, index, fused, &mut descs)?;
-            let kernel = select(registry, target, &desc)?.kernel;
-            let plan = kernel.plan(&desc)?;
+        walk_planned_ops(&opened, registry, target, |planned| {
+            let plan = planned.plan;
             if plan.scratch > sizing.scratch_size {
                 // The backend selected or planned differently in the first pass.
                 return Err(Error::new(ErrorCode::Unknown, Detail::None));
@@ -546,44 +549,40 @@ impl<'m, A: Allocator> Graph<'m, A> {
                 .filter(|&end| persist_end.is_some_and(|limit| end <= limit))
                 .and_then(|end| memory.get_mut(persist_offset..end))
                 .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?;
-            kernel.prepare(&desc, region)?;
+            planned.selected.kernel.prepare(planned.desc, region)?;
 
-            let (inputs, outputs) = (desc.inputs.len(), desc.outputs.len());
-            let ids = (&descs.input_ids[..inputs], &descs.output_ids[..outputs]);
+            let desc = planned.desc;
             // Every location was written by the walk above.
-            let in_place = grant_in_place(plan, ids, sections.locations.get(memory))?;
+            let in_place = grant_in_place(plan, desc, sections.locations.get(memory))?;
             let io_slots = sections.io.uninit(memory);
             let io_start = io_next;
-            let ids = descs.input_ids[..inputs]
-                .iter()
-                .chain(&descs.output_ids[..outputs]);
-            for &id in ids {
+            for id in input_ids(desc).chain(output_ids(desc)) {
                 io_slots
                     .get_mut(io_next)
                     .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?
                     .write(id);
                 io_next += 1;
             }
-            sections.ops.uninit(memory)[index].write(OpEntry {
-                kernel,
+            sections.ops.uninit(memory)[planned.index].write(OpEntry {
+                kernel: planned.selected.kernel,
                 persist_offset: persist_offset as u32,
                 persist_len: persist_len as u32,
                 io_start: io_start as u32,
-                inputs: inputs as u8,
-                outputs: outputs as u8,
+                inputs: desc.inputs.len() as u8,
+                outputs: desc.outputs.len() as u8,
                 in_place_input: in_place.map_or(NO_SLOT, |pair| pair.input as u8),
                 in_place_output: in_place.map_or(NO_SLOT, |pair| pair.output as u8),
             });
             // A graph without composite operator has no table of segments.
             let segments = sections.segments.uninit(memory);
-            if starts && !segments.is_empty() {
+            if planned.segment && !segments.is_empty() {
                 segments
                     .get_mut(segment)
                     .ok_or_else(|| Error::new(ErrorCode::Unknown, Detail::None))?
                     .write(Segment {
-                        start: index as u32,
-                        op: op as u32,
-                        subgraph: scope.subgraph_index() as u32,
+                        start: planned.index as u32,
+                        op: planned.op as u32,
+                        subgraph: planned.subgraph as u32,
                     });
                 segment += 1;
             }
@@ -1634,28 +1633,16 @@ impl Sizing<'_> {
         let mut scratch_size = 0usize;
         let mut io_total = 0usize;
         let mut npu_ops = 0usize;
-        let counts = inline::walk(opened, registry, target, |visit| {
-            let (index, scope, op, fused) = match visit {
-                Visit::Instance { .. } => return Ok(()),
-                Visit::Refused { error, .. } => return Err(error),
-                Visit::Operator {
-                    index,
-                    scope,
-                    op,
-                    fused,
-                    ..
-                } => (index, scope, op, fused),
-            };
-            let choice = choose(registry, target, scope, op, index, fused, None)?;
-            npu_ops += usize::from(choice.kind == BackendKind::Npu);
-            let plan = choice.plan;
+        let counts = walk_planned_ops(opened, registry, target, |planned| {
+            npu_ops += usize::from(planned.selected.kind == BackendKind::Npu);
             persist_total = persist_total
                 .checked_add(
-                    align_up(plan.persistent).ok_or_else(|| Error::out_of_memory(usize::MAX))?,
+                    align_up(planned.plan.persistent)
+                        .ok_or_else(|| Error::out_of_memory(usize::MAX))?,
                 )
                 .ok_or_else(|| Error::out_of_memory(usize::MAX))?;
-            scratch_size = scratch_size.max(plan.scratch);
-            io_total += choice.io;
+            scratch_size = scratch_size.max(planned.plan.scratch);
+            io_total += planned.desc.inputs.len() + planned.desc.outputs.len();
             Ok(())
         })?;
         if target == Target::Npu && npu_ops == 0 {
@@ -1731,7 +1718,7 @@ const REFUSED: u32 = 1;
 /// Fills `intervals` (see [`lifetimes`]; a merged tensor is an alias of its root, see
 /// [`ALIASED`]) and returns the size of the activation area. Unless `options` forbid it, merges
 /// the in-place pairs that the kernels declare ([`merge_in_place`]). The kernels are chosen from
-/// `registry` as loading chooses them.
+/// `registry` as loading chooses them. Checks the pinned inputs and the states of `options`.
 ///
 /// The states of `options` ([`LoadOptions::with_states`]) are planned in this order:
 ///
@@ -1759,7 +1746,19 @@ fn plan_activations(
     intervals: &mut [Interval],
     order: &mut [u32],
 ) -> Result<Planned> {
-    let op_count = lifetimes(opened, registry, target, options, intervals)?;
+    let (op_count, size_error) = lifetimes(opened, registry, target, intervals)?;
+    // The pinned inputs, the states, then the size error: a model refused for several reasons
+    // gets the error of the first of them. With the default options the two lists are empty:
+    // these tests let the compiler remove the two functions from a firmware that loads so.
+    if !options.pinned_inputs.is_empty() {
+        apply_pinned_inputs(&opened.subgraph, options, op_count, intervals)?;
+    }
+    if !options.states.is_empty() {
+        check_states(&opened.subgraph, options.states, intervals.len())?;
+    }
+    if let Some(error) = size_error {
+        return Err(error);
+    }
     // `ALIASED` must not be an operator index.
     if !options.forbid_in_place && op_count < ALIASED {
         order.fill(0);
@@ -1774,7 +1773,10 @@ fn plan_activations(
             }
         }
         if again {
-            lifetimes(opened, registry, target, options, intervals)?;
+            lifetimes(opened, registry, target, intervals)?;
+            if !options.pinned_inputs.is_empty() {
+                apply_pinned_inputs(&opened.subgraph, options, op_count, intervals)?;
+            }
             merge_in_place(opened, registry, target, intervals, order)?;
         }
     }
@@ -1842,13 +1844,7 @@ fn check_states(subgraph: &SubGraph<'_>, states: &[StatePair], tensor_count: usi
         if input_desc.is_constant() || output_desc.is_constant() {
             return Err(invalid);
         }
-        let (iq, oq) = (&input_desc.quant, &output_desc.quant);
-        if input_desc.dtype != output_desc.dtype
-            || input_desc.dims != output_desc.dims
-            || iq.scale != oq.scale
-            || iq.zero_point != oq.zero_point
-            || iq.axis != oq.axis
-        {
+        if !inline::same_tensor(&input_desc, &output_desc) {
             return Err(invalid);
         }
         for earlier in &states[..p] {
@@ -1874,24 +1870,54 @@ fn check_states(subgraph: &SubGraph<'_>, states: &[StatePair], tensor_count: usi
     Ok(())
 }
 
+/// Checks the pinned inputs of `options` and makes each of them alive until after the last
+/// operator (`op_count`), like a graph output: no tensor produced during the inference can share
+/// its memory. A pinned input that is the input of a state is not extended:
+/// [`plan_activations`] extends it after the merge.
+///
+/// Fails with [`Detail::IndexOutOfRange`] for an index that is not an input.
+fn apply_pinned_inputs(
+    subgraph: &SubGraph<'_>,
+    options: LoadOptions<'_>,
+    op_count: u32,
+    intervals: &mut [Interval],
+) -> Result<()> {
+    let tensor_count = intervals.len();
+    for &index in options.pinned_inputs {
+        let raw = subgraph.inputs().get(index).ok_or_else(|| {
+            Error::invalid_argument(Detail::IndexOutOfRange {
+                index: u32::try_from(index).unwrap_or(u32::MAX),
+            })
+        })?;
+        let t = tensor_index(raw, tensor_count)?.ok_or_else(malformed)?;
+        let state = |pair: &StatePair| {
+            let input = subgraph.inputs().get(pair.input);
+            input.is_some_and(|raw| tensor_index(raw, tensor_count) == Ok(Some(t)))
+        };
+        if !options.states.iter().any(state) {
+            intervals[t].last = op_count;
+        }
+    }
+    Ok(())
+}
+
 /// Computes when each activation tensor is alive.
 ///
 /// Fills `intervals` (one per tensor: size, first and last operator; `first == u32::MAX` for
 /// tensors no operator uses) and returns the number of operators. Checks the dataflow: every
 /// activation is produced once, before it is consumed. A tensor without elements that operators
 /// read and no operator produces is accepted: the kernels see a tensor that is not constant and
-/// has no elements. Checks the pinned inputs and the states of `options`.
+/// has no elements.
 ///
-/// A pinned input, like a graph output, is alive until after the last operator: no tensor
-/// produced during the inference can share its memory. A pinned input that is the input of a
-/// state is not: [`plan_activations`] extends it after the merge.
+/// A tensor whose size cannot be computed does not stop the walk. The error of the tensor of
+/// the lowest id is returned with the number of operators: the caller returns it after its own
+/// checks of the options ([`plan_activations`]).
 fn lifetimes(
     opened: &Opened<'_>,
     registry: &Registry<'_>,
     target: Target,
-    options: LoadOptions<'_>,
     intervals: &mut [Interval],
-) -> Result<u32> {
+) -> Result<(u32, Option<Error>)> {
     let subgraph = &opened.subgraph;
     let tensor_count = intervals.len();
     intervals.fill(Interval {
@@ -1994,26 +2020,7 @@ fn lifetimes(
         }
         iv.last = op_count;
     }
-    for &index in options.pinned_inputs {
-        let raw = subgraph.inputs().get(index).ok_or_else(|| {
-            Error::invalid_argument(Detail::IndexOutOfRange {
-                index: u32::try_from(index).unwrap_or(u32::MAX),
-            })
-        })?;
-        let t = tensor_index(raw, tensor_count)?.ok_or_else(malformed)?;
-        let state = |pair: &StatePair| {
-            let input = subgraph.inputs().get(pair.input);
-            input.is_some_and(|raw| tensor_index(raw, tensor_count) == Ok(Some(t)))
-        };
-        if !options.states.iter().any(state) {
-            intervals[t].last = op_count;
-        }
-    }
-    check_states(subgraph, options.states, tensor_count)?;
-    if let Some((_, error)) = size_error {
-        return Err(error);
-    }
-    Ok(op_count)
+    Ok((op_count, size_error.map(|(_, error)| error)))
 }
 
 /// Value of `Interval::first` for a tensor merged with an input: its `last` is the id of the
@@ -2056,37 +2063,21 @@ fn merge_in_place(
             None => Ok(None),
         }
     };
-    inline::walk(opened, registry, target, |visit| {
-        let (index, scope, op, fused) = match visit {
-            Visit::Instance { .. } => return Ok(()),
-            Visit::Refused { error, .. } => return Err(error),
-            Visit::Operator {
-                index,
-                scope,
-                op,
-                fused,
-                ..
-            } => (index, scope, op, fused),
-        };
-        let mut descs = OpDescs::new();
-        let desc = describe(scope, op, index, fused, &mut descs)?;
-        let (inputs, outputs) = (desc.inputs.len(), desc.outputs.len());
-        let plan = select(registry, target, &desc)?.kernel.plan(&desc)?;
-        let Some(pair) = plan.in_place else {
+    walk_planned_ops(opened, registry, target, |planned| {
+        let Some(pair) = planned.plan.in_place else {
             return Ok(());
         };
-        let inputs = &descs.input_ids[..inputs];
-        let outputs = &descs.output_ids[..outputs];
-        let (Some(&t), Some(&u), Some(Some(input))) = (
-            inputs.get(pair.input),
-            outputs.get(pair.output),
-            descs.inputs.get(pair.input),
-        ) else {
+        let desc = planned.desc;
+        let Some(Some(input)) = desc.inputs.get(pair.input) else {
             return Ok(());
         };
         if input.is_constant() {
             return Ok(());
         }
+        let Some(output) = desc.outputs.get(pair.output) else {
+            return Ok(());
+        };
+        let (t, u) = (input.index as i32, output.index as i32);
         // Both tensors are present: the input is not omitted, and an output never is.
         let r = root(intervals, t)?.ok_or_else(malformed)?;
         let u = tensor_index(u, intervals.len())?.ok_or_else(malformed)?;
@@ -2094,14 +2085,15 @@ fn merge_in_place(
         let u_iv = *intervals.get(u).ok_or_else(malformed)?;
         // The root of `t` ends at `k` only if `t` does: the lifetime of a root ends with that of
         // its last alias, and an alias that an operator reads is the last one.
-        let last_reader = root_iv.first != u32::MAX && root_iv.last == index as u32;
+        let index = planned.index as u32;
+        let last_reader = root_iv.first != u32::MAX && root_iv.last == index;
         let same_size = root_iv.size == u_iv.size && u_iv.size > 0;
         let mut alone = true;
-        for (i, &raw) in inputs.iter().enumerate() {
+        for (i, raw) in input_ids(desc).enumerate() {
             alone &= i == pair.input || root(intervals, raw)? != Some(r);
         }
         let allowed = refused.get(r) != Some(&REFUSED);
-        if !(last_reader && same_size && alone && allowed && u_iv.first == index as u32) {
+        if !(last_reader && same_size && alone && allowed && u_iv.first == index) {
             return Ok(());
         }
         intervals[r].last = root_iv.last.max(u_iv.last);
@@ -2126,16 +2118,15 @@ fn root_of(intervals: &[Interval], t: usize) -> Result<usize> {
     })
 }
 
-/// The in-place pair that an operator runs with, from its `plan` and the tensor ids of its inputs
-/// and outputs (`-1` for an omitted input): the pair it declares, if the planner merged it, that
-/// is, if its input and output have the same range of the arena.
+/// The in-place pair that the operator `desc` runs with, from its `plan`: the pair it declares, if
+/// the planner merged it, that is, if its input and output have the same range of the arena.
 ///
 /// Fails if another output shares memory with an output or an input of the operator. Two tensors
 /// alive at the same operator share memory only if the planner merged them, so this happens only
 /// if the backend planned differently while planning the memory.
 fn grant_in_place(
     plan: KernelPlan,
-    (inputs, outputs): (&[i32], &[i32]),
+    desc: &OpDesc<'_, '_>,
     locations: &[Location],
 ) -> Result<Option<InPlace>> {
     let range = |raw: i32| match tensor_index(raw, locations.len()) {
@@ -2149,23 +2140,22 @@ fn grant_in_place(
         _ => None,
     };
     let granted = plan.in_place.filter(|pair| {
-        let input = inputs.get(pair.input).and_then(|&raw| range(raw));
-        input.is_some() && input == outputs.get(pair.output).and_then(|&raw| range(raw))
+        let input = input_ids(desc).nth(pair.input).and_then(range);
+        input.is_some() && input == output_ids(desc).nth(pair.output).and_then(range)
     });
-    for (o, &output) in outputs.iter().enumerate() {
+    for (o, output) in output_ids(desc).enumerate() {
         let Some((start, end)) = range(output) else {
             continue;
         };
-        let inputs = inputs.iter().enumerate();
-        let other_inputs = inputs.filter(|&(i, _)| {
+        let other_inputs = input_ids(desc).enumerate().filter(|&(i, _)| {
             granted
                 != Some(InPlace {
                     input: i,
                     output: o,
                 })
         });
-        let other_outputs = outputs.iter().enumerate().filter(|&(j, _)| j != o);
-        for (_, &raw) in other_inputs.chain(other_outputs) {
+        let other_outputs = output_ids(desc).enumerate().filter(|&(j, _)| j != o);
+        for (_, raw) in other_inputs.chain(other_outputs) {
             if range(raw).is_some_and(|(s, e)| s < end && start < e) {
                 return Err(Error::new(ErrorCode::Unknown, Detail::None));
             }
@@ -2174,52 +2164,62 @@ fn grant_in_place(
     Ok(granted)
 }
 
-/// The operator descriptions of one operator, built on the stack, and the tensor ids of its
-/// inputs (`-1` for an omitted optional input) and outputs.
-struct OpDescs<'m> {
+/// The tensor descriptions of one operator, built on the stack.
+struct OpTensors<'m> {
     inputs: [Option<TensorDesc<'m>>; MAX_OP_INPUTS],
     outputs: [TensorDesc<'m>; MAX_OP_OUTPUTS],
-    input_ids: [i32; MAX_OP_INPUTS],
-    output_ids: [i32; MAX_OP_OUTPUTS],
 }
 
-impl OpDescs<'_> {
+impl OpTensors<'_> {
     const fn new() -> Self {
         Self {
             inputs: [None; MAX_OP_INPUTS],
             outputs: [NO_TENSOR; MAX_OP_OUTPUTS],
-            input_ids: [-1; MAX_OP_INPUTS],
-            output_ids: [-1; MAX_OP_OUTPUTS],
         }
     }
 }
 
-/// Builds in `descs` the description of operator `op` of the subgraph of `scope`, at `index` in
-/// the inlined graph. With `fused`, the operator is a composite operator that runs as this fused
-/// operation: its options are [`OpOptions::FusedComposite`].
+/// The tensor ids of the inputs of the operator `desc`, `-1` for an omitted optional input.
+/// [`describe`] sets the index of each tensor description to the tensor id.
+fn input_ids<'d>(desc: &'d OpDesc<'_, '_>) -> impl Iterator<Item = i32> + 'd {
+    let inputs = desc.inputs.iter();
+    inputs.map(|input| input.as_ref().map_or(-1, |tensor| tensor.index as i32))
+}
+
+/// The tensor ids of the outputs of the operator `desc`.
+fn output_ids<'d>(desc: &'d OpDesc<'_, '_>) -> impl Iterator<Item = i32> + 'd {
+    desc.outputs.iter().map(|tensor| tensor.index as i32)
+}
+
+/// Builds in `tensors` the description of operator `op` of the subgraph of `scope`, at `index`
+/// in the inlined graph. The index of each tensor description is the tensor id. With `fused`,
+/// the operator is a composite operator that runs as this fused operation: its options are
+/// [`OpOptions::FusedComposite`].
+// Not inlined: a firmware is smaller when this function stays out of `walk_planned_ops`
+// (measured for `thumbv7em-none-eabihf` with `opt-level = "s"`).
+#[inline(never)]
 fn describe<'m, 'd>(
     scope: &Scope<'m>,
     op: usize,
     index: usize,
     fused: Option<FusedComposite>,
-    descs: &'d mut OpDescs<'m>,
+    tensors: &'d mut OpTensors<'m>,
 ) -> Result<OpDesc<'m, 'd>> {
     let operator = scope.subgraph()?.operator(op)?;
     if operator.inputs.len() > MAX_OP_INPUTS || operator.outputs.len() > MAX_OP_OUTPUTS {
         return Err(Error::unsupported(Detail::UnsupportedStructure));
     }
-    let inputs = descs.inputs.iter_mut().zip(descs.input_ids.iter_mut());
-    for ((slot, id), raw) in inputs.zip(operator.inputs.iter()) {
-        if scope.is_variable(raw)? {
-            return Err(Error::unsupported(Detail::UnsupportedStructure));
-        }
-        *slot = scope.tensor(raw)?;
-        *id = slot.map_or(-1, |desc| desc.index as i32);
+    // The number of entries written: the description holds these entries only.
+    let (mut inputs, mut outputs) = (0usize, 0usize);
+    for raw in operator.inputs.iter() {
+        let tensor = scope.input_tensor(raw)?;
+        *tensors.inputs.get_mut(inputs).ok_or_else(malformed)? = tensor;
+        inputs += 1;
     }
-    let outputs = descs.outputs.iter_mut().zip(descs.output_ids.iter_mut());
-    for ((slot, id), raw) in outputs.zip(operator.outputs.iter()) {
-        *slot = scope.tensor(raw)?.ok_or_else(malformed)?;
-        *id = slot.index as i32;
+    for raw in operator.outputs.iter() {
+        let tensor = scope.tensor(raw)?.ok_or_else(malformed)?;
+        *tensors.outputs.get_mut(outputs).ok_or_else(malformed)? = tensor;
+        outputs += 1;
     }
     let options = match (fused, operator.options) {
         (None, options) => options,
@@ -2228,12 +2228,14 @@ fn describe<'m, 'd>(
         }
         (Some(_), _) => return Err(malformed()),
     };
+    let inputs = tensors.inputs.get(..inputs).ok_or_else(malformed)?;
+    let outputs = tensors.outputs.get(..outputs).ok_or_else(malformed)?;
     Ok(OpDesc {
         index: u32::try_from(index).map_err(|_| Error::unsupported(Detail::None))?,
         code: operator.code,
         options,
-        inputs: &descs.inputs[..operator.inputs.len()],
-        outputs: &descs.outputs[..operator.outputs.len()],
+        inputs,
+        outputs,
     })
 }
 
@@ -2277,8 +2279,86 @@ pub(crate) struct Choice<'r> {
     pub backend: &'static str,
     pub kind: BackendKind,
     pub plan: KernelPlan,
-    /// Number of inputs and outputs.
-    pub io: usize,
+}
+
+/// An operator of the inlined graph with its description, its kernel and the plan of the kernel:
+/// what [`walk_planned_ops`] gives each pass of loading.
+struct PlannedOp<'m, 'd, 'r> {
+    /// Index of the operator in the inlined graph.
+    index: usize,
+    /// Index of the operator in its subgraph.
+    op: usize,
+    /// Index of its subgraph in the model.
+    subgraph: usize,
+    /// Whether the operator starts a segment (see [`Visit::Operator`]).
+    segment: bool,
+    desc: &'d OpDesc<'m, 'd>,
+    selected: Selected<'r>,
+    plan: KernelPlan,
+}
+
+/// What [`walk_planned_ops`] calls for each operator. A trait with one method, and not
+/// `dyn FnMut`: a firmware is smaller with it (measured for `thumbv7em-none-eabihf` with
+/// `opt-level = "s"`).
+trait PlannedOpVisitor<'m, 'r> {
+    fn visit(&mut self, planned: &PlannedOp<'m, '_, 'r>) -> Result<()>;
+}
+
+impl<'m, 'r, F> PlannedOpVisitor<'m, 'r> for F
+where
+    F: FnMut(&PlannedOp<'m, '_, 'r>) -> Result<()>,
+{
+    fn visit(&mut self, planned: &PlannedOp<'m, '_, 'r>) -> Result<()> {
+        self(planned)
+    }
+}
+
+/// Walks the inlined graph of `opened` ([`inline::walk`]). For each operator, describes it,
+/// selects its kernel in `registry` and plans it, then calls `f`. An error of one of these
+/// steps, or a composite operator that cannot be inlined, stops the walk and is returned.
+///
+/// The passes of loading share this function: a firmware holds these steps once.
+fn walk_planned_ops<'m, 'r>(
+    opened: &Opened<'m>,
+    registry: &Registry<'r>,
+    target: Target,
+    mut f: impl FnMut(&PlannedOp<'m, '_, 'r>) -> Result<()>,
+) -> Result<Counts> {
+    walk_planned_ops_dyn(opened, registry, target, &mut f)
+}
+
+fn walk_planned_ops_dyn<'m, 'r>(
+    opened: &Opened<'m>,
+    registry: &Registry<'r>,
+    target: Target,
+    f: &mut dyn PlannedOpVisitor<'m, 'r>,
+) -> Result<Counts> {
+    inline::walk(opened, registry, target, |visit| {
+        let (index, scope, op, segment, fused) = match visit {
+            Visit::Instance { .. } => return Ok(()),
+            Visit::Refused { error, .. } => return Err(error),
+            Visit::Operator {
+                index,
+                scope,
+                op,
+                segment,
+                fused,
+            } => (index, scope, op, segment, fused),
+        };
+        let mut tensors = OpTensors::new();
+        let desc = describe(scope, op, index, fused, &mut tensors)?;
+        let selected = select(registry, target, &desc)?;
+        let plan = selected.kernel.plan(&desc)?;
+        f.visit(&PlannedOp {
+            index,
+            op,
+            subgraph: scope.subgraph_index()?,
+            segment,
+            desc: &desc,
+            selected,
+            plan,
+        })
+    })
 }
 
 /// Describes operator `op` of the subgraph of `scope`, at `index` in the inlined graph (as the
@@ -2295,8 +2375,8 @@ pub(crate) fn choose<'r>(
     fused: Option<FusedComposite>,
     persist: Option<&mut [u8]>,
 ) -> Result<Choice<'r>> {
-    let mut descs = OpDescs::new();
-    let desc = describe(scope, op, index, fused, &mut descs)?;
+    let mut tensors = OpTensors::new();
+    let desc = describe(scope, op, index, fused, &mut tensors)?;
     let selected = select(registry, target, &desc)?;
     let plan = selected.kernel.plan(&desc)?;
     if let Some(persist) = persist {
@@ -2312,7 +2392,6 @@ pub(crate) fn choose<'r>(
         backend: selected.backend,
         kind: selected.kind,
         plan,
-        io: desc.inputs.len() + desc.outputs.len(),
     })
 }
 #[cfg(test)]

@@ -268,8 +268,8 @@ exports produce (`TRANSPOSE`, `SLICE`, `STRIDED_SLICE`, `GATHER`, `SPLIT`, `SPLI
 
 **How much RAM and flash does it need?** RAM is exactly what `MemoryRequirements` reports for your
 model: 23.3 KiB for MLPerf Tiny keyword spotting, 92 KiB for visual wake words. The Nano 33 BLE
-example firmware, built with the kernels of the six operators of its model only, is 158 KB of
-flash, 54 KB of which is the model; with every int8 operator it is 299 KB
+example firmware, built with the kernels of the six operators of its model only, is 147 KB of
+flash, 54 KB of which is the model; with every int8 operator it is 288 KB
 ([code size](documentation/reference/memory.md#code-size),
 [reduce the code size](documentation/how-to-guides/reduce-code-size.md)).
 
