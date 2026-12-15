@@ -55,12 +55,6 @@ impl<'m> Vector<'m> {
         Ok(Self { buf, start, len })
     }
 
-    /// Number of elements.
-    #[inline]
-    pub(crate) fn len(&self) -> usize {
-        self.len
-    }
-
     /// Position of the length prefix, for error reports.
     #[inline]
     pub(crate) fn pos(&self) -> usize {
@@ -76,38 +70,69 @@ impl<'m> Vector<'m> {
             .and_then(|end| self.buf.get(self.start..end))
             .unwrap_or(&[])
     }
+}
 
-    /// Position of element `index`, assuming 4-byte elements.
-    fn slot(&self, index: usize) -> Result<usize> {
+/// A vector of tables inside a known buffer: start offset of the first slot and element count.
+#[derive(Clone, Copy)]
+pub(crate) struct TableSpan {
+    start: usize,
+    len: usize,
+}
+
+impl TableSpan {
+    /// An empty vector of tables.
+    pub(crate) const EMPTY: Self = Self { start: 4, len: 0 };
+
+    /// Number of tables.
+    #[inline]
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Position of the length prefix, for error reports.
+    #[inline]
+    fn pos(&self) -> usize {
+        self.start - 4
+    }
+
+    /// The table at `index` inside `buf`.
+    pub(crate) fn get<'m>(&self, buf: &'m [u8], index: usize) -> Result<Table<'m>> {
         if index >= self.len {
             return Err(Error::malformed(self.pos()));
         }
-        Ok(self.start + index * 4)
+        Table::at(buf, follow(buf, self.start + index * 4)?)
     }
 }
 
 /// A vector of tables (a vector of offsets to tables).
 #[derive(Clone, Copy)]
-pub(crate) struct Tables<'m>(Vector<'m>);
+pub(crate) struct Tables<'m> {
+    buf: &'m [u8],
+    span: TableSpan,
+}
 
 impl<'m> Tables<'m> {
     /// An empty vector.
-    pub(crate) const EMPTY: Self = Self(Vector {
+    pub(crate) const EMPTY: Self = Self {
         buf: &[],
-        start: 4,
-        len: 0,
-    });
+        span: TableSpan::EMPTY,
+    };
+
+    /// The buffer-independent span of this table vector.
+    #[inline]
+    pub(crate) fn span(&self) -> TableSpan {
+        self.span
+    }
 
     /// Number of tables.
     #[inline]
     pub(crate) fn len(&self) -> usize {
-        self.0.len()
+        self.span.len()
     }
 
     /// The table at `index`.
     pub(crate) fn get(&self, index: usize) -> Result<Table<'m>> {
-        let slot = self.0.slot(index)?;
-        Table::at(self.0.buf, follow(self.0.buf, slot)?)
+        self.span.get(self.buf, index)
     }
 }
 
@@ -117,8 +142,8 @@ pub(crate) struct Table<'m> {
     buf: &'m [u8],
     pos: usize,
     vtable: usize,
-    vtable_len: usize,
-    inline_len: usize,
+    vtable_len: u16,
+    inline_len: u16,
 }
 
 impl<'m> Table<'m> {
@@ -130,12 +155,12 @@ impl<'m> Table<'m> {
             .and_then(|p| p.checked_sub(i64::from(soffset)))
             .and_then(|v| usize::try_from(v).ok())
             .ok_or(Error::malformed(pos))?;
-        let vtable_len = usize::from(read::<u16>(buf, vtable)?);
-        let inline_len = usize::from(read::<u16>(buf, vtable + 2)?);
-        if vtable_len < 4 || vtable_len % 2 != 0 || vtable + vtable_len > buf.len() {
+        let vtable_len = read::<u16>(buf, vtable)?;
+        let inline_len = read::<u16>(buf, vtable + 2)?;
+        if vtable_len < 4 || vtable_len % 2 != 0 || vtable + usize::from(vtable_len) > buf.len() {
             return Err(Error::malformed(vtable));
         }
-        if inline_len < 4 || pos + inline_len > buf.len() {
+        if inline_len < 4 || pos + usize::from(inline_len) > buf.len() {
             return Err(Error::malformed(vtable));
         }
         Ok(Self {
@@ -162,14 +187,14 @@ impl<'m> Table<'m> {
     /// Position of field `id`, which must hold `size` bytes, or `None` if it is absent.
     pub(crate) fn field(&self, id: u16, size: usize) -> Result<Option<usize>> {
         let slot = 4 + 2 * usize::from(id);
-        if slot + 2 > self.vtable_len {
+        if slot + 2 > usize::from(self.vtable_len) {
             return Ok(None);
         }
         let voffset = usize::from(read::<u16>(self.buf, self.vtable + slot)?);
         if voffset == 0 {
             return Ok(None);
         }
-        if voffset + size > self.inline_len {
+        if voffset + size > usize::from(self.inline_len) {
             return Err(Error::malformed(self.vtable + slot));
         }
         Ok(Some(self.pos + voffset))
@@ -231,7 +256,18 @@ impl<'m> Table<'m> {
 
     /// The table vector field `id`, empty if absent.
     pub(crate) fn tables(&self, id: u16) -> Result<Tables<'m>> {
-        Ok(self.vector(id, 4)?.map_or(Tables::EMPTY, Tables))
+        Ok(self.vector(id, 4)?.map_or(Tables::EMPTY, |v| Tables {
+            buf: v.buf,
+            span: TableSpan {
+                start: v.start,
+                len: v.len,
+            },
+        }))
+    }
+
+    /// The span of table vector field `id`, empty if absent.
+    pub(crate) fn table_span(&self, id: u16) -> Result<TableSpan> {
+        Ok(self.tables(id)?.span())
     }
 
     /// The string field `id`: UTF-8 and NUL-terminated.
