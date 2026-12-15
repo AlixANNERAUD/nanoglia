@@ -443,3 +443,86 @@ fn states_keep_one_allocation_per_graph_and_context() {
         assert_eq!(counting.0.load(Ordering::SeqCst), 2);
     }
 }
+
+/// A defect of a model or of its load options. The variants are in the order in which loading
+/// reports them.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+enum Defect {
+    /// An operator reads a tensor that no operator produces.
+    Dataflow,
+    /// A graph output that no operator produces.
+    Output,
+    /// A pinned input that is not an input.
+    Pinned,
+    /// A state whose input is not an input.
+    State,
+    /// A graph input whose size in bytes cannot be computed.
+    Size,
+}
+
+/// What loading and `ModelReport` return for `ABS` from a state `[8, 4]` to its new value,
+/// loaded with the state and a pinned input, with these defects.
+fn load_with_defects(defects: &[Defect]) -> Error {
+    let has = |defect| defects.contains(&defect);
+    let tensors = [
+        ("state", &[8, 4][..], 0),
+        ("new_state", &[8, 4][..], 0),
+        ("orphan", &[8, 4][..], 0),
+        ("from_orphan", &[8, 4][..], 0),
+        ("huge", &[1 << 16; 4][..], 0),
+    ];
+    let mut inputs = vec![0];
+    let mut outputs = vec![1];
+    let mut operators = vec![(ABS, &[0][..], &[1][..])];
+    if has(Defect::Dataflow) {
+        operators.push((ABS, &[2], &[3]));
+    }
+    if has(Defect::Output) {
+        outputs.push(2);
+    }
+    if has(Defect::Size) {
+        inputs.push(4);
+    }
+    let subgraph = graph_with(&tensors, &inputs, &outputs, &operators, &[]);
+    let model = common::Aligned::copy(&model_with(vec![subgraph], &[]));
+    let pinned = [0, if has(Defect::Pinned) { 9 } else { 0 }];
+    let not_an_input = StatePair {
+        input: 7,
+        output: 0,
+    };
+    let states = [STATE, not_an_input];
+    let states = &states[..if has(Defect::State) { 2 } else { 1 }];
+    let options = LoadOptions::new()
+        .with_pinned_inputs(&pinned)
+        .with_states(states);
+    let error = load(model.bytes(), options).map(|_| ()).unwrap_err();
+    assert_eq!(breakdown(model.bytes(), options), Err(error), "{defects:?}");
+    error
+}
+
+#[test]
+fn a_model_with_two_defects_gets_the_error_of_the_first_check() {
+    use Defect::{Dataflow, Output, Pinned, Size, State};
+    let malformed = Error::new(
+        ErrorCode::InvalidEncoding,
+        Detail::MalformedModel { offset: 0 },
+    );
+    let out_of_range = |index| Error::invalid_argument(Detail::IndexOutOfRange { index });
+    let size = Error::unsupported(Detail::ShapeMismatch { tensor: 4 });
+    let defects = [
+        (Dataflow, malformed),
+        (Output, malformed),
+        (Pinned, out_of_range(9)),
+        (State, out_of_range(7)),
+        (Size, size),
+    ];
+    for (first, error) in defects {
+        assert_eq!(load_with_defects(&[first]), error, "{first:?}");
+        for (second, _) in defects {
+            if first < second {
+                let both = load_with_defects(&[first, second]);
+                assert_eq!(both, error, "{first:?} and {second:?}");
+            }
+        }
+    }
+}
