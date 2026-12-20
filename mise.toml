@@ -36,7 +36,7 @@ description = "Check out the CMSIS-NN and ESP-NN submodules (run it after clonin
 run = "git submodule update --init --recursive"
 
 [tasks.fmt]
-description = "Check formatting, of the library workspace, of the emulation firmware, of the train-to-device example, of hardware/ and of the language model firmware"
+description = "Check formatting, of the library workspace, of the emulation firmware, of the train-to-device example, of hardware/, of the language model firmware and of the keyword-spotting example"
 run = [
   "cargo fmt --all --check",
   # Its own workspace (emulation/Cargo.toml); its clippy runs in test-emulated, which has its
@@ -49,6 +49,8 @@ run = [
   "cargo fmt --all --check --manifest-path hardware/Cargo.toml",
   # The language model firmware of the Nano 33 BLE and its library, their own workspace too.
   "cargo fmt --all --check --manifest-path examples/nano33ble-language-model/Cargo.toml",
+  # The keyword-spotting example, its own workspace too.
+  "cargo fmt --all --check --manifest-path examples/keyword-spotting-web/Cargo.toml",
 ]
 
 [tasks.clippy]
@@ -474,6 +476,16 @@ RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=cortex-m4" cargo build --release --targe
 arm-none-eabi-objcopy -O binary target/thumbv7em-none-eabihf/release/nanoglia-example-nano33ble-language-model target/nano33ble-language-model.bin
 bossac -d --port="${NANOGLIA_NANO33BLE_PORT:-ttyACM0}" -U -i -e -w -v target/nano33ble-language-model.bin -R
 """
+
+[tasks.example-keyword-spotting-web]
+description = "Test on the host the library of the keyword-spotting example (examples/keyword-spotting-web): the golden case of the model and four Speech Commands clips"
+# Its own workspace.
+dir = "{{config_root}}/examples/keyword-spotting-web"
+env.RUSTFLAGS = "-D warnings"
+run = [
+  "cargo clippy -p nanoglia-example-keyword-spotting --all-targets",
+  "cargo test -p nanoglia-example-keyword-spotting",
+]
 
 [tasks.example-train-to-device]
 description = "Run the Rust and C programs of the train-and-deploy tutorial (examples/train-to-device) on the committed reference model: every test vector must give LiteRT's bytes"
