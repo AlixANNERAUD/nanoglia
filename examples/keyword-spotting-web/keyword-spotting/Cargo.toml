@@ -21,6 +21,17 @@ nanoglia = { path = "../../../crates/nanoglia", default-features = false, featur
 ] }
 # The natural logarithm of the window normalization, without `std`.
 libm = "0.2"
+# The MFCC of `tf.signal` (`KeywordSpottingMfcc`), from the commit of the pull request that adds it
+# (https://github.com/AlixANNERAUD/nanoaudio/pull/161): no release of nanoaudio has it yet. Move to
+# the crates.io version of nanoaudio-analysis, with the feature `fft`, after the next nanoaudio
+# release, and the nanoaudio crates of the `web` package and of the tests with it.
+nanoaudio-analysis = { git = "https://github.com/AlixANNERAUD/nanoaudio", rev = "8e54e129d6dfef53aeed4c884057247a0c5ac80f", features = ["fft"] }
+
+[dev-dependencies]
+# Reads the WAV clips of the tests. The commit of nanoaudio-analysis, so that the two share one
+# nanoaudio-core.
+nanoaudio-core = { git = "https://github.com/AlixANNERAUD/nanoaudio", rev = "8e54e129d6dfef53aeed4c884057247a0c5ac80f" }
+nanoaudio-wav = { git = "https://github.com/AlixANNERAUD/nanoaudio", rev = "8e54e129d6dfef53aeed4c884057247a0c5ac80f" }
 
 [lints]
 workspace = true

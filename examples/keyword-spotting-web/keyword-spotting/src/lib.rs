@@ -3,7 +3,8 @@
 //! allocator that the caller passes, as nanoglia requires. Tested on the host.
 //!
 //! - [`Window`]: the last [`FRAMES`] MFCC frames and the peak of the audio that they cover;
-//! - [`Classifier`]: the model loaded with nanoglia, the quantization of a window, the scores.
+//! - [`Classifier`]: the model loaded with nanoglia, the quantization of a window, the scores;
+//! - [`Spotter`]: the MFCC frames of 16 kHz samples, the window, an inference every few frames.
 //!
 //! The model is `testdata/mlperf-tiny/kws_ref_model.tflite`, embedded at build time. It was
 //! trained on one-second clips of the Speech Commands dataset, with the features of
@@ -15,9 +16,11 @@
 #![no_std]
 
 pub mod classifier;
+pub mod spotter;
 pub mod window;
 
 pub use classifier::{Classifier, SetupError, model};
+pub use spotter::Spotter;
 pub use window::Window;
 
 /// The sample rate of the audio, in Hz.

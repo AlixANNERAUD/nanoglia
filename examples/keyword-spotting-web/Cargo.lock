@@ -9,6 +9,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c880a97d28a3681c0267bd29cff89621202715b065127cd445fa0f0fe0aa2880"
 
 [[package]]
+name = "autocfg"
+version = "1.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
+
+[[package]]
 name = "cc"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -17,6 +23,12 @@ dependencies = [
  "find-msvc-tools",
  "shlex",
 ]
+
+[[package]]
+name = "cfg-if"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "find-msvc-tools"
@@ -29,6 +41,67 @@ name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+
+[[package]]
+name = "microfft"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2b6673eb0cc536241d6734c2ca45abfdbf90e9e7791c66a36a7ba3c315b76cf"
+dependencies = [
+ "cfg-if",
+ "num-complex",
+ "static_assertions",
+]
+
+[[package]]
+name = "nanoaudio-adpcm"
+version = "0.1.2"
+source = "git+https://github.com/AlixANNERAUD/nanoaudio?rev=8e54e129d6dfef53aeed4c884057247a0c5ac80f#8e54e129d6dfef53aeed4c884057247a0c5ac80f"
+dependencies = [
+ "nanoaudio-core",
+]
+
+[[package]]
+name = "nanoaudio-analysis"
+version = "0.1.1"
+source = "git+https://github.com/AlixANNERAUD/nanoaudio?rev=8e54e129d6dfef53aeed4c884057247a0c5ac80f#8e54e129d6dfef53aeed4c884057247a0c5ac80f"
+dependencies = [
+ "libm",
+ "microfft",
+ "nanoaudio-core",
+ "nanoaudio-dsp",
+]
+
+[[package]]
+name = "nanoaudio-core"
+version = "0.1.1"
+source = "git+https://github.com/AlixANNERAUD/nanoaudio?rev=8e54e129d6dfef53aeed4c884057247a0c5ac80f#8e54e129d6dfef53aeed4c884057247a0c5ac80f"
+
+[[package]]
+name = "nanoaudio-dsp"
+version = "0.1.1"
+source = "git+https://github.com/AlixANNERAUD/nanoaudio?rev=8e54e129d6dfef53aeed4c884057247a0c5ac80f#8e54e129d6dfef53aeed4c884057247a0c5ac80f"
+dependencies = [
+ "nanoaudio-core",
+]
+
+[[package]]
+name = "nanoaudio-g711"
+version = "0.1.2"
+source = "git+https://github.com/AlixANNERAUD/nanoaudio?rev=8e54e129d6dfef53aeed4c884057247a0c5ac80f#8e54e129d6dfef53aeed4c884057247a0c5ac80f"
+dependencies = [
+ "nanoaudio-core",
+]
+
+[[package]]
+name = "nanoaudio-wav"
+version = "0.1.2"
+source = "git+https://github.com/AlixANNERAUD/nanoaudio?rev=8e54e129d6dfef53aeed4c884057247a0c5ac80f#8e54e129d6dfef53aeed4c884057247a0c5ac80f"
+dependencies = [
+ "nanoaudio-adpcm",
+ "nanoaudio-core",
+ "nanoaudio-g711",
+]
 
 [[package]]
 name = "nanoglia"
@@ -84,6 +157,9 @@ name = "nanoglia-example-keyword-spotting"
 version = "0.0.0"
 dependencies = [
  "libm",
+ "nanoaudio-analysis",
+ "nanoaudio-core",
+ "nanoaudio-wav",
  "nanoglia",
 ]
 
@@ -103,7 +179,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "num-complex"
+version = "0.4.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73f88a1307638156682bada9d7604135552957b7818057dcef22705b4d509495"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
+name = "num-traits"
+version = "0.2.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
+dependencies = [
+ "autocfg",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "static_assertions"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
