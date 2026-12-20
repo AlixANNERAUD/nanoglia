@@ -1,0 +1,26 @@
+[package]
+name = "nanoglia-example-keyword-spotting"
+description = "Keyword spotting with the MLPerf Tiny DS-CNN model: 16 kHz samples in, keyword and score out. MFCC features from nanoaudio, inference with nanoglia; no_std, tested on the host."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+# Only the kernels of the six operators of the keyword-spotting model, int8 only (no `float`, no
+# `int16`), as examples/nano33ble.
+nanoglia = { path = "../../../crates/nanoglia", default-features = false, features = [
+  "cmsis-nn",
+  "kernels",
+  "op-average-pool-2d",
+  "op-conv-2d",
+  "op-depthwise-conv-2d",
+  "op-fully-connected",
+  "op-reshape",
+  "op-softmax",
+] }
+# The natural logarithm of the window normalization, without `std`.
+libm = "0.2"
+
+[lints]
+workspace = true
