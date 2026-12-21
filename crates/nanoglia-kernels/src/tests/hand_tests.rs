@@ -839,6 +839,80 @@ fn depthwise_tflm_vectors() {
     assert_eq!(out, [71., -34., 99., -20., 91., -26., 127., -4.]);
 }
 
+/// A window whose input coordinates do not fit in an `i32` is refused: the kernels compute them
+/// in `i32`. Only descriptions are built: no operator runs.
+#[test]
+fn window_coordinates_that_overflow_are_refused() {
+    let conv = |dilation: i32| {
+        let options = OpOptions::Conv2D(Conv2DOptions {
+            padding: Padding::Same,
+            stride_w: 1,
+            stride_h: 1,
+            dilation_w: 1,
+            dilation_h: dilation,
+            activation: Activation::None,
+        });
+        op(
+            BuiltinOp::CONV_2D,
+            options,
+            &[
+                Some(t(0, DataType::F32, &[1, 1, 1, 1])),
+                Some(t(1, DataType::F32, &[1, 3, 1, 1])),
+            ],
+            &[t(2, DataType::F32, &[1, 1, 1, 1])],
+        )
+    };
+    let depthwise = |dilation: i32| {
+        let options = OpOptions::DepthwiseConv2D(DepthwiseConv2DOptions {
+            padding: Padding::Same,
+            stride_w: 1,
+            stride_h: 1,
+            depth_multiplier: 1,
+            dilation_w: 1,
+            dilation_h: dilation,
+            activation: Activation::None,
+        });
+        op(
+            BuiltinOp::DEPTHWISE_CONV_2D,
+            options,
+            &[
+                Some(t(0, DataType::F32, &[1, 1, 1, 1])),
+                Some(t(1, DataType::F32, &[1, 3, 1, 1])),
+            ],
+            &[t(2, DataType::F32, &[1, 1, 1, 1])],
+        )
+    };
+    let pool = |code: BuiltinOp, filter: i32| {
+        let options = OpOptions::Pool2D(Pool2DOptions {
+            padding: Padding::Same,
+            stride_w: 1,
+            stride_h: 1,
+            filter_w: 1,
+            filter_h: filter,
+            activation: Activation::None,
+        });
+        op(
+            code,
+            options,
+            &[Some(t(0, DataType::F32, &[1, (1 << 30) + 1, 1, 1]))],
+            &[t(1, DataType::F32, &[1, (1 << 30) + 1, 1, 1])],
+        )
+    };
+    // The same operators with small windows run.
+    assert!(select(&conv(2)).is_some());
+    assert!(select(&depthwise(2)).is_some());
+    // `(filter - 1) * dilation` is 2^31 or more: `dilation * filter_y` overflows.
+    for dilation in [1 << 30, i32::MAX] {
+        assert!(select(&conv(dilation)).is_none());
+        assert!(select(&depthwise(dilation)).is_none());
+    }
+    // `out - 1 + filter - 1` is 2^31 or more: the end of the window overflows.
+    for code in [BuiltinOp::MAX_POOL_2D, BuiltinOp::AVERAGE_POOL_2D] {
+        assert!(select(&pool(code, 3)).is_some());
+        assert!(select(&pool(code, i32::MAX)).is_none());
+    }
+}
+
 fn fc_options(activation: Activation) -> OpOptions<'static> {
     OpOptions::FullyConnected(FullyConnectedOptions {
         activation,

@@ -335,8 +335,19 @@ pub(crate) struct Window {
     pub pad_w: i32,
 }
 
+/// Whether the largest coordinate that a window operator reads along one axis,
+/// `(out - 1) * stride + (filter - 1) * dilation`, fits in an `i32`. The kernels compute the
+/// coordinates in `i32`: when this holds, no sum or product of the window arithmetic overflows
+/// (the padding is not more than half of it, and a coordinate is never below minus the padding).
+fn reach_fits(out: i32, filter: i32, stride: i32, dilation: i32) -> bool {
+    let reach = (i64::from(out) - 1).max(0) * i64::from(stride)
+        + (i64::from(filter) - 1) * i64::from(dilation);
+    i32::try_from(reach).is_ok()
+}
+
 /// Checks the output size of a 2D window operator and computes its padding
-/// (TFLite `ComputePaddingHeightWidth`).
+/// (TFLite `ComputePaddingHeightWidth`). Refuses a window whose coordinates do not fit in an
+/// `i32`: the kernels would overflow.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn window(
     output: &TensorDesc<'_>,
@@ -359,6 +370,11 @@ pub(crate) fn window(
     let expected_h = compute_out_size(padding, in_h, filter_h, stride_h, dilation_h);
     let expected_w = compute_out_size(padding, in_w, filter_w, stride_w, dilation_w);
     if i64::from(out_h) != expected_h || i64::from(out_w) != expected_w {
+        return Err(shape_mismatch(output));
+    }
+    if !reach_fits(out_h, filter_h, stride_h, dilation_h)
+        || !reach_fits(out_w, filter_w, stride_w, dilation_w)
+    {
         return Err(shape_mismatch(output));
     }
     Ok(Window {
