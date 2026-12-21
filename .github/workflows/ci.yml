@@ -124,6 +124,10 @@ jobs:
           # default model, testdata/language-model, without a vocabulary.
           - name: Nano 33 BLE language model
             task: example-nano33ble-language-model
+          # The library of the keyword-spotting example on the host: the golden case of the
+          # model and four Speech Commands clips.
+          - name: Keyword spotting example
+            task: example-keyword-spotting-web
           # The C API's static library for Cortex-M4F, linked without any C library.
           - name: C library for Cortex-M4F
             task: cross-c

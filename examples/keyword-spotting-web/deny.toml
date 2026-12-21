@@ -1,0 +1,22 @@
+# cargo-deny for the keyword-spotting example, which is not published: `mise run deny` checks its
+# licenses, bans and sources. The allow-list is the one of the root deny.toml. The nanoaudio crates
+# come from a git commit of nanoaudio until a release has `KeywordSpottingMfcc` (see
+# keyword-spotting/Cargo.toml): allow that repository only.
+[graph]
+all-features = true
+
+[licenses]
+version = 2
+# MPL-2.0: one file of nanoglia-kernels, `src/eigen.rs`, ported from Eigen.
+allow = ["Apache-2.0", "MIT", "MPL-2.0", "Unicode-3.0"]
+confidence-threshold = 0.9
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-git = ["https://github.com/AlixANNERAUD/nanoaudio"]

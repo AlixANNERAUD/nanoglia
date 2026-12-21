@@ -112,6 +112,8 @@ The [first-inference tutorial](documentation/tutorials/first-inference.md) walks
 and [`examples/nano33ble`](examples/nano33ble) is a complete firmware for the Arduino Nano 33 BLE.
 [`examples/nano33ble-language-model`](examples/nano33ble-language-model) runs a small language model
 on the same board behind its USB serial port (not yet run on a board).
+[`examples/keyword-spotting-web`](examples/keyword-spotting-web) spots keywords in 16 kHz audio,
+with [nanoaudio](https://github.com/AlixANNERAUD/nanoaudio) for the MFCC features.
 
 ## C and C++
 
