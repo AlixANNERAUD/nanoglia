@@ -66,7 +66,7 @@ impl<A: Allocator + Clone> Spotter<A> {
             if let Some(coefficients) = self.mfcc.push(f32::from(sample) / 32768.0) {
                 let peak = self.hop_peak.max(self.previous_peak);
                 self.window.push(*coefficients, f32::from(peak) / 32768.0);
-                self.since += 1;
+                self.since = self.since.saturating_add(1);
                 frames += 1;
             }
             if self.hop_len == HOP_LENGTH {
@@ -84,8 +84,12 @@ impl<A: Allocator + Clone> Spotter<A> {
         self.window.is_full() && self.since >= self.stride
     }
 
-    /// Runs the model on the window ([`Classifier::classify`]).
-    pub fn classify(&mut self) -> Result<Scores, Error> {
+    /// Runs the model on the window ([`Classifier::classify`]). Returns `None`, without running
+    /// the model, while the window does not hold [`FRAMES`](crate::FRAMES) frames.
+    pub fn classify(&mut self) -> Result<Option<Scores>, Error> {
+        if !self.window.is_full() {
+            return Ok(None);
+        }
         self.since = 0;
         self.classifier.classify(&self.window)
     }

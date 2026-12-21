@@ -52,8 +52,11 @@ mise run example-keyword-spotting-web
   kernels, byte for byte.
 - `keyword-spotting/tests/clips.rs`: end to end on real speech. Each clip of `clips/` (`yes`,
   `no`, `stop`, `silence`) must give its keyword with a probability above 0.9: pushed at once,
-  pushed one hop at a time (the same scores), and at an eighth of its level (the normalization
-  of the window).
+  pushed one hop at a time (the same scores), and at 1/8 and 1/64 of its level (the
+  normalization of the window). A window that is not full gives no scores. A stream of silence,
+  `yes` and silence, pushed one hop at a time with an inference every 5 frames, gives `yes` only
+  in the windows that hold some of the word, and the scores of each clip alone in the windows
+  that hold exactly one clip.
 - Unit tests of the window: order of the frames, normalization.
 
 ## Limits

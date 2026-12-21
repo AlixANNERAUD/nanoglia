@@ -40,7 +40,7 @@ fn spot(spotter: &mut Spotter<&Arena>, samples: &[i16], block: usize) -> Scores 
     // One second of audio: exactly the 49 frames of the model, as in the training.
     assert_eq!(frames, FRAMES);
     assert!(spotter.is_due());
-    spotter.classify().unwrap()
+    spotter.classify().unwrap().unwrap()
 }
 
 #[test]
@@ -59,10 +59,76 @@ fn each_clip_gives_its_keyword() {
         // The page pushes one hop at a time: the same frames, the same scores.
         assert_eq!(spot(&mut spotter, &samples, HOP_LENGTH), scores, "{name}");
 
-        // A quieter microphone: the window normalization gives the keyword again.
-        let quiet: Vec<i16> = samples.iter().map(|sample| sample / 8).collect();
-        let quiet = spot(&mut spotter, &quiet, HOP_LENGTH);
-        assert_eq!(quiet.keyword(), keyword, "{name}, quiet: {quiet:?}");
-        assert!(quiet.score() > 0.9, "{name}, quiet: {quiet:?}");
+        // Quieter microphones: the window normalization gives the keyword again.
+        for divisor in [8, 64] {
+            let quiet: Vec<i16> = samples.iter().map(|sample| sample / divisor).collect();
+            let quiet = spot(&mut spotter, &quiet, HOP_LENGTH);
+            println!(
+                "{name} / {divisor}: {} {:.3}",
+                quiet.keyword(),
+                quiet.score()
+            );
+            assert_eq!(quiet.keyword(), keyword, "{name} / {divisor}: {quiet:?}");
+            assert!(quiet.score() > 0.9, "{name} / {divisor}: {quiet:?}");
+        }
     }
+}
+
+#[test]
+fn a_partial_window_gives_no_scores() {
+    let mut memory = vec![0; 32 * 1024];
+    let arena = Arena::new(&mut memory);
+    let mut spotter = Spotter::new_in(&arena).unwrap();
+    let samples = read("yes");
+    let (first, last) = samples.split_at(samples.len() - HOP_LENGTH);
+    assert_eq!(spotter.push(first), FRAMES - 1);
+    assert!(!spotter.is_due());
+    assert_eq!(spotter.classify().unwrap(), None);
+    assert_eq!(spotter.push(last), 1);
+    assert!(spotter.is_due());
+    assert_eq!(spotter.classify().unwrap().unwrap().keyword(), "yes");
+}
+
+/// One second of silence, `yes`, one second of silence, pushed one hop at a time with an
+/// inference every 5 frames, as the page does: `yes` comes only from the windows that hold some
+/// of the word, and the windows that hold exactly one clip give the scores of that clip alone.
+#[test]
+fn a_stream_gives_each_keyword_at_its_time() {
+    let mut memory = vec![0; 32 * 1024];
+    let arena = Arena::new(&mut memory);
+    let mut spotter = Spotter::new_in(&arena).unwrap();
+    let silence = read("silence");
+    let yes = read("yes");
+    let alone = [
+        spot(&mut spotter, &silence, silence.len()),
+        spot(&mut spotter, &yes, yes.len()),
+    ];
+
+    spotter.clear();
+    let mut spotter = spotter.with_stride(5);
+    let stream = [&silence[..], &yes[..], &silence[..]].concat();
+    // The first sample of each window, and its scores. A window covers one second: frame `n`
+    // starts at sample `HOP_LENGTH * n`.
+    let mut results = Vec::new();
+    let mut frames = 0;
+    for block in stream.chunks(HOP_LENGTH) {
+        frames += spotter.push(block);
+        if spotter.is_due() {
+            let start = HOP_LENGTH * (frames - FRAMES);
+            results.push((start, spotter.classify().unwrap().unwrap()));
+        }
+    }
+
+    let second = SAMPLE_RATE as usize;
+    for (start, scores) in &results {
+        // Only a window that holds some of the word, from 1 s to 2 s, may give `yes`.
+        if scores.keyword() == "yes" {
+            assert!(0 < *start && *start < 2 * second, "{start}: {scores:?}");
+        }
+    }
+    // The stride of 5 frames, 1600 samples, puts a window on each second of the stream.
+    let at = |start| results.iter().find(|result| result.0 == start).unwrap().1;
+    assert_eq!(at(0), alone[0]);
+    assert_eq!(at(second), alone[1]);
+    assert_eq!(at(2 * second), alone[0]);
 }

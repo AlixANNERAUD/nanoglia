@@ -146,15 +146,19 @@ impl<A: Allocator + Clone> Classifier<A> {
         Ok(output)
     }
 
-    /// Runs the model on the normalized features of `window`. The window must be full
-    /// ([`Window::is_full`]): the missing frames count as zeros.
-    pub fn classify(&mut self, window: &Window) -> Result<Scores, Error> {
+    /// Runs the model on the normalized features of `window`. Returns `None`, without running the
+    /// model, while the window is not full ([`Window::is_full`]): the training never gave the
+    /// model the zeros of the missing frames.
+    pub fn classify(&mut self, window: &Window) -> Result<Option<Scores>, Error> {
+        if !window.is_full() {
+            return Ok(None);
+        }
         let input = self.quantize(&window.features());
         let output = self.run(&input)?;
         let mut probabilities = [0.0; LABELS.len()];
         for (probability, value) in probabilities.iter_mut().zip(output) {
             *probability = self.output.scale * (i32::from(value) - self.output.zero_point) as f32;
         }
-        Ok(Scores { probabilities })
+        Ok(Some(Scores { probabilities }))
     }
 }
