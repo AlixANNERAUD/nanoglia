@@ -24,12 +24,17 @@ const LATE: f64 = 0.5;
 /// never fill a window.
 const CAUGHT_UP: f64 = 0.25;
 
-/// The longest time between two blocks in a row, in seconds, before the page counts a gap. Two
-/// blocks complete one hop (20 ms) apart, give or take one render quantum of 128 samples (8 ms or
-/// less with an audio context at 16 kHz or more): a block completes in the render quantum that
-/// holds its last sample. One hop and a half, 30 ms, means that samples between the two blocks
-/// are missing.
-const GAP: f64 = 1.5 * HOP_LENGTH as f64 / SAMPLE_RATE as f64;
+/// The number of frames of a render quantum of an audio worklet.
+const RENDER_QUANTUM: f64 = 128.0;
+
+/// The longest time between two blocks in a row, in seconds, before the page counts a gap, for an
+/// audio context at `context_rate`. Two blocks complete one hop (20 ms) apart, give or take one
+/// render quantum (8 ms at 16 kHz, 2.7 ms at 48 kHz): a block completes in the render quantum that
+/// holds its last sample. A longer time means that samples between the two blocks may be missing:
+/// the limit is one hop and one quantum and a half.
+fn gap_limit(context_rate: f32) -> f64 {
+    HOP_LENGTH as f64 / SAMPLE_RATE as f64 + 1.5 * RENDER_QUANTUM / f64::from(context_rate.max(1.0))
+}
 
 /// In the audio worklet: collects the captured samples into blocks of one hop and posts each
 /// block to the page, as `[samples, time]`: an `Int16Array` and the `currentTime` of the audio
@@ -39,8 +44,9 @@ const GAP: f64 = 1.5 * HOP_LENGTH as f64 / SAMPLE_RATE as f64;
 /// does not fill the ring buffer: the queue of messages grows instead, and the page measures its
 /// delay from the time of each block. If a post fails, the block keeps its time and the next
 /// render quantum posts it again; the samples captured meanwhile fill the ring buffer, and
-/// `nanoaudio-web` counts the render quanta that it drops as overruns. The next block then
-/// completes later than one hop after the held one, and the page starts a new window there.
+/// `nanoaudio-web` counts the render quanta that it drops as overruns. A post held longer than
+/// the gap limit makes the next block complete late, and the page starts a new window there,
+/// whether or not the ring buffer dropped samples: only an overrun loses samples.
 struct Forward {
     block: [u8; 2 * HOP_LENGTH],
     len: usize,
@@ -140,6 +146,8 @@ struct Listener {
     delay: Rc<Delay>,
     /// The time of the previous block.
     previous: Option<f64>,
+    /// The longest time between two blocks in a row before the window has a gap, in seconds.
+    gap_limit: f64,
     /// The page skips the blocks that arrive, until one arrives earlier than [`CAUGHT_UP`].
     skipping: bool,
     /// Samples are missing since the last block that the page processed: skipped blocks, or
@@ -163,7 +171,7 @@ impl Listener {
         if self
             .previous
             .replace(time)
-            .is_some_and(|previous| time - previous > GAP)
+            .is_some_and(|previous| time - previous > self.gap_limit)
         {
             self.gap = true;
         }
@@ -265,8 +273,8 @@ pub struct Session {
 
 #[wasm_bindgen]
 impl Session {
-    /// The time between the capture of the last block, when its last sample arrived in the
-    /// worklet, and its arrival on the page, in milliseconds. It grows when the page cannot
+    /// The time between the capture of the last block, the start of the render quantum that
+    /// completed it in the worklet, and its arrival on the page, in milliseconds. It grows when the page cannot
     /// process the blocks as fast as the microphone gives them.
     pub fn delay_milliseconds(&self) -> f64 {
         self.delay.last.get() * 1000.0
@@ -281,8 +289,8 @@ impl Session {
     }
 
     /// The number of messages from the worklet that the page ignored because they are not a
-    /// block of 320 samples and its time. It stays 0 unless the worklet cannot read the
-    /// `currentTime` of the audio context.
+    /// block of 320 samples and its time. It stays 0 unless a message has another shape, for
+    /// example when the worklet cannot read the `currentTime` of the audio context.
     pub fn invalid(&self) -> u32 {
         self.delay.invalid.get()
     }
@@ -322,6 +330,7 @@ pub async fn start(on_result: Function) -> Result<Session, JsValue> {
         context: input.context().clone(),
         delay: delay.clone(),
         previous: None,
+        gap_limit: gap_limit(input.context().sample_rate()),
         skipping: false,
         gap: false,
         frame: Mean::new(),

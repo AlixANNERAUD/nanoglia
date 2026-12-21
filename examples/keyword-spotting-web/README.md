@@ -92,7 +92,8 @@ is the MFCC of the divided audio, except where a mel energy is close to the `1e-
    capture. Without this margin, a page that needs a little more than 20 ms per block would
    process two blocks, skip one, and never fill a window.
 6. The page starts a new window after skipped blocks, and when two blocks in a row completed
-   more than 30 ms apart, one hop and a half: the samples between them are missing. It counts
+   more than one hop and one render quantum and a half apart (32 ms with an audio context at
+   16 kHz, 24 ms at 48 kHz): samples between them may be missing. It counts
    the messages that are not a block and its time, and ignores them.
 
 The inference runs on the page, not in the worklet. Work on the audio thread must end within
@@ -105,8 +106,9 @@ The worklet empties its ring buffer after each render quantum, so a page that fa
 not make the ring buffer overflow: the blocks wait in the queue of messages of the page instead.
 The delay and the skipped blocks show it. The overrun count of `nanoaudio-web` stays 0 unless the
 worklet cannot post a block: it keeps the block and its time, tries again after the next render
-quantum, and the ring buffer fills in the meantime. The next block then completes more than
-30 ms after the held one, and the page starts a new window there.
+quantum, and the ring buffer fills in the meantime. A post held longer than one hop and one
+render quantum and a half (32 ms with an audio context at 16 kHz) makes the next block complete
+late, and the page starts a new window there, even if no samples were dropped.
 
 ## Tests
 
