@@ -1,8 +1,10 @@
-//! Keyword spotting with the MLPerf Tiny keyword-spotting model (DS-CNN, int8): 16 kHz audio
-//! samples in, keyword and score out. `no_std`; every byte of dynamic memory comes from the
-//! allocator that the caller passes, as nanoglia requires. Tested on the host.
+//! Keyword spotting with the MLPerf Tiny keyword-spotting model, a depthwise separable
+//! convolutional neural network (DS-CNN) in int8: 16 kHz audio samples in, keyword and score out.
+//! `no_std`; every byte of dynamic memory comes from the allocator that the caller passes, as
+//! nanoglia requires. Tested on the host.
 //!
-//! - [`Window`]: the last [`FRAMES`] MFCC frames and the peak of the audio that they cover;
+//! - [`Window`]: the last [`FRAMES`] frames of Mel-frequency cepstral coefficients (MFCC), and
+//!   the peak of the audio that they cover;
 //! - [`Classifier`]: the model loaded with nanoglia, the quantization of a window, the scores;
 //! - [`Spotter`]: the MFCC frames of 16 kHz samples, the window, an inference every few frames.
 //!
@@ -38,8 +40,9 @@ pub const FRAMES: usize = 49;
 /// The number of MFCC coefficients per frame.
 pub const COEFFICIENTS: usize = 10;
 
-/// The classes of the model, in the order of its outputs: the order of `word_labels` in
-/// `get_dataset.py`. `silence` is background noise, `unknown` any other word.
+/// The classes of the model, in the order of its outputs: the order of the labels of the
+/// `speech_commands` dataset of TensorFlow Datasets, which the training uses. `silence` is
+/// background noise, `unknown` any other word.
 pub const LABELS: [&str; 12] = [
     "down", "go", "left", "no", "off", "on", "right", "stop", "up", "yes", "silence", "unknown",
 ];

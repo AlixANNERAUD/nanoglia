@@ -70,6 +70,10 @@ impl<A: Allocator + Clone> Classifier<A> {
     /// Loads the model and creates its execution context, both in `alloc`: two allocations.
     /// Checks the type and the shape of the input and of the output, and reads their
     /// quantization from the model.
+    ///
+    /// The two allocations take about 23 KiB: `arena_bytes(1)` of `kws_ref_model` in
+    /// `documentation/reference/memory.md` (with the default features of nanoglia, 23183 bytes on
+    /// a 64-bit host, 23087 bytes on a 32-bit target). The tests give an `Arena` of 32 KiB.
     pub fn new_in(alloc: A) -> Result<Self, SetupError> {
         let graph = Graph::load_in(
             &[model()],

@@ -2,14 +2,14 @@
 //!
 //! The training divided each one-second clip by its largest sample (`wav_decoder /
 //! tf.reduce_max(wav_decoder)` in `get_dataset.py`). A gain `g` on the audio multiplies each mel
-//! energy by `g` and adds `ln g` to each logarithm. The DCT of `tf.signal.mfccs_from_log_mel_spectrograms`
-//! (scaled by `1 / sqrt(2 * 40)`) turns this constant into `sqrt(2 * 40) * ln g` on the first
-//! coefficient, and into nothing on the others. So the window keeps the frames of the audio as it
-//! comes, and the largest sample of each frame. When the model needs the features, it subtracts
-//! `sqrt(2 * 40) * ln(peak)` from the first coefficient of each frame, with `peak` the largest
-//! sample of the last second: the features of the divided clip, without computing the 49 frames
-//! again. The two differ only where a mel energy is close to the `1e-6` added before the
-//! logarithm, far below the noise of a microphone.
+//! energy by `g` and adds `ln g` to each logarithm. The discrete cosine transform (DCT) of
+//! `tf.signal.mfccs_from_log_mel_spectrograms` (scaled by `1 / sqrt(2 * 40)`) turns this constant
+//! into `sqrt(2 * 40) * ln g` on the first coefficient, and into nothing on the others. So the
+//! window keeps the frames of the audio as it comes, and the largest sample of each frame. When
+//! the model needs the features, it subtracts `sqrt(2 * 40) * ln(peak)` from the first
+//! coefficient of each frame, with `peak` the largest sample of the last second: the features of
+//! the divided clip, without computing the 49 frames again. The two differ only where a mel
+//! energy is close to the `1e-6` added before the logarithm, far below the noise of a microphone.
 
 use crate::{COEFFICIENTS, FRAMES};
 
