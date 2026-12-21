@@ -1,0 +1,28 @@
+[package]
+name = "nanoglia-example-keyword-spotting-web"
+description = "The page of the keyword-spotting example: microphone capture with nanoaudio-web, MFCC features and inference on the page, for wasm32-unknown-unknown."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+nanoglia-example-keyword-spotting = { path = "../keyword-spotting" }
+# `alloc`: the page loads the model with the Rust global allocator (`Global`).
+nanoglia = { path = "../../../crates/nanoglia", default-features = false, features = ["alloc"] }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+# The commit of nanoaudio-analysis in ../keyword-spotting/Cargo.toml, so that the two share one
+# nanoaudio-core. Move to crates.io with it.
+nanoaudio-web = { git = "https://github.com/AlixANNERAUD/nanoaudio", rev = "9d4d34b205cd73fc83dafa1fea372bd72c397d33" }
+# The exact version of the `wasm-bindgen` command of the mise task: the two must be equal.
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["AudioContext", "BaseAudioContext", "Performance", "Window"] }
+
+[lints]
+workspace = true
