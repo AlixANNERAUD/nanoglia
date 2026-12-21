@@ -67,5 +67,5 @@ mise run example-keyword-spotting-web
   and a word cut by the edge of the window can give a wrong one: the library does not average.
 - A muted microphone that gives exact zeros is not in the training data: the window keeps the
   logarithm finite, but the scores mean nothing.
-- `nanoaudio-analysis` comes from a commit of nanoaudio, not from crates.io: no release of
-  nanoaudio has `KeywordSpottingMfcc` yet.
+- `nanoaudio-analysis` comes from a commit of the `main` branch of nanoaudio, not from
+  crates.io: no release of nanoaudio has `KeywordSpottingMfcc` yet.
