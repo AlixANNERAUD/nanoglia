@@ -8,7 +8,7 @@ use crate::util::{
 use nanoglia_core::backend::{EvalCtx, FnKernel, KernelPlan};
 use nanoglia_core::pod::{self, Layout, Region};
 use nanoglia_core::quant::{
-    Multiplier, multiply_by_quantized_multiplier, quantize_multiplier, round_f32,
+    Multiplier, multiply_by_quantized_multiplier, quantize_multiplier_checked, round_f32,
 };
 use nanoglia_core::{DataType, OpDesc, Result};
 
@@ -123,7 +123,8 @@ fn requantize_params(op: &OpDesc<'_, '_>) -> Result<RequantizeParams> {
         len: same_elements(input, output)? as u32,
         input_type: type_code(input.dtype),
         output_type: type_code(output.dtype),
-        multiplier: quantize_multiplier(f64::from(input_scale) / f64::from(output_scale)),
+        multiplier: quantize_multiplier_checked(f64::from(input_scale) / f64::from(output_scale))
+            .ok_or_else(|| unsupported(op))?,
         input_zero_point,
         output_zero_point,
         min,

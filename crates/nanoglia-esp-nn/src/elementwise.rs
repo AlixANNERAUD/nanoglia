@@ -80,7 +80,7 @@ fn analyze(op: &OpDesc<'_, '_>, mul: bool) -> Option<Params> {
     };
     if mul {
         let real = f64::from(scale1) * f64::from(scale2) / f64::from(output_scale);
-        let m = quant::quantize_multiplier(real);
+        let m = quant::quantize_multiplier_checked(real)?;
         (p.output_multiplier, p.output_shift) = (m.multiplier, m.shift);
     } else {
         let twice_max_input_scale = 2.0 * f64::from(scale1.max(scale2));

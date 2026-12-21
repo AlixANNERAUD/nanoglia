@@ -82,6 +82,7 @@ fn analyze<'a>(op: &'a OpDesc<'a, '_>) -> Option<Analysis<'a>> {
         return None;
     }
     common::weight_quant(filter, out_c as usize, 0)?;
+    common::multipliers_in_range(input, filter, output, out_c as usize)?;
     let has_bias = match bias {
         Some(b) => {
             if b.dtype != nanoglia_core::DataType::I32 || common::element_count(&b.dims)? != out_c {

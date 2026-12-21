@@ -179,7 +179,7 @@ fn analyze<'o, 'a>(
         check_aligned(weights, 4)?;
         (p.min_f, p.max_f) = float_activation(op, o.activation)?;
     } else {
-        let (_, input_zero_point) = per_tensor(data)?;
+        let (input_scale, input_zero_point) = per_tensor(data)?;
         let output_quant = per_tensor(out)?;
         p.input_offset = -input_zero_point;
         p.output_offset = output_quant.1;
@@ -192,6 +192,13 @@ fn analyze<'o, 'a>(
             || !q.scale.iter().all(|s| s.is_finite() && s >= 0.0)
         {
             return Err(unsupported_type(weights));
+        }
+        // The multipliers that `prepare` computes must have shifts that `eval` supports.
+        for filter_scale in q.scale.iter() {
+            let real = quant::conv_effective_scale(input_scale, filter_scale, output_quant.0);
+            if quant::quantize_multiplier_checked(real).is_none() {
+                return Err(unsupported(op));
+            }
         }
         if let Some(b) = bias {
             if b.quant.zero_point() != 0 {

@@ -26,6 +26,26 @@ fn identity() {
     assert_eq!(BACKEND.kind(), BackendKind::Cpu);
 }
 
+/// A model sets the scales: a multiplier whose shift CMSIS-NN cannot apply is refused.
+#[test]
+fn conv_multipliers_with_unsupported_shifts_are_refused() {
+    let filter = Tensor::weights(&[1, 1, 1, 1], &[1], &[1.0], 0);
+    let conv = |input_scale: f32| {
+        let input = Tensor::activation(DataType::I8, &[1, 1, 1, 1], input_scale, 0);
+        let output = Tensor::activation(DataType::I8, &[1, 1, 1, 1], 1.0, 0);
+        Op::new(BuiltinOp::CONV_2D, conv_options(Activation::None))
+            .input(&input)
+            .input(&filter)
+            .output(&output)
+            .selected()
+    };
+    assert!(conv(1.0));
+    // `2^29` has the shift 30, `2^30` the shift 31.
+    assert!(conv(536_870_912.0));
+    assert!(!conv(1_073_741_824.0));
+    assert!(!conv(1e30));
+}
+
 #[test]
 fn conv_conditions() {
     let input = Tensor::activation(DataType::I8, &[1, 4, 4, 2], 0.1, 0);

@@ -136,6 +136,7 @@ fn analyze<'a>(op: &'a OpDesc<'a, '_>) -> Option<Analysis<'a>> {
         return None;
     }
     common::weight_quant(filter, output_depth as usize, 0)?;
+    common::multipliers_in_range(input, filter, output, output_depth as usize)?;
     let per_channel = filter.quant.scale.len() > 1;
     let bias_type = if int16 { DataType::I64 } else { DataType::I32 };
     if let Some(b) = bias {

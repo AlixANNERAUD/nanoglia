@@ -144,7 +144,7 @@ fn analyze(op: &OpDesc<'_, '_>) -> Option<Params> {
         (p.output_multiplier, p.output_shift) = (mo.multiplier, mo.shift);
     } else {
         let real = f64::from(scale1) * f64::from(scale2) / f64::from(output_scale);
-        let m = quant::quantize_multiplier(real);
+        let m = quant::quantize_multiplier_checked(real)?;
         (p.output_multiplier, p.output_shift) = (m.multiplier, m.shift);
     }
     Some(p)

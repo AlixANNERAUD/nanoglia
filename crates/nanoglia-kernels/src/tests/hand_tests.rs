@@ -67,6 +67,31 @@ fn reshape_squeeze_expand_dims_copy_bytes() {
     assert!(select(&bad).is_none());
 }
 
+/// A model sets the scales: a ratio of scales whose shift the kernels do not support is refused
+/// when the operator is selected, so that `eval` never shifts an `int32_t` out of range.
+#[test]
+fn scale_ratios_with_unsupported_shifts_are_refused() {
+    let requantize = |input_scale: f32, output_scale: f32| {
+        let x = q(t(0, DataType::I8, &[4]), input_scale, 0);
+        let y = q(t(1, DataType::I8, &[4]), output_scale, 0);
+        unary(BuiltinOp::QUANTIZE, x, y)
+    };
+    assert!(select(&requantize(1.0, 0.5)).is_some());
+    // The ratio is 2^29 (shift 30) or less: supported. 2^30 or more (shift 31 or more): refused.
+    assert!(select(&requantize(536_870_912.0, 1.0)).is_some());
+    for ratio in [1_073_741_824.0, 1e20, 1e30] {
+        assert!(select(&requantize(ratio, 1.0)).is_none(), "{ratio}");
+    }
+    assert!(select(&requantize(1e30, 1e-30)).is_none());
+    let relu = |input_scale: f32, output_scale: f32| {
+        let x = q(t(0, DataType::I8, &[4]), input_scale, 0);
+        let y = q(t(1, DataType::I8, &[4]), output_scale, 0);
+        unary(BuiltinOp::RELU, x, y)
+    };
+    assert!(select(&relu(1.0, 0.5)).is_some());
+    assert!(select(&relu(1e20, 1.0)).is_none());
+}
+
 #[test]
 fn quantize_hand_computed() {
     // `round(x / 0.5) + 10`, rounding half away from zero, clamped to `u8`.
