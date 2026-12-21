@@ -28,12 +28,17 @@ const CAUGHT_UP: f64 = 0.25;
 const RENDER_QUANTUM: f64 = 128.0;
 
 /// The longest time between two blocks in a row, in seconds, before the page counts a gap, for an
-/// audio context at `context_rate`. Two blocks complete one hop (20 ms) apart, give or take one
-/// render quantum (8 ms at 16 kHz, 2.7 ms at 48 kHz): a block completes in the render quantum that
-/// holds its last sample. A longer time means that samples between the two blocks may be missing:
-/// the limit is one hop and one quantum and a half.
+/// audio context at `context_rate`: one hop and two render quanta (36 ms at 16 kHz, 25 ms at
+/// 48 kHz).
+///
+/// Two blocks complete one hop (20 ms) apart, give or take one render quantum (8 ms at 16 kHz,
+/// 2.7 ms at 48 kHz): a block completes in the render quantum that holds its last sample. The
+/// second quantum is a margin, so that normal blocks never pass the limit. A time between blocks
+/// does not tell one dropped render quantum from this jitter, so the limit catches a longer hold
+/// of the worklet, not every dropped quantum: the overrun count shows those. Web Audio gives no
+/// rate below 3 kHz; a rate that is not a number gives the largest limit, and no gap is counted.
 fn gap_limit(context_rate: f32) -> f64 {
-    HOP_LENGTH as f64 / SAMPLE_RATE as f64 + 1.5 * RENDER_QUANTUM / f64::from(context_rate.max(1.0))
+    HOP_LENGTH as f64 / SAMPLE_RATE as f64 + 2.0 * RENDER_QUANTUM / f64::from(context_rate.max(1.0))
 }
 
 /// In the audio worklet: collects the captured samples into blocks of one hop and posts each
@@ -46,7 +51,8 @@ fn gap_limit(context_rate: f32) -> f64 {
 /// render quantum posts it again; the samples captured meanwhile fill the ring buffer, and
 /// `nanoaudio-web` counts the render quanta that it drops as overruns. A post held longer than
 /// the gap limit makes the next block complete late, and the page starts a new window there,
-/// whether or not the ring buffer dropped samples: only an overrun loses samples.
+/// whether or not the ring buffer dropped samples. Only an overrun loses samples, and a short one
+/// may stay inside the limit.
 struct Forward {
     block: [u8; 2 * HOP_LENGTH],
     len: usize,
@@ -274,8 +280,8 @@ pub struct Session {
 #[wasm_bindgen]
 impl Session {
     /// The time between the capture of the last block, the start of the render quantum that
-    /// completed it in the worklet, and its arrival on the page, in milliseconds. It grows when the page cannot
-    /// process the blocks as fast as the microphone gives them.
+    /// completed it in the worklet, and its arrival on the page, in milliseconds. It grows when
+    /// the page cannot process the blocks as fast as the microphone gives them.
     pub fn delay_milliseconds(&self) -> f64 {
         self.delay.last.get() * 1000.0
     }
