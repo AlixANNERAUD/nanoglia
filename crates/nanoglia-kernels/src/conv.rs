@@ -38,11 +38,11 @@ pod_struct! {
 
 impl ConvParams {
     fn input_len(&self) -> usize {
-        (self.batches * self.in_h * self.in_w * self.in_c) as usize
+        self.batches as usize * self.in_h as usize * self.in_w as usize * self.in_c as usize
     }
 
     fn output_len(&self) -> usize {
-        (self.batches * self.out_h * self.out_w * self.out_c) as usize
+        self.batches as usize * self.out_h as usize * self.out_w as usize * self.out_c as usize
     }
 }
 
@@ -125,7 +125,8 @@ fn conv_params(op: &OpDesc<'_, '_>) -> Result<ConvParams> {
 fn conv_eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
     let p: ConvParams = *pod::read(ctx.persist)?;
     let input = in_slice::<f32>(ctx.inputs, 0, p.input_len())?;
-    let filter_len = (p.out_c * p.filter_h * p.filter_w * p.filter_c) as usize;
+    let filter_len =
+        p.out_c as usize * p.filter_h as usize * p.filter_w as usize * p.filter_c as usize;
     let filter = in_slice::<f32>(ctx.inputs, 1, filter_len)?;
     let bias = if p.has_bias != 0 {
         Some(in_slice::<f32>(ctx.inputs, 2, p.out_c as usize)?)
@@ -133,6 +134,11 @@ fn conv_eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
         None
     };
     let output = out_slice::<f32>(ctx.outputs, 0, p.output_len())?;
+    // Nothing to compute: the loops would still count the batches and the rows of a tensor with
+    // huge dimensions and no element.
+    if output.is_empty() {
+        return Ok(());
+    }
 
     let filters_per_group = p.out_c / (p.in_c / p.filter_c);
     let mut o = 0;
@@ -229,13 +235,19 @@ fn depthwise_params(op: &OpDesc<'_, '_>) -> Result<ConvParams> {
 fn depthwise_eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
     let p: ConvParams = *pod::read(ctx.persist)?;
     let input = in_slice::<f32>(ctx.inputs, 0, p.input_len())?;
-    let filter = in_slice::<f32>(ctx.inputs, 1, (p.filter_h * p.filter_w * p.out_c) as usize)?;
+    let filter_len = p.filter_h as usize * p.filter_w as usize * p.out_c as usize;
+    let filter = in_slice::<f32>(ctx.inputs, 1, filter_len)?;
     let bias = if p.has_bias != 0 {
         Some(in_slice::<f32>(ctx.inputs, 2, p.out_c as usize)?)
     } else {
         None
     };
     let output = out_slice::<f32>(ctx.outputs, 0, p.output_len())?;
+    // Nothing to compute: the loops would still count the batches and the rows of a tensor with
+    // huge dimensions and no element.
+    if output.is_empty() {
+        return Ok(());
+    }
     let depth_multiplier = p.filter_c;
     for b in 0..p.batches {
         for out_y in 0..p.out_h {

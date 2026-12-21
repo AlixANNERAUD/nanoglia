@@ -50,15 +50,15 @@ pod_struct! {
 
 impl TransposeConvParams {
     fn input_len(&self) -> usize {
-        (self.batches * self.in_h * self.in_w * self.in_c) as usize
+        self.batches as usize * self.in_h as usize * self.in_w as usize * self.in_c as usize
     }
 
     fn filter_len(&self) -> usize {
-        (self.out_c * self.filter_h * self.filter_w * self.in_c) as usize
+        self.out_c as usize * self.filter_h as usize * self.filter_w as usize * self.in_c as usize
     }
 
     fn output_len(&self) -> usize {
-        (self.batches * self.out_h * self.out_w * self.out_c) as usize
+        self.batches as usize * self.out_h as usize * self.out_w as usize * self.out_c as usize
     }
 }
 
