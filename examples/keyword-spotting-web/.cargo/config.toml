@@ -1,0 +1,5 @@
+[target.wasm32-unknown-unknown]
+# SIMD128 for the page: the Rust kernels, and the C code of CMSIS-NN, to which the build script of
+# nanoglia-cmsis-nn-sys adds `-msimd128` when it sees the target feature. A `RUSTFLAGS` variable
+# replaces these flags: the mise task adds `-C target-feature=+simd128` to it.
+rustflags = ["-C", "target-feature=+simd128"]

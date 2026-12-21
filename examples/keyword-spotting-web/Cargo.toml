@@ -1,11 +1,15 @@
-# Keyword spotting with nanoaudio and nanoglia. A workspace of its own, outside the library
-# workspace:
+# Keyword spotting in the browser: nanoaudio captures the microphone and computes the MFCC
+# features, nanoglia runs the MLPerf Tiny keyword-spotting model. A workspace of its own, outside
+# the library workspace:
 #
-# - `keyword-spotting`: samples in, keyword and score out, tested on the host.
+# - `keyword-spotting`: samples in, keyword and score out, tested on the host;
+# - `web`: the page, which builds for `wasm32-unknown-unknown` only.
 
 [workspace]
 resolver = "3"
-members = ["keyword-spotting"]
+members = ["keyword-spotting", "web"]
+# `cargo test` and `cargo clippy` without `-p` check the library on the host.
+default-members = ["keyword-spotting"]
 
 [workspace.package]
 version = "0.0.0"

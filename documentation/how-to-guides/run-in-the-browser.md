@@ -102,3 +102,8 @@ In nanoglia's repository:
 
 - [Development tasks](../reference/development-tasks.md)
 - [Performance](../reference/performance.md)
+- [`examples/keyword-spotting-web`](../../examples/keyword-spotting-web):
+  a complete page built this way, with `wasm-bindgen`. It captures the
+  microphone with nanoaudio and runs the MLPerf Tiny keyword-spotting
+  model on the MFCC features. `mise run example-keyword-spotting-web`
+  builds it.

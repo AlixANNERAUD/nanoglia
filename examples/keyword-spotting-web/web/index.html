@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keyword spotting with nanoaudio and nanoglia</title>
+  <link rel="icon" href="data:,">
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
+    #heard { font-size: 3rem; font-weight: bold; min-height: 4rem; }
+    table { border-collapse: collapse; width: 100%; }
+    td { padding: 0.1rem 0.5rem; }
+    td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+    meter { width: 100%; }
+    tr.best { font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h1>Keyword spotting</h1>
+  <p>
+    Say <em>yes</em>, <em>no</em>, <em>up</em>, <em>down</em>, <em>left</em>, <em>right</em>,
+    <em>on</em>, <em>off</em>, <em>stop</em> or <em>go</em>. nanoaudio captures the microphone at
+    16 kHz and computes the MFCC features, nanoglia runs the MLPerf Tiny keyword-spotting model on
+    the last second of audio, <span id="per-second">several</span> times per second. Nothing
+    leaves the browser.
+  </p>
+  <p><button id="toggle" disabled>Start listening</button> <output id="status"></output></p>
+  <p>Last keyword: <output id="score"></output></p>
+  <div id="heard"></div>
+  <table id="scores"></table>
+  <p>
+    One MFCC frame: <output id="frame">-</output> ms, one inference: <output id="inference">-</output> ms
+    (means over the last second, measured in this page).
+    Audio context: <output id="rate">-</output> Hz. Delay of the last block:
+    <output id="delay">-</output> ms, blocks skipped: <output id="skipped">0</output>,
+    invalid messages: <output id="invalid">0</output>, overruns: <output id="overruns">0</output>.
+  </p>
+  <script type="module">
+    import init, { inferences_per_second, labels, start } from "./pkg/nanoglia_example_keyword_spotting_web.js";
+
+    const element = (id) => document.getElementById(id);
+    const toggle = element("toggle");
+
+    // A keyword counts as heard above this probability; silence and unknown never do.
+    const threshold = 0.8;
+
+    // What a failed start means, from the name of the DOMException of getUserMedia.
+    const reason = (error) => {
+      switch (error?.name) {
+        case "NotAllowedError":
+          return "the page has no permission to use the microphone. Allow it in the settings of the site, then try again.";
+        case "NotFoundError":
+          return "the browser finds no microphone.";
+        case "NotReadableError":
+          return "the browser cannot read the microphone. Another application can hold it.";
+        default:
+          return `${error}`;
+      }
+    };
+
+    const main = () => {
+      element("per-second").textContent = inferences_per_second();
+      const names = labels();
+      const rows = names.map((name) => {
+        const row = element("scores").insertRow();
+        row.insertCell().textContent = name;
+        const meter = document.createElement("meter");
+        meter.max = 1;
+        row.insertCell().append(meter);
+        const value = row.insertCell();
+        return { row, meter, value };
+      });
+      let session;
+      let timer;
+
+      const show = (report, error) => {
+        if (report === null) {
+          element("status").value = `Inference failed: ${error}`;
+          return;
+        }
+        report.scores.forEach((score, index) => {
+          rows[index].meter.value = score;
+          rows[index].value.textContent = score.toFixed(2);
+          rows[index].row.classList.toggle("best", names[index] === report.keyword);
+        });
+        if (report.keyword !== "silence" && report.keyword !== "unknown" && report.score >= threshold) {
+          element("heard").textContent = report.keyword;
+          element("score").value = `score ${report.score.toFixed(2)}`;
+        }
+        element("frame").value = report.frameMilliseconds.toFixed(3);
+        element("inference").value = report.inferenceMilliseconds.toFixed(2);
+      };
+
+      const stop = () => {
+        clearInterval(timer);
+        session?.free();
+        session = undefined;
+        toggle.textContent = "Start listening";
+        element("heard").textContent = "";
+        element("score").value = "";
+        for (const id of ["frame", "inference", "rate", "delay"]) {
+          element(id).value = "-";
+        }
+        for (const id of ["skipped", "invalid", "overruns"]) {
+          element(id).value = "0";
+        }
+        for (const { row, meter, value } of rows) {
+          meter.value = 0;
+          value.textContent = "";
+          row.classList.remove("best");
+        }
+      };
+
+      toggle.onclick = async () => {
+        if (session !== undefined) {
+          stop();
+          return;
+        }
+        // One start at a time: a second click while the browser asks for the microphone would
+        // open a second capture.
+        toggle.disabled = true;
+        element("status").value = "Starting";
+        try {
+          session = await start(show);
+        } catch (error) {
+          element("status").value = `Cannot start: ${reason(error)}`;
+          return;
+        } finally {
+          toggle.disabled = false;
+        }
+        element("status").value = "";
+        toggle.textContent = "Stop";
+        element("rate").value = session.device_sample_rate();
+        timer = setInterval(() => {
+          element("delay").value = session.delay_milliseconds().toFixed(0);
+          element("skipped").value = session.skipped();
+          element("invalid").value = session.invalid();
+          element("overruns").value = session.overruns();
+        }, 250);
+      };
+      toggle.disabled = false;
+    };
+
+    try {
+      await init();
+      main();
+    } catch (error) {
+      // For example a browser without WebAssembly SIMD128, which the module needs.
+      element("status").value = `This browser cannot run the page: ${error}`;
+    }
+  </script>
+</body>
+</html>

@@ -481,14 +481,27 @@ bossac -d --port="${NANOGLIA_NANO33BLE_PORT:-ttyACM0}" -U -i -e -w -v target/nan
 """
 
 [tasks.example-keyword-spotting-web]
-description = "Test on the host the library of the keyword-spotting example (examples/keyword-spotting-web): the golden case of the model and four Speech Commands clips"
-# Its own workspace.
+description = "Test on the host the library of the keyword-spotting example (examples/keyword-spotting-web): the golden case of the model and four Speech Commands clips; then build its page for wasm32-unknown-unknown with SIMD128 and wasm-bindgen"
+# Its own workspace. wasi-sdk gives the C compiler and the C headers of CMSIS-NN for
+# wasm32-unknown-unknown, as in `cross-wasm32` (task-scoped for the same reason); the host tests
+# use the host C compiler. The version of `wasm-bindgen` is the one of the `wasm-bindgen` crate in
+# the example's Cargo.lock, pinned in web/Cargo.toml. The page lands in web/pkg: serve web/.
 dir = "{{config_root}}/examples/keyword-spotting-web"
+tools = { "github:WebAssembly/wasi-sdk" = "wasi-sdk-33", "github:wasm-bindgen/wasm-bindgen" = "0.2.130" }
 env.RUSTFLAGS = "-D warnings"
-run = [
-  "cargo clippy -p nanoglia-example-keyword-spotting --all-targets",
-  "cargo test -p nanoglia-example-keyword-spotting",
-]
+run = """
+set -e
+cargo clippy -p nanoglia-example-keyword-spotting --all-targets
+cargo test -p nanoglia-example-keyword-spotting
+sdk="$(dirname "$(command -v wasm32-wasip1-clang)")/.."
+export CC_wasm32_unknown_unknown=clang AR_wasm32_unknown_unknown=llvm-ar
+export CFLAGS_wasm32_unknown_unknown="-isystem $sdk/share/wasi-sysroot/include/wasm32-wasip1"
+# `RUSTFLAGS` replaces the flags of .cargo/config.toml: add SIMD128, as that file does.
+export RUSTFLAGS="$RUSTFLAGS -C target-feature=+simd128"
+cargo clippy --release --target wasm32-unknown-unknown -p nanoglia-example-keyword-spotting-web
+cargo build --release --target wasm32-unknown-unknown -p nanoglia-example-keyword-spotting-web
+wasm-bindgen --target web --out-dir web/pkg target/wasm32-unknown-unknown/release/nanoglia_example_keyword_spotting_web.wasm
+"""
 
 [tasks.example-train-to-device]
 description = "Run the Rust and C programs of the train-and-deploy tutorial (examples/train-to-device) on the committed reference model: every test vector must give LiteRT's bytes"
