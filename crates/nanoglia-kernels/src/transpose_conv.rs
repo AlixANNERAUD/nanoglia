@@ -313,11 +313,14 @@ fn s8_layout(channels: usize) -> (Region<TransposeConvParams>, Region<Multiplier
 }
 
 fn s8_plan(op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
-    let (p, _) = analyze(op, DataType::I8)?;
-    Ok(KernelPlan::new(
-        s8_layout(p.out_c as usize).2,
-        p.output_len() * 4,
-    ))
+    let (p, t) = analyze(op, DataType::I8)?;
+    // The `i32` accumulators need 4 bytes per output element: on a 32-bit target, an output of
+    // 2^30 elements or more does not fit.
+    let scratch = p
+        .output_len()
+        .checked_mul(4)
+        .ok_or_else(|| shape_mismatch(t.output))?;
+    Ok(KernelPlan::new(s8_layout(p.out_c as usize).2, scratch))
 }
 
 fn s8_prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {
@@ -353,8 +356,8 @@ fn s8_eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
     let n = p.output_len();
     let scratch = ctx
         .scratch
-        .get_mut(..n * 4)
-        .ok_or_else(|| crate::util::size_mismatch(n * 4, 0))?;
+        .get_mut(..n.saturating_mul(4))
+        .ok_or_else(|| crate::util::size_mismatch(n.saturating_mul(4), 0))?;
     let acc = pod::cast_slice_mut::<i32>(scratch)?;
     acc.fill(0);
     scatter(&p, |o, i, w| {

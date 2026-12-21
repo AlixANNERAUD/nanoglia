@@ -60,12 +60,13 @@ impl ReduceParams {
                 .any(|&t| type_code(t) == self.dtype)
     }
 
-    /// Size of the scratch buffer: the `MEAN` and quantized `SUM` accumulators.
-    fn scratch(&self) -> usize {
+    /// Size of the scratch buffer: the `MEAN` and quantized `SUM` accumulators, 4 bytes per
+    /// output element. `None` if it does not fit a `usize` (2^30 elements on a 32-bit target).
+    fn scratch(&self) -> Option<usize> {
         if self.op == OP_MEAN || self.quantized_sum() {
-            self.output_len as usize * 4
+            (self.output_len as usize).checked_mul(4)
         } else {
-            0
+            Some(0)
         }
     }
 }
@@ -189,9 +190,13 @@ fn reduce_params(op: &OpDesc<'_, '_>) -> Result<ReduceParams> {
 
 fn reduce_plan(op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
     let p = reduce_params(op)?;
+    let scratch = match p.scratch() {
+        Some(scratch) => scratch,
+        None => return Err(shape_mismatch(output(op, 0)?)),
+    };
     Ok(KernelPlan::new(
         core::mem::size_of::<ReduceParams>(),
-        p.scratch(),
+        scratch,
     ))
 }
 
@@ -283,8 +288,8 @@ fn reduce_eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
     let (input_len, output_len) = (p.input_len as usize, p.output_len as usize);
     let scratch = ctx
         .scratch
-        .get_mut(..output_len * 4)
-        .ok_or_else(|| size_mismatch(output_len * 4, 0))?;
+        .get_mut(..output_len.saturating_mul(4))
+        .ok_or_else(|| size_mismatch(output_len.saturating_mul(4), 0))?;
     if is(DataType::F32) {
         // `MEAN`: sum, then divide by the element count.
         let sums = cast_slice_mut::<f32>(scratch)?;

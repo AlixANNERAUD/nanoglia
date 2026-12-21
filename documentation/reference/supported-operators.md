@@ -66,8 +66,9 @@ Which kernels exist also depends on the Cargo features
   per output channel, with finite, non-negative scales.
 - The scales of a quantized operator must give requantization multipliers
   with a shift from -31 to 30 (`MEAN` checks the shift after it folds the
-  element count into the multiplier). A ratio of scales of 2^30 or more has
-  a larger shift: no kernel runs the operator (`Detail::UnsupportedOp` or
+  element count into the multiplier). For every operator except `MEAN`, a
+  ratio of scales of 2^30 or more has a larger shift: no kernel runs the
+  operator (`Detail::UnsupportedOp` or
   `Detail::UnsupportedType`). TFLite does not check this, and its
   reference kernel then shifts an `int32_t` by 31 bits or more. The shift
   -31 (a ratio from 2^-32 to 2^-31) is correct in the C kernels of
