@@ -20,9 +20,7 @@ use crate::util::{
 };
 use nanoglia_core::backend::{EvalCtx, FnKernel, KernelPlan};
 use nanoglia_core::pod::{self, Pod, cast_slice_mut};
-use nanoglia_core::quant::{
-    Multiplier, multiply_by_quantized_multiplier, quantize_multiplier_checked,
-};
+use nanoglia_core::quant::{Multiplier, multiply_by_quantized_multiplier, quantize_multiplier};
 use nanoglia_core::{BuiltinOp, DataType, MAX_RANK, OpDesc, OpOptions, Result};
 
 const OP_MEAN: u32 = 0;
@@ -161,10 +159,8 @@ fn reduce_params(op: &OpDesc<'_, '_>) -> Result<ReduceParams> {
                     }
                 }
                 _ => {
-                    let mut m = quantize_multiplier_checked(
-                        f64::from(input_scale) / f64::from(output_scale),
-                    )
-                    .ok_or_else(|| unsupported(op))?;
+                    let mut m =
+                        quantize_multiplier(f64::from(input_scale) / f64::from(output_scale));
                     if code == OP_MEAN {
                         // Fold the division by the element count into the multiplier, as
                         // TFLite does.

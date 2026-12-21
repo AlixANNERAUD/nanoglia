@@ -65,10 +65,15 @@ Which kernels exist also depends on the Cargo features
 - Quantized weights are symmetric (zero point 0), quantized per tensor or
   per output channel, with finite, non-negative scales.
 - The scales of a quantized operator must give requantization multipliers
-  with a shift from -31 to 30. A ratio of scales of 2^30 or more has a
-  larger shift: no kernel runs the operator (`Detail::UnsupportedOp` or
+  with a shift from -31 to 30 (`MEAN` checks the shift after it folds the
+  element count into the multiplier). A ratio of scales of 2^30 or more has
+  a larger shift: no kernel runs the operator (`Detail::UnsupportedOp` or
   `Detail::UnsupportedType`). TFLite does not check this, and its
-  reference kernel then shifts an `int32_t` by 31 bits or more.
+  reference kernel then shifts an `int32_t` by 31 bits or more. The shift
+  -31 (a ratio from 2^-32 to 2^-31) is correct in the C kernels of
+  CMSIS-NN and ESP-NN only because the compilers wrap `(1 << 31) - 1`,
+  which is undefined in C
+  ([issue #140](https://github.com/AlixANNERAUD/nanoglia/issues/140)).
 - A window of `CONV_2D`, `DEPTHWISE_CONV_2D` and the pooling operators
   (float kernels) must have the coordinates it reads in an `i32`:
   `(output size - 1) * stride + (filter size - 1) * dilation` along each
