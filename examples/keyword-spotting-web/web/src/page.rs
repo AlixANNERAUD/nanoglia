@@ -28,7 +28,7 @@ const CAUGHT_UP: f64 = 0.25;
 const RENDER_QUANTUM: f64 = 128.0;
 
 /// The longest time between two blocks in a row, in seconds, before the page counts a gap, for an
-/// audio context at `context_rate`: one hop and two render quanta (36 ms at 16 kHz, 25 ms at
+/// audio context at `context_rate`: one hop and two render quanta (36 ms at 16 kHz, 25.3 ms at
 /// 48 kHz).
 ///
 /// Two blocks complete one hop (20 ms) apart, give or take one render quantum (8 ms at 16 kHz,

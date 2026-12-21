@@ -92,7 +92,7 @@ is the MFCC of the divided audio, except where a mel energy is close to the `1e-
    capture. Without this margin, a page that needs a little more than 20 ms per block would
    process two blocks, skip one, and never fill a window.
 6. The page starts a new window after skipped blocks, and when two blocks in a row completed
-   more than one hop and two render quanta apart (36 ms with an audio context at 16 kHz, 25 ms
+   more than one hop and two render quanta apart (36 ms with an audio context at 16 kHz, 25.3 ms
    at 48 kHz): samples between them may be missing. One dropped render quantum can stay inside
    this limit; the overrun count shows it. The page counts the messages that are not a block
    and its time, and ignores them.
