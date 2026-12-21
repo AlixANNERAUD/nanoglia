@@ -9,7 +9,7 @@ use crate::util::{
 use nanoglia_core::backend::EvalCtx;
 use nanoglia_core::pod;
 use nanoglia_core::quant::{
-    Multiplier, multiply_by_quantized_multiplier, quantize_multiplier, round_f32,
+    Multiplier, multiply_by_quantized_multiplier, quantize_multiplier_checked, round_f32,
 };
 use nanoglia_core::{BuiltinOp, DataType, OpDesc, OpOptions, Result, TensorDesc};
 
@@ -115,7 +115,8 @@ fn relu_q_params(op: &OpDesc<'_, '_>) -> Result<ReluQParams> {
         dtype: type_code(input.dtype),
         input_zero_point,
         output_zero_point,
-        multiplier: quantize_multiplier(f64::from(input_scale) / f64::from(output_scale)),
+        multiplier: quantize_multiplier_checked(f64::from(input_scale) / f64::from(output_scale))
+            .ok_or_else(|| unsupported(op))?,
         min,
         max,
     })
@@ -212,8 +213,10 @@ fn leaky_relu_q_params(op: &OpDesc<'_, '_>) -> Result<LeakyReluQParams> {
         dtype: type_code(input.dtype),
         input_zero_point,
         output_zero_point,
-        identity: quantize_multiplier(input_scale / output_scale),
-        alpha: quantize_multiplier(input_scale * f64::from(alpha) / output_scale),
+        identity: quantize_multiplier_checked(input_scale / output_scale)
+            .ok_or_else(|| unsupported(op))?,
+        alpha: quantize_multiplier_checked(input_scale * f64::from(alpha) / output_scale)
+            .ok_or_else(|| unsupported(op))?,
     })
 }
 
@@ -614,8 +617,10 @@ fn hard_swish_q_params(op: &OpDesc<'_, '_>) -> Result<HardSwishQParams> {
     let (output_scale, output_zero_point) = per_tensor(output)?;
     let hires_input_scale = (1.0f32 / 128.0) * input_scale;
     let reluish_scale = 3.0f32 / 32768.0;
-    let output = quantize_multiplier(f64::from(hires_input_scale / output_scale));
-    let reluish = quantize_multiplier(f64::from(hires_input_scale / reluish_scale));
+    let output = quantize_multiplier_checked(f64::from(hires_input_scale / output_scale))
+        .ok_or_else(|| unsupported(op))?;
+    let reluish = quantize_multiplier_checked(f64::from(hires_input_scale / reluish_scale))
+        .ok_or_else(|| unsupported(op))?;
     if output.shift > 0 || output.multiplier < 0 || reluish.multiplier < 0 {
         return Err(unsupported(op));
     }

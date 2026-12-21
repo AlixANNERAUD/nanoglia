@@ -78,6 +78,7 @@ fn analyze<'a>(op: &'a OpDesc<'a, '_>) -> Option<Analysis<'a>> {
     }
     let depth_multiplier = out_c / in_c;
     common::weight_quant(filter, out_c as usize, 3)?;
+    common::multipliers_in_range(input, filter, output, out_c as usize)?;
     let has_bias = match bias {
         Some(b) => {
             if b.dtype != DataType::I32 || common::element_count(&b.dims)? != out_c {

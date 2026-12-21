@@ -82,13 +82,18 @@ fn pool_eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
     let input = in_slice::<f32>(
         ctx.inputs,
         0,
-        (p.batches * p.in_h * p.in_w * p.channels) as usize,
+        p.batches as usize * p.in_h as usize * p.in_w as usize * p.channels as usize,
     )?;
     let output = out_slice::<f32>(
         ctx.outputs,
         0,
-        (p.batches * p.out_h * p.out_w * p.channels) as usize,
+        p.batches as usize * p.out_h as usize * p.out_w as usize * p.channels as usize,
     )?;
+    // Nothing to compute: the loops would still count the batches and the rows of a tensor with
+    // huge dimensions and no element.
+    if output.is_empty() {
+        return Ok(());
+    }
     let mut o = 0;
     for b in 0..p.batches {
         for out_y in 0..p.out_h {

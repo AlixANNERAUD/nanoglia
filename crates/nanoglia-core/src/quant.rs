@@ -93,6 +93,22 @@ pub fn quantize_multiplier(real: f64) -> Multiplier {
     }
 }
 
+/// The shifts that `multiply_by_quantized_multiplier` and its variants accept without overflowing
+/// an `i32`: `-31..=30`.
+pub const SHIFTS: core::ops::RangeInclusive<i32> = -31..=30;
+
+/// [`quantize_multiplier`], or `None` if `real` is not finite or if the shift of the multiplier
+/// is not in [`SHIFTS`]. TFLite does not check the shift: the reference kernel then shifts an
+/// `int32_t` by 31 bits or more, which is undefined. A kernel calls this function on a ratio of
+/// scales that a model sets, so that a model cannot make `eval` shift out of range.
+pub fn quantize_multiplier_checked(real: f64) -> Option<Multiplier> {
+    if !real.is_finite() {
+        return None;
+    }
+    let m = quantize_multiplier(real);
+    SHIFTS.contains(&m.shift).then_some(m)
+}
+
 /// TFLite `QuantizeMultiplierSmallerThanOneExp`: `real` must be in `(0, 1)`, else `None` (where
 /// TFLite aborts).
 pub fn quantize_multiplier_smaller_than_one(real: f64) -> Option<Multiplier> {
@@ -180,8 +196,11 @@ pub fn multiply_by_quantized_multiplier_single(x: i32, m: Multiplier) -> i32 {
 /// rounding), the TensorFlow Lite Micro and CMSIS-NN default.
 #[inline]
 pub fn multiply_by_quantized_multiplier_double(x: i32, m: Multiplier) -> i32 {
-    let left_shift = m.shift.max(0);
-    let right_shift = (-m.shift).max(0);
+    // The shifts of a multiplier from `quantize_multiplier_checked` are in range. The bounds only
+    // keep a multiplier built by hand from panicking.
+    let shift = m.shift.clamp(-31, 30);
+    let left_shift = shift.max(0);
+    let right_shift = (-shift).max(0);
     rounding_divide_by_pot(
         saturating_rounding_doubling_high_mul(x.wrapping_mul(1i32 << left_shift), m.multiplier),
         right_shift,
@@ -312,6 +331,47 @@ mod tests {
                 shift: 0
             }
         );
+    }
+
+    #[test]
+    fn checked_multipliers_have_supported_shifts() {
+        // `2^29` has the shift 30, `2^30` the shift 31.
+        assert_eq!(
+            quantize_multiplier_checked(f64::from(1u32 << 29))
+                .unwrap()
+                .shift,
+            30
+        );
+        assert_eq!(
+            quantize_multiplier_checked(0.0),
+            Some(Multiplier::default())
+        );
+        assert_eq!(quantize_multiplier_checked(1e-12).unwrap().shift, 0);
+        for real in [
+            f64::from(1u32 << 30),
+            1e30,
+            f64::MAX,
+            f64::INFINITY,
+            f64::NAN,
+        ] {
+            assert_eq!(quantize_multiplier_checked(real), None, "{real}");
+        }
+    }
+
+    #[test]
+    fn requantize_does_not_panic_on_any_shift() {
+        // Multipliers that no kernel builds: the functions must still not overflow a shift.
+        for shift in [i32::MIN, -1000, -32, -31, 0, 30, 31, 32, 1000, i32::MAX] {
+            let m = Multiplier {
+                multiplier: 1 << 30,
+                shift,
+            };
+            for x in [i32::MIN, -1, 0, 1, i32::MAX] {
+                multiply_by_quantized_multiplier_double(x, m);
+                multiply_by_quantized_multiplier_single(x, m);
+                multiply_by_quantized_multiplier_i64(i64::from(x), m);
+            }
+        }
     }
 
     #[test]

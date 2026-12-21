@@ -36,11 +36,11 @@ pod_struct! {
 
 impl ResizeParams {
     fn input_len(&self) -> usize {
-        (self.batches * self.in_h * self.in_w * self.depth) as usize
+        self.batches as usize * self.in_h as usize * self.in_w as usize * self.depth as usize
     }
 
     fn output_len(&self) -> usize {
-        (self.batches * self.out_h * self.out_w * self.depth) as usize
+        self.batches as usize * self.out_h as usize * self.out_w as usize * self.depth as usize
     }
 }
 

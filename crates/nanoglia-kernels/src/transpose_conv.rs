@@ -10,7 +10,7 @@
 use crate::math::mul_add;
 use crate::util::{
     check_aligned, clamp_f32, compute_out_size, compute_padding, constant, dims4, elements,
-    float_activation, in_slice, input, out_slice, output, per_tensor, pod_struct,
+    float_activation, i32_scratch, in_slice, input, out_slice, output, per_tensor, pod_struct,
     quantized_activation, shape_mismatch, unsupported, unsupported_type,
 };
 use nanoglia_core::backend::{EvalCtx, FnKernel, KernelPlan};
@@ -50,15 +50,15 @@ pod_struct! {
 
 impl TransposeConvParams {
     fn input_len(&self) -> usize {
-        (self.batches * self.in_h * self.in_w * self.in_c) as usize
+        self.batches as usize * self.in_h as usize * self.in_w as usize * self.in_c as usize
     }
 
     fn filter_len(&self) -> usize {
-        (self.out_c * self.filter_h * self.filter_w * self.in_c) as usize
+        self.out_c as usize * self.filter_h as usize * self.filter_w as usize * self.in_c as usize
     }
 
     fn output_len(&self) -> usize {
-        (self.batches * self.out_h * self.out_w * self.out_c) as usize
+        self.batches as usize * self.out_h as usize * self.out_w as usize * self.out_c as usize
     }
 }
 
@@ -179,7 +179,7 @@ fn analyze<'o, 'a>(
         check_aligned(weights, 4)?;
         (p.min_f, p.max_f) = float_activation(op, o.activation)?;
     } else {
-        let (_, input_zero_point) = per_tensor(data)?;
+        let (input_scale, input_zero_point) = per_tensor(data)?;
         let output_quant = per_tensor(out)?;
         p.input_offset = -input_zero_point;
         p.output_offset = output_quant.1;
@@ -192,6 +192,13 @@ fn analyze<'o, 'a>(
             || !q.scale.iter().all(|s| s.is_finite() && s >= 0.0)
         {
             return Err(unsupported_type(weights));
+        }
+        // The multipliers that `prepare` computes must have shifts that `eval` supports.
+        for filter_scale in q.scale.iter() {
+            let real = quant::conv_effective_scale(input_scale, filter_scale, output_quant.0);
+            if quant::quantize_multiplier_checked(real).is_none() {
+                return Err(unsupported(op));
+            }
         }
         if let Some(b) = bias {
             if b.quant.zero_point() != 0 {
@@ -306,11 +313,9 @@ fn s8_layout(channels: usize) -> (Region<TransposeConvParams>, Region<Multiplier
 }
 
 fn s8_plan(op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
-    let (p, _) = analyze(op, DataType::I8)?;
-    Ok(KernelPlan::new(
-        s8_layout(p.out_c as usize).2,
-        p.output_len() * 4,
-    ))
+    let (p, t) = analyze(op, DataType::I8)?;
+    let scratch = i32_scratch(p.output_len(), t.output)?;
+    Ok(KernelPlan::new(s8_layout(p.out_c as usize).2, scratch))
 }
 
 fn s8_prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {
@@ -346,8 +351,8 @@ fn s8_eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
     let n = p.output_len();
     let scratch = ctx
         .scratch
-        .get_mut(..n * 4)
-        .ok_or_else(|| crate::util::size_mismatch(n * 4, 0))?;
+        .get_mut(..n.saturating_mul(4))
+        .ok_or_else(|| crate::util::size_mismatch(n.saturating_mul(4), 0))?;
     let acc = pod::cast_slice_mut::<i32>(scratch)?;
     acc.fill(0);
     scatter(&p, |o, i, w| {

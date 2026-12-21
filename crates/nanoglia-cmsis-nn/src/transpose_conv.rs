@@ -131,6 +131,7 @@ fn analyze<'a>(op: &'a OpDesc<'a, '_>) -> Option<Analysis<'a>> {
         }
     }
     common::weight_quant(filter, out_c as usize, 0)?;
+    common::multipliers_in_range(input, filter, output, out_c as usize)?;
     let has_bias = match bias {
         Some(b) => {
             if b.dtype != DataType::I32

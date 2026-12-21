@@ -27,6 +27,21 @@ fn resize_op(
 const NEAREST: BuiltinOp = BuiltinOp::RESIZE_NEAREST_NEIGHBOR;
 const BILINEAR: BuiltinOp = BuiltinOp::RESIZE_BILINEAR;
 
+/// A tensor with no element may have huge dimensions: the lengths of the buffers must not
+/// overflow an `i32`.
+#[test]
+fn resize_empty_tensor_with_huge_dimensions() {
+    let op = resize_op(
+        NEAREST,
+        DataType::F32,
+        &[46341, 46341, 1, 0],
+        &[1, 1],
+        (false, false),
+    );
+    // The output is [46341, 1, 1, 0] by the construction of `resize_op`.
+    assert!(run(&op, &[buf::<f32>(&[])]).unwrap()[0].is_empty());
+}
+
 #[test]
 fn resize_nearest_neighbor_vectors() {
     // 2x2 to 3x3: the scale is 2/3, indices floor(0, 2/3, 4/3) = 0, 0, 1.

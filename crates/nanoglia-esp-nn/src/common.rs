@@ -72,6 +72,25 @@ pub(crate) fn weight_scale(t: &TensorDesc<'_>, channel: usize) -> f32 {
     }
 }
 
+/// Checks that the multiplier of every output channel of a convolution or fully connected layer
+/// has a shift that the kernels support (TFLite does not check it): the kernels shift an
+/// `int32_t` by it.
+pub(crate) fn multipliers_in_range(
+    input: &TensorDesc<'_>,
+    filter: &TensorDesc<'_>,
+    output: &TensorDesc<'_>,
+    channels: usize,
+) -> Option<()> {
+    let (input_scale, output_scale) = (input.quant.scale(), output.quant.scale());
+    (0..channels)
+        .all(|c| {
+            let real =
+                quant::conv_effective_scale(input_scale, weight_scale(filter, c), output_scale);
+            quant::quantize_multiplier_checked(real).is_some()
+        })
+        .then_some(())
+}
+
 /// The dimensions of a rank-4 tensor, each in `1..=u16::MAX` (ESP-NN keeps them in `uint16_t`
 /// variables), with an element count that fits an `i32`.
 pub(crate) fn dims4(t: &TensorDesc<'_>) -> Option<[i32; 4]> {

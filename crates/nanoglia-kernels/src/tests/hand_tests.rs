@@ -67,6 +67,71 @@ fn reshape_squeeze_expand_dims_copy_bytes() {
     assert!(select(&bad).is_none());
 }
 
+/// A model sets the scales: a ratio of scales whose shift the kernels do not support is refused
+/// when the operator is selected, so that `eval` never shifts an `int32_t` out of range.
+#[test]
+fn scale_ratios_with_unsupported_shifts_are_refused() {
+    let requantize = |input_scale: f32, output_scale: f32| {
+        let x = q(t(0, DataType::I8, &[4]), input_scale, 0);
+        let y = q(t(1, DataType::I8, &[4]), output_scale, 0);
+        unary(BuiltinOp::QUANTIZE, x, y)
+    };
+    assert!(select(&requantize(1.0, 0.5)).is_some());
+    // The ratio is 2^29 (shift 30) or less: supported. 2^30 or more (shift 31 or more): refused.
+    assert!(select(&requantize(536_870_912.0, 1.0)).is_some());
+    for ratio in [1_073_741_824.0, 1e20, 1e30] {
+        assert!(select(&requantize(ratio, 1.0)).is_none(), "{ratio}");
+    }
+    assert!(select(&requantize(1e30, 1e-30)).is_none());
+    let relu = |input_scale: f32, output_scale: f32| {
+        let x = q(t(0, DataType::I8, &[4]), input_scale, 0);
+        let y = q(t(1, DataType::I8, &[4]), output_scale, 0);
+        unary(BuiltinOp::RELU, x, y)
+    };
+    assert!(select(&relu(1.0, 0.5)).is_some());
+    assert!(select(&relu(1e20, 1.0)).is_none());
+    // `MEAN` folds the division by the element count into the multiplier before the shift is
+    // checked, as TFLite does: a ratio of 2^30 (shift 31) over 4 elements (shift 29) runs.
+    // `SUM` does not fold.
+    let reduce = |code: BuiltinOp| {
+        op(
+            code,
+            OpOptions::Reducer { keep_dims: false },
+            &[
+                Some(q(t(0, DataType::I8, &[4]), 1_073_741_824.0, 0)),
+                Some(konst(t(1, DataType::I32, &[1]), &[0i32])),
+            ],
+            &[q(t(2, DataType::I8, &[]), 1.0, 0)],
+        )
+    };
+    assert!(select(&reduce(BuiltinOp::MEAN)).is_some());
+    assert!(select(&reduce(BuiltinOp::SUM)).is_none());
+    // Leaky ReLU: the multiplier of the identity branch, then the one of the alpha branch.
+    let leaky = |input_scale: f32, alpha: f32| {
+        let x = q(t(0, DataType::I8, &[4]), input_scale, 0);
+        let y = q(t(1, DataType::I8, &[4]), 1.0, 0);
+        op(
+            BuiltinOp::LEAKY_RELU,
+            OpOptions::LeakyRelu { alpha },
+            &[Some(x)],
+            &[y],
+        )
+    };
+    assert!(select(&leaky(1.0, 0.5)).is_some());
+    assert!(select(&leaky(1e20, 0.5)).is_none());
+    assert!(select(&leaky(1.0, 1e20)).is_none());
+    // Hard swish: the output multiplier, then the one of the reluish branch. A very large output
+    // scale keeps the first one supported while the second one is not.
+    let hard_swish = |input_scale: f32, output_scale: f32| {
+        let x = q(t(0, DataType::I8, &[4]), input_scale, 0);
+        let y = q(t(1, DataType::I8, &[4]), output_scale, 0);
+        unary(BuiltinOp::HARD_SWISH, x, y)
+    };
+    assert!(select(&hard_swish(0.03, 0.02)).is_some());
+    assert!(select(&hard_swish(1e20, 1.0)).is_none());
+    assert!(select(&hard_swish(1e8, 1e20)).is_none());
+}
+
 #[test]
 fn quantize_hand_computed() {
     // `round(x / 0.5) + 10`, rounding half away from zero, clamped to `u8`.
@@ -839,6 +904,139 @@ fn depthwise_tflm_vectors() {
     assert_eq!(out, [71., -34., 99., -20., 91., -26., 127., -4.]);
 }
 
+/// A window whose input coordinates do not fit in an `i32` is refused: the kernels compute them
+/// in `i32`. Only descriptions are built: no operator runs.
+#[test]
+fn window_coordinates_that_overflow_are_refused() {
+    let conv = |dilation: i32| {
+        let options = OpOptions::Conv2D(Conv2DOptions {
+            padding: Padding::Same,
+            stride_w: 1,
+            stride_h: 1,
+            dilation_w: 1,
+            dilation_h: dilation,
+            activation: Activation::None,
+        });
+        op(
+            BuiltinOp::CONV_2D,
+            options,
+            &[
+                Some(t(0, DataType::F32, &[1, 1, 1, 1])),
+                Some(t(1, DataType::F32, &[1, 3, 1, 1])),
+            ],
+            &[t(2, DataType::F32, &[1, 1, 1, 1])],
+        )
+    };
+    let depthwise = |dilation: i32| {
+        let options = OpOptions::DepthwiseConv2D(DepthwiseConv2DOptions {
+            padding: Padding::Same,
+            stride_w: 1,
+            stride_h: 1,
+            depth_multiplier: 1,
+            dilation_w: 1,
+            dilation_h: dilation,
+            activation: Activation::None,
+        });
+        op(
+            BuiltinOp::DEPTHWISE_CONV_2D,
+            options,
+            &[
+                Some(t(0, DataType::F32, &[1, 1, 1, 1])),
+                Some(t(1, DataType::F32, &[1, 3, 1, 1])),
+            ],
+            &[t(2, DataType::F32, &[1, 1, 1, 1])],
+        )
+    };
+    let pool = |code: BuiltinOp, filter: i32| {
+        let options = OpOptions::Pool2D(Pool2DOptions {
+            padding: Padding::Same,
+            stride_w: 1,
+            stride_h: 1,
+            filter_w: 1,
+            filter_h: filter,
+            activation: Activation::None,
+        });
+        op(
+            code,
+            options,
+            &[Some(t(0, DataType::F32, &[1, 1 << 28, 1, 1]))],
+            &[t(1, DataType::F32, &[1, 1 << 28, 1, 1])],
+        )
+    };
+    // The same operators with small windows run.
+    assert!(select(&conv(2)).is_some());
+    assert!(select(&depthwise(2)).is_some());
+    // `(filter - 1) * dilation` is 2^31 or more: `dilation * filter_y` overflows.
+    for dilation in [1 << 30, i32::MAX] {
+        assert!(select(&conv(dilation)).is_none());
+        assert!(select(&depthwise(dilation)).is_none());
+    }
+    // `out - 1 + filter - 1` is 2^31 or more: the end of the window overflows. The tensor has
+    // 2^28 elements of 4 bytes, which a 32-bit `usize` holds.
+    for code in [BuiltinOp::MAX_POOL_2D, BuiltinOp::AVERAGE_POOL_2D] {
+        assert!(select(&pool(code, 3)).is_some());
+        assert!(select(&pool(code, i32::MAX)).is_none());
+    }
+}
+
+/// A tensor with no element may have huge dimensions: 46341 * 46341 does not fit in an `i32`,
+/// but fits in a 32-bit `usize`, and the element count is 0. The kernels must compute the sizes
+/// of their buffers without overflowing (these tests run with overflow checks).
+#[test]
+fn empty_tensors_with_huge_dimensions_run() {
+    const BIG: i32 = 46341;
+    let none = || buf::<f32>(&[]);
+    // `CONV_2D`: the input and output lengths.
+    let conv = op(
+        BuiltinOp::CONV_2D,
+        conv_options(Padding::Valid, 1),
+        &[
+            Some(t(0, DataType::F32, &[BIG, BIG, 0, 1])),
+            Some(konst(t(1, DataType::F32, &[1, 1, 1, 1]), &[1.0f32])),
+        ],
+        &[t(2, DataType::F32, &[BIG, BIG, 0, 1])],
+    );
+    assert!(run(&conv, &[none()]).unwrap()[0].is_empty());
+    // `DEPTHWISE_CONV_2D`: the filter length.
+    let options = OpOptions::DepthwiseConv2D(DepthwiseConv2DOptions {
+        padding: Padding::Same,
+        stride_w: 1,
+        stride_h: 1,
+        depth_multiplier: 1,
+        dilation_w: 1,
+        dilation_h: 1,
+        activation: Activation::None,
+    });
+    let depthwise = op(
+        BuiltinOp::DEPTHWISE_CONV_2D,
+        options,
+        &[
+            Some(t(0, DataType::F32, &[1, 1, 1, 1])),
+            Some(konst(t(1, DataType::F32, &[1, BIG, BIG, 0]), &[] as &[f32])),
+        ],
+        &[t(2, DataType::F32, &[1, 1, 1, 0])],
+    );
+    assert!(run(&depthwise, &[buf(&[1.0f32])]).unwrap()[0].is_empty());
+    // `MAX_POOL_2D` and `AVERAGE_POOL_2D`: the input and output lengths.
+    for code in [BuiltinOp::MAX_POOL_2D, BuiltinOp::AVERAGE_POOL_2D] {
+        let options = OpOptions::Pool2D(Pool2DOptions {
+            padding: Padding::Valid,
+            stride_w: 1,
+            stride_h: 1,
+            filter_w: 1,
+            filter_h: 1,
+            activation: Activation::None,
+        });
+        let pool = op(
+            code,
+            options,
+            &[Some(t(0, DataType::F32, &[BIG, BIG, 0, 1]))],
+            &[t(1, DataType::F32, &[BIG, BIG, 0, 1])],
+        );
+        assert!(run(&pool, &[none()]).unwrap()[0].is_empty());
+    }
+}
+
 fn fc_options(activation: Activation) -> OpOptions<'static> {
     OpOptions::FullyConnected(FullyConnectedOptions {
         activation,
@@ -1027,4 +1225,13 @@ fn unknown_operators_are_not_claimed() {
         &[y],
     );
     assert!(select(&softmax).is_none());
+}
+
+#[test]
+fn scratch_sizes_that_overflow_usize_are_refused() {
+    // On a 32-bit target, 2^30 accumulators already overflow: test the same bound in 64 bits.
+    let tensor = t(7, DataType::I8, &[1]);
+    assert_eq!(crate::util::i32_scratch(5, &tensor), Ok(20));
+    let error = crate::util::i32_scratch(usize::MAX / 4 + 1, &tensor).unwrap_err();
+    assert_eq!(error, crate::util::shape_mismatch(&tensor));
 }

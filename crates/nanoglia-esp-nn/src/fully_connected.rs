@@ -85,6 +85,7 @@ fn analyze<'a>(op: &'a OpDesc<'a, '_>) -> Option<Analysis<'a>> {
         return None;
     }
     let per_channel = common::weight_quant(filter, output_depth as usize, 0)?;
+    common::multipliers_in_range(input, filter, output, output_depth as usize)?;
     if let Some(b) = bias {
         if b.dtype != DataType::I32 || common::element_count(&b.dims)? != output_depth {
             return None;

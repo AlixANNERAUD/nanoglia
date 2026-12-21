@@ -12,7 +12,9 @@ use crate::util::{
 };
 use nanoglia_core::backend::EvalCtx;
 use nanoglia_core::pod::{self, Pod};
-use nanoglia_core::quant::{Multiplier, multiply_by_quantized_multiplier, quantize_multiplier};
+use nanoglia_core::quant::{
+    Multiplier, multiply_by_quantized_multiplier, quantize_multiplier_checked,
+};
 use nanoglia_core::{DataType, OpDesc, Result, TensorDesc};
 
 /// Checks the arity and the shapes: `alpha` broadcasts to the input, which has the output's
@@ -116,12 +118,10 @@ fn prelu_q_params(op: &OpDesc<'_, '_>) -> Result<PreluParams> {
         f64::from(alpha_scale),
         f64::from(output_scale),
     );
-    let positive = quantize_multiplier(input_scale / output_scale);
-    let negative = quantize_multiplier(input_scale * alpha_scale / output_scale);
-    // `MultiplyByQuantizedMultiplier` shifts an `int32_t` left by positive shifts.
-    if positive.shift > 30 || negative.shift > 30 {
-        return Err(unsupported(op));
-    }
+    let positive =
+        quantize_multiplier_checked(input_scale / output_scale).ok_or_else(|| unsupported(op))?;
+    let negative = quantize_multiplier_checked(input_scale * alpha_scale / output_scale)
+        .ok_or_else(|| unsupported(op))?;
     let (min, max) = int_range(x.dtype).ok_or_else(|| unsupported_type(x))?;
     Ok(PreluParams {
         broadcast,
