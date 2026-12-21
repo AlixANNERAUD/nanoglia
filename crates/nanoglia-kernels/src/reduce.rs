@@ -14,8 +14,8 @@
 //! instead, which differs only on these infinite inputs.
 
 use crate::util::{
-    constant, elements, expect_arity, in_slice, input, int_range, out_slice, output, per_tensor,
-    pod_struct, read_index, shape_mismatch, size_mismatch, type_code, unsupported,
+    constant, elements, expect_arity, i32_scratch, in_slice, input, int_range, out_slice, output,
+    per_tensor, pod_struct, read_index, shape_mismatch, size_mismatch, type_code, unsupported,
     unsupported_type,
 };
 use nanoglia_core::backend::{EvalCtx, FnKernel, KernelPlan};
@@ -60,13 +60,13 @@ impl ReduceParams {
                 .any(|&t| type_code(t) == self.dtype)
     }
 
-    /// Size of the scratch buffer: the `MEAN` and quantized `SUM` accumulators, 4 bytes per
-    /// output element. `None` if it does not fit a `usize` (2^30 elements on a 32-bit target).
-    fn scratch(&self) -> Option<usize> {
+    /// The number of `i32` accumulators in the scratch buffer: one per output element for
+    /// `MEAN` and quantized `SUM`.
+    fn accumulators(&self) -> usize {
         if self.op == OP_MEAN || self.quantized_sum() {
-            (self.output_len as usize).checked_mul(4)
+            self.output_len as usize
         } else {
-            Some(0)
+            0
         }
     }
 }
@@ -190,10 +190,7 @@ fn reduce_params(op: &OpDesc<'_, '_>) -> Result<ReduceParams> {
 
 fn reduce_plan(op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
     let p = reduce_params(op)?;
-    let scratch = match p.scratch() {
-        Some(scratch) => scratch,
-        None => return Err(shape_mismatch(output(op, 0)?)),
-    };
+    let scratch = i32_scratch(p.accumulators(), output(op, 0)?)?;
     Ok(KernelPlan::new(
         core::mem::size_of::<ReduceParams>(),
         scratch,

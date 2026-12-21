@@ -102,6 +102,12 @@ pub(crate) fn shape_mismatch(tensor: &TensorDesc<'_>) -> Error {
     })
 }
 
+/// The size in bytes of `len` `i32` accumulators, or a shape error on `tensor` if it does not
+/// fit a `usize` (from 2^30 accumulators on a 32-bit target).
+pub(crate) fn i32_scratch(len: usize, tensor: &TensorDesc<'_>) -> Result<usize> {
+    len.checked_mul(4).ok_or_else(|| shape_mismatch(tensor))
+}
+
 /// A buffer is smaller than expected.
 pub(crate) fn size_mismatch(expected: usize, actual: usize) -> Error {
     let clamp = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);

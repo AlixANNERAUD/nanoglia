@@ -1226,3 +1226,12 @@ fn unknown_operators_are_not_claimed() {
     );
     assert!(select(&softmax).is_none());
 }
+
+#[test]
+fn scratch_sizes_that_overflow_usize_are_refused() {
+    // On a 32-bit target, 2^30 accumulators already overflow: test the same bound in 64 bits.
+    let tensor = t(7, DataType::I8, &[1]);
+    assert_eq!(crate::util::i32_scratch(5, &tensor), Ok(20));
+    let error = crate::util::i32_scratch(usize::MAX / 4 + 1, &tensor).unwrap_err();
+    assert_eq!(error, crate::util::shape_mismatch(&tensor));
+}

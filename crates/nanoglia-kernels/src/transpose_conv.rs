@@ -10,7 +10,7 @@
 use crate::math::mul_add;
 use crate::util::{
     check_aligned, clamp_f32, compute_out_size, compute_padding, constant, dims4, elements,
-    float_activation, in_slice, input, out_slice, output, per_tensor, pod_struct,
+    float_activation, i32_scratch, in_slice, input, out_slice, output, per_tensor, pod_struct,
     quantized_activation, shape_mismatch, unsupported, unsupported_type,
 };
 use nanoglia_core::backend::{EvalCtx, FnKernel, KernelPlan};
@@ -314,12 +314,7 @@ fn s8_layout(channels: usize) -> (Region<TransposeConvParams>, Region<Multiplier
 
 fn s8_plan(op: &OpDesc<'_, '_>) -> Result<KernelPlan> {
     let (p, t) = analyze(op, DataType::I8)?;
-    // The `i32` accumulators need 4 bytes per output element: on a 32-bit target, an output of
-    // 2^30 elements or more does not fit.
-    let scratch = p
-        .output_len()
-        .checked_mul(4)
-        .ok_or_else(|| shape_mismatch(t.output))?;
+    let scratch = i32_scratch(p.output_len(), t.output)?;
     Ok(KernelPlan::new(s8_layout(p.out_c as usize).2, scratch))
 }
 
