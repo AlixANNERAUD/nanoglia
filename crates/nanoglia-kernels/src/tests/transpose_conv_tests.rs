@@ -112,6 +112,23 @@ fn transpose_conv_refuses_out_of_range_zero_point() {
 }
 
 #[test]
+fn transpose_conv_refuses_scale_ratios_with_unsupported_shifts() {
+    let shape = &[1, 1, 1, 1];
+    let op = |input_scale: f32| {
+        tconv(
+            options(Padding::Same, 1, Activation::None),
+            q(t(0, DataType::I8, shape), input_scale, 0),
+            q(konst(t(2, DataType::I8, shape), &[1i8]), 1.0, 0),
+            None,
+            q(t(3, DataType::I8, shape), 1.0, 0),
+        )
+    };
+    assert!(select(&op(1.0)).is_some());
+    // A ratio of 2^30 gives the shift 31.
+    assert!(select(&op(1_073_741_824.0)).is_none());
+}
+
+#[test]
 fn transpose_conv_refusals() {
     let input = || q(t(0, DataType::I8, &[1, 2, 2, 2]), 0.5, 1);
     let weights = || {

@@ -39,6 +39,21 @@ fn prelu_kernels() {
 }
 
 #[test]
+fn prelu_refuses_scale_ratios_with_unsupported_shifts() {
+    let prelu_with = |input_scale: f32, alpha_scale: f32| {
+        prelu(
+            q(t(0, DataType::I8, &[2]), input_scale, 0),
+            q(t(1, DataType::I8, &[1]), alpha_scale, 0),
+            q(t(2, DataType::I8, &[2]), 1.0, 0),
+        )
+    };
+    assert!(select(&prelu_with(0.5, 0.25)).is_some());
+    // The multiplier of the positive branch, then the one of the negative branch.
+    assert!(select(&prelu_with(1e20, 1.0)).is_none());
+    assert!(select(&prelu_with(1.0, 1e20)).is_none());
+}
+
+#[test]
 fn prelu_refusals() {
     let i8t = |i, dims: &[i32], s, z| q(t(i, DataType::I8, dims), s, z);
     let refused = |op: OpDesc<'static, 'static>| assert!(select(&op).is_none());
