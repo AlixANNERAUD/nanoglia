@@ -304,3 +304,8 @@ titles follow [Conventional Commits](https://www.conventionalcommits.org).
 Apache-2.0, see [`LICENSE`](LICENSE). The CMSIS-NN and ESP-NN sources (git submodules of the `-sys` crates) are Apache-2.0 as well.
 
 One file is under the MPL-2.0: [`crates/nanoglia-kernels/src/eigen.rs`](crates/nanoglia-kernels/src/eigen.rs), a port of the Eigen functions LiteRT's float `GELU` calls ([`LICENSE-MPL-2.0`](crates/nanoglia-kernels/LICENSE-MPL-2.0)). It is compiled only with the `op-gelu` feature; a product that links it must say where the source of that file can be obtained.
+
+---
+
+Developed by [Alix ANNERAUD](https://alix.anneraud.fr).
+The [project page](https://alix.anneraud.fr/projects/nanoglia) explains the design choices.
