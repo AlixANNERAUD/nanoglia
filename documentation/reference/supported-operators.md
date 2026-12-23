@@ -557,8 +557,8 @@ Over the last dimension, input and output of the same shape.
 - `cmsis-nn/softmax_s8`: output zero point -128 and scale 1/256 (within
   0.1 %), finite `beta`.
 - `rust/softmax_i16`: input zero point 0, output zero point 0 and scale
-  1/32768 (within 0.1 %). CMSIS-NN's int16 softmax is not used: it does
-  not clamp its result and can overflow.
+  1/32768 (within 0.1 %). CMSIS-NN's int16 softmax is not used: it is
+  not compared with LiteRT.
 - `rust/softmax_f32`.
 
 ### ADD, SUB, MUL
