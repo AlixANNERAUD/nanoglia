@@ -27,7 +27,10 @@ jobs:
         with:
           cache-key-suffix: coverage
       - run: mise run coverage
+      # Workaround: a run that Dependabot starts cannot read CODECOV_TOKEN, and Codecov refuses an
+      # upload without a token. The tests still run under coverage. See issue #26.
       - name: Upload
+        if: github.actor != 'dependabot[bot]'
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
