@@ -6,7 +6,7 @@
 # 1. `apt-get update` sometimes stops in the middle of a download and never ends. On 2026-12-14,
 #    five jobs waited from 15 minutes to two hours. Each try has a time limit of 300 s, and the
 #    script tries three times. Remove the loop when these stops no longer occur.
-# 2. The packages are about 751 MB, and one download took 16 minutes. If APT_ARCHIVES_DIRECTORY
+# 2. The packages are about 263 MB, and one download took 16 minutes. If APT_ARCHIVES_DIRECTORY
 #    is set, apt keeps the downloaded .deb files in this directory and reads them from it, so that
 #    the caller can cache it (see .github/actions/install-system-packages). The directory is not
 #    /var/cache/apt/archives, because the runner image may delete the files of that one after
@@ -18,9 +18,16 @@
 #    still writes the outputs that the save step reads. Each wait of `apt-get update`
 #    counts in the limit, and the installation always gets at least 60 s.
 #
+# The script does not install the packages that Ubuntu only recommends. The Arm C library
+# recommends the Arm C++ library (libstdc++-arm-none-eabi-newlib, 487 MB), and nothing in this
+# repository compiles C++ for Arm. If a build needs a recommended package, name it in mise.toml.
+#
 # Usage: [APT_ARCHIVES_DIRECTORY=<directory>] [TIME_LIMIT_SECONDS=<seconds>] \
 #          tools/install-system-packages.sh
 set -euo pipefail
+
+echo 'APT::Install-Recommends "false";' \
+  | sudo tee /etc/apt/apt.conf.d/99nanoglia-recommends > /dev/null
 
 if [ -n "${APT_ARCHIVES_DIRECTORY:-}" ]; then
   sudo install -d -m 755 "$APT_ARCHIVES_DIRECTORY"
