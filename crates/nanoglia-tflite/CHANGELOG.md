@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.9](https://github.com/AlixANNERAUD/nanoglia/compare/nanoglia-tflite-v0.1.8...nanoglia-tflite-v0.1.9) - 2026-12-23
+
+### Miscellaneous
+
+- updated the following local packages: nanoglia-core
+
 ## [0.1.8](https://github.com/AlixANNERAUD/nanoglia/compare/nanoglia-tflite-v0.1.7...nanoglia-tflite-v0.1.8) - 2026-12-15
 
 ### Performance

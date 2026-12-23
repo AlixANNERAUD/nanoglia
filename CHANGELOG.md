@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.3](https://github.com/AlixANNERAUD/nanoglia/compare/v0.5.2...v0.5.3) - 2026-12-23
+
+### Fixed
+
+- *(kernels)* refuse windows and multiplier shifts that overflow ([#139](https://github.com/AlixANNERAUD/nanoglia/pull/139))
+
 ## [0.5.2](https://github.com/AlixANNERAUD/nanoglia/compare/v0.5.1...v0.5.2) - 2026-12-15
 
 ### Performance
