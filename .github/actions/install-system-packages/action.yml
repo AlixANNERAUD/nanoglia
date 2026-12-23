@@ -5,7 +5,7 @@ description: >-
 
 # Workaround (issue #26): the Ubuntu mirror of the GitHub runners (azure.archive.ubuntu.com) is
 # sometimes very slow. On 2026-12-14, the download of one 71 MB package took 16 minutes. The four
-# packages and their dependencies are about 751 MB, and five jobs of each run install them.
+# packages and their dependencies are about 263 MB, and five jobs of each run install them.
 # This action keeps the downloaded .deb files in the cache of GitHub Actions, so that most jobs do
 # not download them. `tools/install-system-packages.sh` makes apt keep and read the files in the
 # cache directory, and still installs with `mise bootstrap packages apply`.

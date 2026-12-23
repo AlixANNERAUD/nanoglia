@@ -31,11 +31,12 @@ The C cross compilers come from Debian/Ubuntu packages declared in
 `gcc-riscv64-unknown-elf`, `picolibc-riscv64-unknown-elf` (`test-emulated` also uses `arm-none-eabi-objdump`, from `gcc-arm-none-eabi`). Install them
 with `mise bootstrap packages apply`. CI uses the action
 `.github/actions/install-system-packages`, because the Ubuntu mirror of the GitHub runners is
-sometimes slow. The action restores a cache of the downloaded `.deb` files (about 745 MB). Its key
+sometimes slow. The action restores a cache of the downloaded `.deb` files (about 263 MB). Its key
 has the runner image version and a hash of `[bootstrap.packages]`. It runs
 `tools/install-system-packages.sh`, which makes apt keep and read the files in the cache directory
-(`Dir::Cache::Archives`), gives `apt-get update` 300 s for each try and three tries, and then runs
-the same `mise bootstrap packages apply`. The script ends after 1020 s (`TIME_LIMIT_SECONDS`), and
+(`Dir::Cache::Archives`), leaves out the packages that Ubuntu only recommends (the Arm C++ library
+is 487 MB, and nothing here compiles C++ for Arm), gives `apt-get update` 300 s for each try and three tries, and
+then runs the same `mise bootstrap packages apply`. The script ends after 1020 s (`TIME_LIMIT_SECONDS`), and
 each job step that uses the action has a limit of 20 minutes. After a success, the action saves
 the cache with the exact key. After a failure or the time limit, it saves the files that apt
 already downloaded under a key with `partial`, and the next run goes on from them. The command
