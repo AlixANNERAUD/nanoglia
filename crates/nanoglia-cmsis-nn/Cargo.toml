@@ -1,6 +1,6 @@
 [package]
 name = "nanoglia-cmsis-nn"
-version = "0.3.3"
+version = "0.3.4"
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
@@ -43,7 +43,7 @@ op-transpose-conv = []
 
 [dependencies]
 nanoglia-core = { workspace = true }
-nanoglia-cmsis-nn-sys = { version = "0.1.3", path = "../nanoglia-cmsis-nn-sys" }
+nanoglia-cmsis-nn-sys = { version = "0.1.4", path = "../nanoglia-cmsis-nn-sys" }
 
 [package.metadata.docs.rs]
 all-features = true
