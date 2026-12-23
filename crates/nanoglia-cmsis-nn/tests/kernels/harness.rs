@@ -158,6 +158,14 @@ impl Tensor {
         }
     }
 
+    /// An int8 activation tensor without contents, to select a kernel for a large tensor.
+    pub fn shape_only(dims: &[i32]) -> Self {
+        Self {
+            dims: dims.to_vec(),
+            ..Self::activation(DataType::I8, &[1], 1.0, 0)
+        }
+    }
+
     /// A constant int8 weight tensor with one scale per entry of `scales` along `axis`.
     pub fn weights(dims: &[i32], values: &[i8], scales: &[f32], axis: i32) -> Self {
         assert_eq!(values.len() as i32, dims.iter().product::<i32>());

@@ -315,3 +315,30 @@ fn conv_random_shapes() {
         run(&case, activation, 1000 + seed, false);
     }
 }
+
+#[test]
+fn conv_scratch_size_limit() {
+    // CMSIS-NN computes four times the filter values of an output channel in an `int32_t`. With
+    // 32513 x 33025 values, the size wraps to 16 bytes.
+    let selected = |kh: i32, kw: i32| {
+        let input = Tensor::shape_only(&[1, kh, kw, 1]);
+        let filter = Tensor::shape_only(&[1, kh, kw, 1]);
+        let output = Tensor::shape_only(&[1, 1, 1, 1]);
+        let options = Conv2DOptions {
+            padding: Padding::Valid,
+            stride_h: 1,
+            stride_w: 1,
+            dilation_h: 1,
+            dilation_w: 1,
+            activation: Activation::None,
+        };
+        Op::new(BuiltinOp::CONV_2D, OpOptions::Conv2D(options))
+            .input(&input)
+            .input(&filter)
+            .output(&output)
+            .selected()
+    };
+    assert!(!selected(32513, 33025));
+    assert!(!selected(16384, 32768));
+    assert!(selected(16384, 32767));
+}
