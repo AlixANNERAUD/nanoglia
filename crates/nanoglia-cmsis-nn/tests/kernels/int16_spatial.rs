@@ -306,8 +306,7 @@ fn depthwise_16x8_refusals() {
     let mut runtime_bias = Tensor::bias_i64(&[100, -100]);
     runtime_bias.constant = false;
     assert!(!selected(&input, &filter, Some(&runtime_bias), &output));
-    // A bias so large that CMSIS-NN's 32-bit intermediate would overflow where TFLite's 64-bit
-    // one does not.
+    // A bias outside the range of TFLite's 64-bit `MultiplyByQuantizedMultiplier`.
     let huge_bias = Tensor::bias_i64(&[1 << 50, 0]);
     assert!(!selected(&input, &filter, Some(&huge_bias), &output));
     // A requantization shift of 8 or more.
