@@ -32,7 +32,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "nanoglia"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "nanoglia-cmsis-nn",
  "nanoglia-core",
@@ -43,7 +43,7 @@ dependencies = [
 
 [[package]]
 name = "nanoglia-cmsis-nn"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "nanoglia-cmsis-nn-sys",
  "nanoglia-core",
@@ -58,14 +58,14 @@ dependencies = [
 
 [[package]]
 name = "nanoglia-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "allocator-api2",
 ]
 
 [[package]]
 name = "nanoglia-esp-nn"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "nanoglia-cmsis-nn",
  "nanoglia-core",
@@ -88,7 +88,7 @@ dependencies = [
 
 [[package]]
 name = "nanoglia-kernels"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "libm",
  "nanoglia-core",
@@ -96,7 +96,7 @@ dependencies = [
 
 [[package]]
 name = "nanoglia-tflite"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "nanoglia-core",
 ]
