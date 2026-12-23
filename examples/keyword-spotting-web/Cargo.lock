@@ -97,15 +97,17 @@ dependencies = [
 [[package]]
 name = "nanoaudio-adpcm"
 version = "0.1.2"
-source = "git+https://github.com/AlixANNERAUD/nanoaudio?rev=9d4d34b205cd73fc83dafa1fea372bd72c397d33#9d4d34b205cd73fc83dafa1fea372bd72c397d33"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c49b5006b16185019a9442363927632e78f7ddc844816c9729a2a9c2fd2154a3"
 dependencies = [
  "nanoaudio-core",
 ]
 
 [[package]]
 name = "nanoaudio-analysis"
-version = "0.1.1"
-source = "git+https://github.com/AlixANNERAUD/nanoaudio?rev=9d4d34b205cd73fc83dafa1fea372bd72c397d33#9d4d34b205cd73fc83dafa1fea372bd72c397d33"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e8af191a93bbc8c65b82ef374fca8758efe2af5e5095cd5b5a031dc2e75a6ad5"
 dependencies = [
  "libm",
  "microfft",
@@ -116,17 +118,20 @@ dependencies = [
 [[package]]
 name = "nanoaudio-buffer"
 version = "0.1.0"
-source = "git+https://github.com/AlixANNERAUD/nanoaudio?rev=9d4d34b205cd73fc83dafa1fea372bd72c397d33#9d4d34b205cd73fc83dafa1fea372bd72c397d33"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a806a8d31cb235f84fe5ee7c914c4f8a44dffd30a599f413c4bd0e628b93b24b"
 
 [[package]]
 name = "nanoaudio-core"
 version = "0.1.1"
-source = "git+https://github.com/AlixANNERAUD/nanoaudio?rev=9d4d34b205cd73fc83dafa1fea372bd72c397d33#9d4d34b205cd73fc83dafa1fea372bd72c397d33"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22ff788a8aae291c8eba3697cacac1666b86cdb702bd342b41b4c5d58baeffb5"
 
 [[package]]
 name = "nanoaudio-dsp"
 version = "0.1.1"
-source = "git+https://github.com/AlixANNERAUD/nanoaudio?rev=9d4d34b205cd73fc83dafa1fea372bd72c397d33#9d4d34b205cd73fc83dafa1fea372bd72c397d33"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "98640e8326df9def7c6b236ece5cde10e7c52455fe8b799d5cf0fa6aa7f682e8"
 dependencies = [
  "nanoaudio-core",
 ]
@@ -134,7 +139,8 @@ dependencies = [
 [[package]]
 name = "nanoaudio-g711"
 version = "0.1.2"
-source = "git+https://github.com/AlixANNERAUD/nanoaudio?rev=9d4d34b205cd73fc83dafa1fea372bd72c397d33#9d4d34b205cd73fc83dafa1fea372bd72c397d33"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6abd6b2365e6eda8c75a95e11980366b5931683f0ad79a29c1137d2666c77cea"
 dependencies = [
  "nanoaudio-core",
 ]
@@ -142,7 +148,8 @@ dependencies = [
 [[package]]
 name = "nanoaudio-wav"
 version = "0.1.2"
-source = "git+https://github.com/AlixANNERAUD/nanoaudio?rev=9d4d34b205cd73fc83dafa1fea372bd72c397d33#9d4d34b205cd73fc83dafa1fea372bd72c397d33"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05947b6ca6d9daef8b1772774d6c9454f94cbe89f76bf231cb909a926826ec87"
 dependencies = [
  "nanoaudio-adpcm",
  "nanoaudio-core",
@@ -152,7 +159,8 @@ dependencies = [
 [[package]]
 name = "nanoaudio-web"
 version = "0.1.1"
-source = "git+https://github.com/AlixANNERAUD/nanoaudio?rev=9d4d34b205cd73fc83dafa1fea372bd72c397d33#9d4d34b205cd73fc83dafa1fea372bd72c397d33"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f5d3bcbde229493ded00a2ca3142c4d2bc8bd7a5d6d41bb7b44d292f60cff2d1"
 dependencies = [
  "js-sys",
  "nanoaudio-buffer",

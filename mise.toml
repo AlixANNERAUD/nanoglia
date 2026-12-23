@@ -130,8 +130,8 @@ run = [
   # The language model firmware, an example that is not published: the same allow-list
   # (examples/nano33ble-language-model/deny.toml).
   "cargo deny --manifest-path examples/nano33ble-language-model/Cargo.toml check licenses bans sources",
-  # The keyword-spotting example, not published either: the same allow-list, and the git
-  # repository of nanoaudio (examples/keyword-spotting-web/deny.toml).
+  # The keyword-spotting example, not published either: the same allow-list
+  # (examples/keyword-spotting-web/deny.toml).
   "cargo deny --manifest-path examples/keyword-spotting-web/Cargo.toml check licenses bans sources",
 ]
 

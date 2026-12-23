@@ -1,7 +1,5 @@
 # cargo-deny for the keyword-spotting example, which is not published: `mise run deny` checks its
-# licenses, bans and sources. The allow-list is the one of the root deny.toml. The nanoaudio crates
-# come from a git commit of nanoaudio until a release has `KeywordSpottingMfcc` (see
-# keyword-spotting/Cargo.toml): allow that repository only.
+# licenses, bans and sources. The allow-list is the one of the root deny.toml.
 [graph]
 all-features = true
 
@@ -19,4 +17,3 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-allow-git = ["https://github.com/AlixANNERAUD/nanoaudio"]

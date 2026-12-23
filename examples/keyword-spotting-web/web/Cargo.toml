@@ -15,9 +15,7 @@ nanoglia-example-keyword-spotting = { path = "../keyword-spotting" }
 nanoglia = { path = "../../../crates/nanoglia", default-features = false, features = ["alloc"] }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
-# The commit of nanoaudio-analysis in ../keyword-spotting/Cargo.toml, so that the two share one
-# nanoaudio-core. Move to crates.io with it.
-nanoaudio-web = { git = "https://github.com/AlixANNERAUD/nanoaudio", rev = "9d4d34b205cd73fc83dafa1fea372bd72c397d33" }
+nanoaudio-web = "0.1.1"
 # The exact version of the `wasm-bindgen` command of the mise task: the two must be equal.
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "0.4"
