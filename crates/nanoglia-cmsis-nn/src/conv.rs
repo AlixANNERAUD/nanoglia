@@ -11,19 +11,10 @@
 //!
 //! - int32 biases are refused: LiteRT picks the bias type from the `quantized_bias_type` option,
 //!   which nanoglia does not decode, and reads the bias as int64 by default;
-//! - CMSIS-NN accumulates some outputs in 32 bits before adding the bias, so the filter may have
-//!   at most 511 values per output channel (`|int8 * int16| <= 2^22`);
-//! - requantization shifts must stay below 8 (TFLite's 64-bit `MultiplyByQuantizedMultiplier`);
-//! - CMSIS-NN's `arm_nn_requantize_s64` truncates `acc * multiplier >> (14 - shift)` to 32 bits
-//!   before its last rounding shift, where TFLite keeps 64 bits (issue #38): the kernel is claimed
-//!   only when the largest possible accumulator of each output channel
-//!   (`2^15 × Σ|weight| + |bias|`, see `common::s16_accumulators_exact`) keeps that value in an
-//!   `int32_t`. A bias computed at run time cannot be bounded and is refused; there is no Rust
-//!   16x8 convolution to fall back to, so such a model does not load.
-//!
-//! CMSIS-NN v8.0.0 advances the bias pointer of grouped convolutions even when it is null (and then
-//! reads through it), so a grouped convolution without bias gets an all-zero bias in its
-//! persistent buffer.
+//! - the accumulators must stay in `-2^47..2^47` and the requantization shifts below 8, the range
+//!   of TFLite's 64-bit `MultiplyByQuantizedMultiplier` (see `common::s16_accumulators_in_range`).
+//!   A bias computed at run time has no bound and is refused. There is no Rust 16x8 convolution
+//!   to fall back to, so such a model does not load.
 
 use nanoglia_cmsis_nn_sys as sys;
 use nanoglia_core::backend::{EvalCtx, FnKernel, KernelPlan};
@@ -50,10 +41,6 @@ pub(crate) static KERNEL_S16: FnKernel = FnKernel {
     eval: eval_s16,
 };
 
-/// The most values per output channel of a 16x8 filter: CMSIS-NN may accumulate them in an
-/// `int32_t` before adding the int64 bias.
-const S16_MAX_FILTER_VALUES: i32 = 511;
-
 /// Persistent parameters, followed by the per-channel multipliers and shifts.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -68,8 +55,6 @@ struct Params {
     filter_len: i32,
     /// Whether the bias input is present.
     has_bias: i32,
-    /// Whether an all-zero bias follows the per-channel arrays (grouped convolution without bias).
-    zero_bias: i32,
     /// Scratch bytes.
     scratch: i32,
 }
@@ -135,27 +120,14 @@ fn analyze<'a>(op: &'a OpDesc<'a, '_>) -> Option<Analysis<'a>> {
         None => false,
     };
     if int16 {
-        if filter_h * filter_w * filter_c > S16_MAX_FILTER_VALUES {
-            return None;
-        }
-        // Shifts below 8, and the workaround for CMSIS-NN v8.0.0's 32-bit requantization
-        // intermediate (issue #38, see `common::s16_requantize_exact`): remove the accumulator
-        // bound once a fixed CMSIS-NN release is vendored.
-        let (channels, taps) = (out_c as usize, (filter_h * filter_w * filter_c) as usize);
-        common::s16_accumulators_exact(
-            filter,
-            bias,
-            channels,
-            taps,
-            |c, t| c * taps + t,
-            |c| {
-                quant::quantize_multiplier(quant::conv_effective_scale(
-                    input_scale,
-                    common::weight_scale(filter, c),
-                    output_scale,
-                ))
-            },
-        )?;
+        let taps = filter_h * filter_w * filter_c;
+        common::s16_accumulators_in_range(bias, out_c as usize, taps, |c| {
+            quant::quantize_multiplier(quant::conv_effective_scale(
+                input_scale,
+                common::weight_scale(filter, c),
+                output_scale,
+            ))
+        })?;
     }
 
     let in_range = |v: i32| (1..=i16::MAX as i32).contains(&v);
@@ -221,7 +193,6 @@ fn analyze<'a>(op: &'a OpDesc<'a, '_>) -> Option<Analysis<'a>> {
         channels: out_c,
         filter_len: common::element_count(&filter.dims)?,
         has_bias: has_bias as i32,
-        zero_bias: (!has_bias && groups > 1) as i32,
         scratch: common::buffer_size(scratch)?,
     };
     Some(Analysis {
@@ -233,8 +204,7 @@ fn analyze<'a>(op: &'a OpDesc<'a, '_>) -> Option<Analysis<'a>> {
 }
 
 fn layout(p: &Params) -> ChannelLayout<Params> {
-    let zero_bias = if p.zero_bias != 0 { p.channels } else { 0 };
-    ChannelLayout::new(p.channels as usize, zero_bias as usize)
+    ChannelLayout::new(p.channels as usize, 0)
 }
 
 /// The kernel running `op`, if any.
@@ -271,9 +241,7 @@ fn prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {
             output_scale,
         ))
     });
-    layout.write(persist, a.params, multipliers)?;
-    layout.extra.get_mut(persist)?.fill(0);
-    Ok(())
+    layout.write(persist, a.params, multipliers)
 }
 
 fn eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
@@ -292,11 +260,7 @@ fn eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
     let filter = common::input(ctx.inputs, 1);
     common::check_len(input, common::dims_len(&p.input))?;
     common::check_len(filter, p.filter_len)?;
-    let bias = if p.zero_bias != 0 {
-        layout.extra.get(persist)?.as_ptr()
-    } else {
-        common::optional_i32(common::input(ctx.inputs, 2), p.has_bias != 0, p.channels)?
-    };
+    let bias = common::optional_i32(common::input(ctx.inputs, 2), p.has_bias != 0, p.channels)?;
     let bias_dims = nhwc(1, 1, 1, p.channels);
     let scratch = common::scratch_context(ctx.scratch, p.scratch)?;
     let output = ctx.output(0);

@@ -424,11 +424,9 @@ them.
 - `cmsis-nn/conv2d_s16`: as above, but no groups, input and output zero
   points 0, an int64 bias (int32 biases are refused: LiteRT reads the
   bias as int64 by default and nanoglia does not decode the
-  `quantized_bias_type` option), at most 511 filter values per output
-  channel (`height × width × input channels`; CMSIS-NN accumulates some
-  outputs in 32 bits before adding the bias), a requantization shift
-  below 8 for every channel, and a constant bias (or none) with bounded
-  accumulators, as for [`depthwise_conv2d_s16`](#depthwise_conv_2d).
+  `quantized_bias_type` option), a requantization shift below 8 for every
+  channel, and a constant bias (or none) with bounded accumulators, as
+  for [`depthwise_conv2d_s16`](#depthwise_conv_2d).
 - `rust/conv_2d_f32`: grouped convolutions included.
 
 int16 convolutions outside these conditions are unsupported: there is no
@@ -452,17 +450,18 @@ For int8, the input and output zero points must fit int8.
 - `cmsis-nn/transpose_conv_s8`: weights per tensor or per output channel
   (axis 0), int32 bias with zero point 0, every dimension in `1..=65535`.
   The fused activation is applied, as in LiteRT's reference kernel
-  (TensorFlow Lite Micro's CMSIS-NN kernel ignores it). CMSIS-NN v8.0.0
+  (TensorFlow Lite Micro's CMSIS-NN kernel ignores it). CMSIS-NN
   convolves the upsampled input with the reversed filter for strides up
   to 2 and more than 16 input channels: every output size, with the
   upsampled height and width up to 65535. Otherwise it runs
-  `arm_transpose_conv_s8`, claimed only when `in_h × stride_h - pad_h` is
-  between 0 and the output height, `in_h × stride_h + max(filter_h -
-  stride_h, 0) ≥ pad_h + out_h`, and `pad_w + out_w ≤ (in_w - 1) ×
-  stride_w + max(filter_w, stride_w)`: outside these bounds it writes
-  past the output, leaves output rows unwritten or reads past its buffer
-  (for example a `SAME` 2×2 stride 2 transpose to an odd size, or the
-  largest `VALID` output of a filter larger than the stride).
+  `arm_transpose_conv_s8`, claimed only when `in_h × stride_h ≥ pad_h`,
+  `in_h × stride_h + max(filter_h - stride_h, 0) ≥ pad_h + out_h`, and
+  `pad_w + out_w ≤ (in_w - 1) × stride_w + max(filter_w, stride_w)`.
+  Outside these bounds, CMSIS-NN v8.1.0 misplaces output rows, leaves
+  output rows unwritten or reads past the columns of its buffer
+  ([#23](https://github.com/AlixANNERAUD/nanoglia/issues/23)), for
+  example for the largest `VALID` output of a filter larger than the
+  stride. The size of its buffer must also fit an `int32_t`.
 - `rust/transpose_conv_s8`: what `cmsis-nn/transpose_conv_s8` refuses
   (or every int8 transpose convolution without the `cmsis-nn` feature),
   same weights and bias; one `i32` of scratch per output value.
@@ -479,23 +478,14 @@ For int8, the input and output zero points must fit int8.
   paddings up to 32767: CMSIS-NN keeps the window origin in an `int16_t`.
 - `cmsis-nn/depthwise_conv2d_s16`: as `depthwise_conv2d_s8`, with input
   and output zero points 0 and an int64 bias (int32 biases are refused, as
-  for `conv2d_s16`), plus two conditions under which CMSIS-NN computes
-  LiteRT's reference result exactly:
+  for `conv2d_s16`), plus two conditions, which keep the values in the
+  range of TFLite's 64-bit `MultiplyByQuantizedMultiplier`:
   - a requantization shift below 8 for every channel;
   - a constant bias (or none), small enough that the largest possible
-    accumulator of each channel, `2^15 × Σ|weight| + |bias|` over the
-    channel's constant weights (each weight computed at run time counts
-    as 128), multiplied by the 16-bit multiplier CMSIS-NN derives from the
-    channel's multiplier, stays below
-    `2^min(45 - shift, 62) - 2^(14 - shift)`, with the accumulator
-    itself below `2^62`.
-    CMSIS-NN v8.0.0 keeps `product >> (14 - shift)` in an `int32_t` and
-    adds 1 to it, where TFLite keeps 64 bits
-    ([#38](https://github.com/AlixANNERAUD/nanoglia/issues/38)); beyond
-    this bound, saturated outputs can take the wrong sign. For example, a
-    channel whose shift is -9 (effective scale between 2^-10 and 2^-9)
-    accepts accumulators up to about 2^39. The same bound applies to
-    `conv2d_s16` and `fully_connected_s16`.
+    accumulator of each channel, `2^22 × weights of the channel + |bias|`,
+    is below `2^47`. A bias computed at run time has no bound.
+
+    The same conditions apply to `conv2d_s16` and `fully_connected_s16`.
 
   Depth multiplier 1, no dilation and fewer than 512 filter values per
   channel run `arm_depthwise_conv_fast_s16` (its DSP or Helium code on
@@ -520,12 +510,8 @@ contract (`FullyConnectedOptions.quant_spec`) is refused by the reader.
   fully-connected kernel.
 - `cmsis-nn/fully_connected_s16`: per-tensor weights only (as TensorFlow
   Lite Micro), int64 bias, input and output zero points 0, requantization
-  shift below 8, and a constant bias (or none) with bounded accumulators
-  (`2^15 × Σ|weight| + |bias|` for each output), as for
-  [`depthwise_conv2d_s16`](#depthwise_conv_2d). With a depth of 512 or
-  more, the weights must be constant and no row may start with 512
-  weights of -128: CMSIS-NN's DSP and Helium code sums the first 512
-  products of a row in an `int32_t`, which those rows overflow.
+  shift below 8, and a constant bias (or none) with bounded accumulators,
+  as for [`depthwise_conv2d_s16`](#depthwise_conv_2d).
 - `rust/fully_connected_16x8`: what `fully_connected_s16` refuses: weights
   per tensor or per channel (axis 0), int64 bias, zero points 0, shift up
   to 14.
@@ -571,8 +557,8 @@ Over the last dimension, input and output of the same shape.
 - `cmsis-nn/softmax_s8`: output zero point -128 and scale 1/256 (within
   0.1 %), finite `beta`.
 - `rust/softmax_i16`: input zero point 0, output zero point 0 and scale
-  1/32768 (within 0.1 %). CMSIS-NN's int16 softmax is not used: it does
-  not clamp its result and can overflow.
+  1/32768 (within 0.1 %). CMSIS-NN's int16 softmax is not used: it is
+  not compared with LiteRT.
 - `rust/softmax_f32`.
 
 ### ADD, SUB, MUL

@@ -1,6 +1,6 @@
-//! The bound on the 16x8 accumulators of the CMSIS-NN backend (issue #38: CMSIS-NN v8.0.0 keeps
-//! `acc * multiplier >> (14 - shift)` in an `int32_t`): a fully-connected layer beyond it runs on
-//! the Rust backend, a convolution beyond it does not load (there is no Rust 16x8 convolution).
+//! The bound on the 16x8 accumulators of the CMSIS-NN backend, `-2^47..2^47`: a fully-connected
+//! layer beyond it runs on the Rust backend, a convolution beyond it does not load (there is no
+//! Rust 16x8 convolution).
 
 #![cfg(all(feature = "cmsis-nn", feature = "kernels", feature = "int16"))]
 
@@ -70,11 +70,10 @@ fn tensor<'a>(
 }
 
 /// The kernel the default registry picks for a 16x8 `FULLY_CONNECTED` of one input `-32768`,
-/// weight `-128` (scale 0.5: multiplier 2^30, shift 0) and bias `bias` (accumulator
-/// `2^22 + bias`), and its output.
-fn fully_connected(bias: i64) -> (&'static str, i16) {
+/// weight `-128` (scale `scale`) and bias `bias` (accumulator `2^22 + bias`), and its output.
+fn fully_connected(scale: f32, bias: i64) -> (&'static str, i16) {
     let quant = |scale: f32| [&scale.to_le_bytes()[..], &0i64.to_le_bytes()].concat();
-    let (unit, half) = (quant(1.0), quant(0.5));
+    let (unit, weight_quant) = (quant(1.0), quant(scale));
     let weights = Buffer::new(&[(-128i8) as u8]);
     let bias = Buffer::new(&bias.to_le_bytes());
     let inputs = [
@@ -83,7 +82,7 @@ fn fully_connected(bias: i64) -> (&'static str, i16) {
             1,
             DataType::I8,
             &[1, 1],
-            &half,
+            &weight_quant,
             Some(weights.bytes()),
         )),
         Some(tensor(2, DataType::I64, &[1], &[], Some(bias.bytes()))),
@@ -128,14 +127,19 @@ fn fully_connected(bias: i64) -> (&'static str, i16) {
 
 #[test]
 fn fully_connected_beyond_the_bound_runs_on_the_rust_backend() {
-    // Accumulator 2^31 - 2: CMSIS-NN's `int32_t` intermediate holds `2^31 - 2`.
+    // Accumulator 2^31: twice the result does not fit an `int32_t` (issue #38).
     assert_eq!(
-        fully_connected((1 << 31) - 2 - (1 << 22)),
+        fully_connected(0.5, (1 << 31) - (1 << 22)),
         ("cmsis-nn/fully_connected_s16", 32767)
     );
-    // Accumulator 2^31: CMSIS-NN v8.0.0 would give -32768, TFLite saturates to 32767.
+    // Accumulators 2^47 - 1 and 2^47, with the smallest multiplier.
+    let scale = 1.0 / (1u64 << 32) as f32;
     assert_eq!(
-        fully_connected((1 << 31) - (1 << 22)),
+        fully_connected(scale, (1 << 47) - 1 - (1 << 22)),
+        ("cmsis-nn/fully_connected_s16", 32767)
+    );
+    assert_eq!(
+        fully_connected(scale, (1 << 47) - (1 << 22)),
         ("rust/fully_connected_16x8", 32767)
     );
 }

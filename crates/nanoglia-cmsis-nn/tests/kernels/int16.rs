@@ -116,10 +116,20 @@ fn conv_16x8() {
             per_channel: false,
             bias: false,
         },
-        // 511 filter values per channel, the most CMSIS-NN accumulates safely.
+        // 511 filter values per channel: CMSIS-NN sums 504 products in 32 bits, the others in 64.
         ConvCase {
             input: [1, 3, 3, 73],
             filter: [3, 1, 7, 73],
+            stride: (1, 1),
+            dilation: (1, 1),
+            padding: Padding::Same,
+            per_channel: true,
+            bias: true,
+        },
+        // 1809 filter values per channel, for pairs of output pixels and for the last one.
+        ConvCase {
+            input: [1, 3, 3, 201],
+            filter: [3, 3, 3, 201],
             stride: (1, 1),
             dilation: (1, 1),
             padding: Padding::Same,
@@ -175,17 +185,13 @@ fn conv_16x8_refusals() {
     assert!(!selected(&shifted, &filter, None, &output));
     let shifted = Tensor::activation(DataType::I16, &[1, 4, 4, 3], 0.002, -1);
     assert!(!selected(&input, &filter, None, &shifted));
-    // A bias computed at run time cannot be bounded (issue #38).
+    // A bias computed at run time has no bound.
     let mut runtime_bias = Tensor::bias_i64(&[1, 2, 3]);
     runtime_bias.constant = false;
     assert!(!selected(&input, &filter, Some(&runtime_bias), &output));
     // Grouped convolution.
     let grouped = Tensor::weights(&[3, 3, 3, 1], &[1; 27], &[0.01], 0);
     assert!(!selected(&input, &grouped, None, &output));
-    // More than 511 filter values per output channel.
-    let wide_input = Tensor::activation(DataType::I16, &[1, 4, 4, 57], 0.001, 0);
-    let wide = Tensor::weights(&[3, 3, 3, 57], &[1; 1539], &[0.01], 0);
-    assert!(!selected(&wide_input, &wide, None, &output));
     // A requantization shift of 8 or more.
     let tiny_output = Tensor::activation(DataType::I16, &[1, 4, 4, 3], 1e-8, 0);
     assert!(!selected(&input, &filter, None, &tiny_output));
@@ -293,7 +299,7 @@ fn fully_connected_16x8_refusals() {
     // Nonzero zero points.
     let shifted = Tensor::activation(DataType::I16, &[2, 4], 0.001, 2);
     assert!(!fc_op(&shifted, &filter, None, &output, none).selected());
-    // A bias computed at run time cannot be bounded (issue #38).
+    // A bias computed at run time has no bound.
     let mut runtime_bias = Tensor::bias_i64(&[1, 2, 3]);
     assert!(fc_op(&input, &filter, Some(&runtime_bias), &output, none).selected());
     runtime_bias.constant = false;
@@ -371,81 +377,65 @@ fn run_unit_layer(
     (got, want)
 }
 
-/// CMSIS-NN v8.0.0 keeps `acc * multiplier >> (14 - shift)` in an `int32_t` (issue #38): the
-/// 16x8 convolution and fully-connected layer are claimed only when no accumulator can overflow
-/// it, bounded by `2^15 × Σ|weight| + |bias|`. Beyond that bound CMSIS-NN gives -32768 where
-/// TFLite saturates to 32767.
+/// The 16x8 convolution and fully-connected layer are claimed when every accumulator stays in
+/// `-2^47..2^47`, the range of TFLite's 64-bit `MultiplyByQuantizedMultiplier`. The bound is
+/// `2^22` for each weight, plus the magnitude of the bias.
 #[test]
 fn conv_and_fully_connected_16x8_accumulator_limit() {
     for fc in [false, true] {
-        let run = |input: &[i16], weights: &[i8], scale: f32, bias: Option<i64>| {
-            run_unit_layer(fc, input, weights, true, scale, bias)
+        let exact = |input: &[i16], weights: &[i8], scale: f32, bias: Option<i64>| {
+            for constant_weights in [true, false] {
+                let (got, want) = run_unit_layer(fc, input, weights, constant_weights, scale, bias);
+                assert_eq!(
+                    got.as_ref(),
+                    Some(&want),
+                    "fc {fc} scale {scale} bias {bias:?}"
+                );
+            }
+            run_unit_layer(fc, input, weights, true, scale, bias).1
         };
-        // Scale 0.5: multiplier 2^30, shift 0, CMSIS-NN's 16-bit multiplier 2^14. Accumulators
-        // up to `2^31 - 2` keep `product >> 14` below `2^31 - 1`.
-        let over = run(&[-32768], &[-128], 0.5, Some((1 << 31) - 1 - (1 << 22)));
-        assert_eq!(over, (None, vec![32767]), "fc {fc}");
-        let limit = run(&[-32768], &[-128], 0.5, Some((1 << 31) - 2 - (1 << 22)));
-        assert_eq!(limit, (Some(vec![32767]), vec![32767]), "fc {fc}");
-        // Scale 1: multiplier 2^30, shift 1: accumulators below 2^30, here from the weights
-        // alone. 256 products of `-32768 × -128` reach 2^30.
-        let input = [-32768; 256];
-        let over = run(&input, &[-128; 256], 1.0, None);
-        assert_eq!(over, (None, vec![32767]), "fc {fc}");
-        let mut weights = [-128; 256];
-        weights[255] = 127;
-        let (got, want) = run(&input, &weights, 1.0, None);
-        assert_eq!(want, [32767]);
-        assert_eq!(got.as_deref(), Some(&want[..]), "fc {fc}");
-        // The bound comes from the actual weights, not from `2^22` per product.
-        let (got, want) = run(&[-32768; 511], &[1; 511], 1.0, Some(-(1 << 29)));
-        assert_eq!(want, [-32768]);
-        assert_eq!(got.as_deref(), Some(&want[..]), "fc {fc}");
-        // Weights computed at run time count as -128 each.
-        let runtime = |weights: &[i8]| {
-            let input = vec![-32768; weights.len()];
-            run_unit_layer(fc, &input, weights, false, 1.0, None).0
-        };
-        assert!(runtime(&[1; 256]).is_none(), "fc {fc}");
-        assert_eq!(runtime(&[1; 255]), Some(vec![-32768]), "fc {fc}");
+        // The doubled result does not fit an `int32_t` (issue #38). Scale 0.5: accumulators of
+        // 2^31 - 2, 2^31 - 1 and 2^31.
+        for bias in [(1 << 31) - 2, (1 << 31) - 1, 1 << 31] {
+            let bias = Some(bias - (1 << 22));
+            assert_eq!(exact(&[-32768], &[-128], 0.5, bias), [32767]);
+        }
+        // The same limit from the weights alone, with scale 1: 256 products of 2^22.
+        assert_eq!(exact(&[-32768; 256], &[-128; 256], 1.0, None), [32767]);
+        assert_eq!(exact(&[32767; 257], &[-128; 257], 1.0, None), [-32768]);
+
+        // The largest accumulators, with the smallest multiplier (2^-32).
+        let scale = 1.0 / (1u64 << 32) as f32;
+        let limit = (1i64 << 47) - 1 - (1 << 22);
+        assert_eq!(exact(&[-32768], &[-128], scale, Some(limit)), [32767]);
+        assert_eq!(exact(&[32767], &[-128], scale, Some(-limit)), [-32768]);
+        assert_eq!(exact(&[-32768], &[-128], scale, Some(1 << 46)), [16384]);
+        for bias in [limit + 1, -limit - 1, i64::MAX, i64::MIN] {
+            let (got, _) = run_unit_layer(fc, &[0], &[-128], true, scale, Some(bias));
+            assert_eq!(got, None, "fc {fc} bias {bias}");
+        }
     }
 }
 
-/// CMSIS-NN's DSP and Helium code sums the first 512 products of a 16x8 fully-connected row in an
-/// `int32_t`, which 512 weights of -128 at inputs of -32768 overflow (`2^31`): such rows, and
-/// weights computed at run time with a depth of 512 or more, are refused even when the
-/// requantization bound holds (filter scale 2^-20). Host builds run CMSIS-NN's portable code, which
-/// sums in 64 bits, so only the selection is checked here.
+/// CMSIS-NN sums the first products of a 16x8 row in an `int32_t`, which 512 products of
+/// `-32768 * -128` overflow: it must sum the products past the first 504 in 64 bits (issue #40).
+/// The host runs CMSIS-NN's portable code, which sums a fully-connected row in 64 bits only.
 #[test]
-fn fully_connected_16x8_int32_columns() {
+fn conv_and_fully_connected_16x8_wide_rows() {
     let scale = 1.0 / (1 << 20) as f32;
-    let input = [-32768; 512];
-    let (got, want) = run_unit_layer(true, &input, &[-128; 512], true, scale, None);
-    assert_eq!((got, want), (None, vec![2048]));
-    let mut weights = [-128; 512];
-    weights[511] = -127;
-    let (got, want) = run_unit_layer(true, &input, &weights, true, scale, None);
-    assert_eq!(want, [2048]);
-    assert_eq!(got.as_deref(), Some(&want[..]));
-    // A row of 600 whose first 512 weights are -128 is refused; past them it does not matter.
-    let input = [-32768; 600];
-    let mut weights = [-128; 600];
-    weights[600 - 1] = 0;
-    assert!(
-        run_unit_layer(true, &input, &weights, true, scale, None)
-            .0
-            .is_none()
-    );
-    weights[0] = 0;
-    weights[599] = -128;
-    assert!(
-        run_unit_layer(true, &input, &weights, true, scale, None)
-            .0
-            .is_some()
-    );
-    // Weights computed at run time: refused from a depth of 512.
-    let runtime =
-        |n: usize| run_unit_layer(true, &vec![-32768; n], &vec![1; n], false, scale, None).0;
-    assert!(runtime(512).is_none());
-    assert!(runtime(511).is_some());
+    for fc in [false, true] {
+        for n in [503, 504, 505, 511, 512, 513, 600, 4096] {
+            for constant_weights in [true, false] {
+                let run = |input: i16| {
+                    let (input, weights) = (vec![input; n], vec![-128; n]);
+                    run_unit_layer(fc, &input, &weights, constant_weights, scale, None)
+                };
+                let (got, want) = run(-32768);
+                assert_eq!(want, [4 * n as i16]);
+                assert_eq!(got, Some(want), "fc {fc} columns {n}");
+                let (got, want) = run(32767);
+                assert_eq!(got, Some(want), "fc {fc} columns {n}");
+            }
+        }
+    }
 }

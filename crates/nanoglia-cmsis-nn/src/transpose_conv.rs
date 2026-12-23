@@ -6,21 +6,20 @@
 //! which passes `kTfLiteActNone` to `PopulateConvolutionQuantizationParams`, the fused activation
 //! of the options is applied, as LiteRT's reference kernel does.
 //!
-//! CMSIS-NN v8.0.0 runs strides up to 2 with more than 16 input channels as a convolution of the
+//! CMSIS-NN runs strides up to 2 with more than 16 input channels as a convolution of the
 //! upsampled input with the reversed filter, which computes every output size TFLite accepts.
 //! Its other path, `arm_transpose_conv_s8`, keeps a rolling buffer of output rows and only gives
 //! the reference result when:
 //!
-//! - the rows it writes while reading the input, `in_h * stride_h - pad_h`, are at most the
-//!   output height, and at least zero (it would write past the output, or misplace its rows);
-//! - the rows it writes after the input, `max(filter_h - stride_h, 0)` more, reach the end of the
-//!   output (it would leave the last rows unwritten);
+//! - the padding before the output is at most the `in_h * stride_h` rows it completes while it
+//!   reads the input (it would misplace the rows that it completes after the input);
+//! - the rows it completes after the input, `max(filter_h - stride_h, 0)` more, reach the end of
+//!   the output (it would leave the last rows unwritten);
 //! - the output columns, after `pad_w` skipped ones, fit in the `(in_w - 1) * stride_w +
 //!   max(filter_w, stride_w)` columns of its buffer (it would read past them).
 //!
-//! The Rust backend runs the configurations refused here. `arm_transpose_conv_s8_get_buffer_size`
-//! sizes the rows of that buffer with `max(filter_w, stride_h)` where the kernel uses
-//! `max(filter_w, stride_w)`: the scratch buffer is the larger of the two.
+//! CMSIS-NN v8.1.0 still has these three limits (issue #23). The Rust backend runs the
+//! configurations refused here.
 
 use nanoglia_cmsis_nn_sys as sys;
 use nanoglia_core::backend::{EvalCtx, FnKernel, KernelPlan};
@@ -172,12 +171,16 @@ fn analyze<'a>(op: &'a OpDesc<'a, '_>) -> Option<Analysis<'a>> {
             return None;
         }
     } else {
-        let flushed = in_h64 * sh - ph;
-        let rows_ok = flushed >= 0 && flushed <= oh && in_h64 * sh + (fh - sh).max(0) >= ph + oh;
-        let columns_ok = pw + ow <= (in_w64 - 1) * sw + fw.max(sw);
-        if !(rows_ok && columns_ok) {
+        // Workaround for the limits of the rolling buffer (issue #23, see the module comment).
+        let rows_ok = in_h64 * sh >= ph && in_h64 * sh + (fh - sh).max(0) >= ph + oh;
+        let columns = (in_w64 - 1) * sw + fw.max(sw);
+        if !rows_ok || pw + ow > columns {
             return None;
         }
+        // `arm_transpose_conv_s8_get_buffer_size` computes this size in an `int32_t`: refuse a
+        // size that overflows, because the kernel would write past the scratch buffer.
+        let size = (columns * i64::from(out_c)).checked_mul(fh.max(sh) * 4)?;
+        i32::try_from(size).ok()?;
     }
 
     let tconv = sys::cmsis_nn_transpose_conv_params {
@@ -218,12 +221,7 @@ fn analyze<'a>(op: &'a OpDesc<'a, '_>) -> Option<Analysis<'a>> {
             ),
         )
     };
-    let mut scratch = i64::from(common::buffer_size(scratch)?);
-    if !reverse {
-        // The rolling buffer `arm_transpose_conv_s8` actually uses (see the module comment).
-        let row = ((in_w64 - 1) * sw + fw.max(sw)) * i64::from(out_c);
-        scratch = scratch.max(row * fh.max(sh) * 4);
-    }
+    let scratch = i64::from(common::buffer_size(scratch)?);
     let reverse_size = i64::from(common::buffer_size(reverse_size)?);
     // The reversed filter follows the `ctx` buffer, which stays 4-byte aligned.
     let scratch = (scratch + 3) / 4 * 4;
