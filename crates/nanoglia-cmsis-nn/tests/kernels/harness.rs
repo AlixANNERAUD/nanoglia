@@ -242,6 +242,10 @@ impl Tensor {
     }
 }
 
+/// Guard bytes before and after the output and the scratch buffer (a multiple of 16, the
+/// alignment of the buffers).
+const GUARD: usize = 1024;
+
 /// An operator over owned tensors.
 pub struct Op<'t> {
     pub code: BuiltinOp,
@@ -320,6 +324,7 @@ impl<'t> Op<'t> {
     }
 
     /// Runs the operator with the CMSIS-NN backend and returns the bytes of the first output.
+    /// Fails if the kernel writes outside its output or its scratch buffer.
     pub fn run_bytes(&self) -> Aligned {
         self.with_desc(|desc| {
             let kernel = BACKEND
@@ -329,25 +334,37 @@ impl<'t> Op<'t> {
             let mut persist = Aligned::zeroed(plan.persistent);
             kernel.prepare(desc, persist.bytes_mut()).expect("prepare");
             // Garbage in the scratch buffer: kernels must not rely on its contents.
-            let mut scratch = Aligned::filled(plan.scratch, 0xA5);
+            let mut scratch = Aligned::filled(plan.scratch + 2 * GUARD, 0xA5);
             let inputs: Vec<&[u8]> = self
                 .inputs
                 .iter()
                 .map(|t| t.map_or(&[][..], |t| t.data.bytes()))
                 .collect();
-            let mut output = Aligned::filled(self.outputs[0].data.bytes().len(), 0x5A);
+            let output_len = self.outputs[0].data.bytes().len();
+            let mut output = Aligned::filled(output_len + 2 * GUARD, 0x5A);
             {
-                let mut outputs = [output.bytes_mut()];
+                let mut outputs = [&mut output.bytes_mut()[GUARD..GUARD + output_len]];
                 let mut ctx = EvalCtx {
                     inputs: &inputs,
                     outputs: &mut outputs,
                     persist: persist.bytes(),
-                    scratch: scratch.bytes_mut(),
+                    scratch: &mut scratch.bytes_mut()[GUARD..GUARD + plan.scratch],
                     in_place: None,
                 };
                 kernel.eval(&mut ctx).expect("eval");
             }
-            output
+            for (name, buffer, len, byte) in [
+                ("scratch", &scratch, plan.scratch, 0xA5),
+                ("output", &output, output_len, 0x5A),
+            ] {
+                let bytes = buffer.bytes();
+                let mut guards = bytes[..GUARD].iter().chain(&bytes[GUARD + len..]);
+                assert!(
+                    guards.all(|&b| b == byte),
+                    "write outside the {name} buffer"
+                );
+            }
+            Aligned::from_bytes(&output.bytes()[GUARD..GUARD + output_len])
         })
     }
 }
