@@ -148,5 +148,3 @@ it showed `yes`, `no` and `stop` in turn. The delay of the last block stayed bet
 - The times are those of the browser on the computer that opens the page, not of a
   microcontroller: see [Performance](../../documentation/reference/performance.md) for the
   figures of an Arduino Nano 33 BLE (Cortex-M4F).
-- `nanoaudio-analysis` and `nanoaudio-web` come from a commit of the `main` branch of nanoaudio,
-  not from crates.io: no release of nanoaudio has `KeywordSpottingMfcc` yet.
