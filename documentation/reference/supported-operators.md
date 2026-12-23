@@ -420,7 +420,9 @@ them.
   grouped convolutions (input channels a multiple of the filter's, output
   channels a multiple of the group count). Every dimension in
   `1..=65535`, strides and dilations in `1..=32767` (CMSIS-NN keeps them
-  in 16-bit variables).
+  in 16-bit variables). `4 × (filter height × filter width × input
+  channels + 16)` must fit an `int32_t`: CMSIS-NN computes the size of its
+  scratch buffer in this type.
 - `cmsis-nn/conv2d_s16`: as above, but no groups, input and output zero
   points 0, an int64 bias (int32 biases are refused: LiteRT reads the
   bias as int64 by default and nanoglia does not decode the
@@ -476,6 +478,8 @@ For int8, the input and output zero points must fit int8.
   and dilation limits as `conv2d_s8`, plus `(output height - 1) ×
   stride_h - padding_h` and the same for the width at most 32767, with
   paddings up to 32767: CMSIS-NN keeps the window origin in an `int16_t`.
+  `filter height × filter width × (512 + 8 × output channels) + 128` must
+  fit an `int32_t`, the type of the size of the scratch buffer.
 - `cmsis-nn/depthwise_conv2d_s16`: as `depthwise_conv2d_s8`, with input
   and output zero points 0 and an int64 bias (int32 biases are refused, as
   for `conv2d_s16`), plus two conditions, which keep the values in the

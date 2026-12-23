@@ -199,6 +199,15 @@ pub(crate) fn output_size_and_padding(
     Some((i32::try_from(out).ok()?, i32::try_from(total / 2).ok()?))
 }
 
+/// Refuses a convolution whose scratch buffer could need more than `i32::MAX` bytes.
+///
+/// CMSIS-NN computes the size of a scratch buffer in an `int32_t`. A size that wraps gives a
+/// buffer that is too small, and the kernel writes past it. `bound` is at least the size that each
+/// build of CMSIS-NN (portable, DSP, Helium) needs: every target then claims the same layers.
+pub(crate) fn scratch_size_in_range(bound: i64) -> Option<()> {
+    i32::try_from(bound).ok().map(|_| ())
+}
+
 /// Converts a CMSIS-NN buffer size to bytes (negative sizes are refused).
 pub(crate) fn buffer_size(size: i32) -> Option<i32> {
     (size >= 0).then_some(size)

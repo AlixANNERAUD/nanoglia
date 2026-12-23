@@ -179,6 +179,11 @@ fn analyze<'a>(op: &'a OpDesc<'a, '_>) -> Option<Analysis<'a>> {
             max: act_max,
         },
     };
+    // The largest sizes are those of the Helium code: `4 * CH_IN_BLOCK_MVE` (496) bytes per
+    // position of the window or a convolution with a copy of the filter (int8), four windows of
+    // int16 values (16x8). The dimensions are at most 65535: no overflow here.
+    let window = i64::from(filter_h) * i64::from(filter_w);
+    common::scratch_size_in_range(window * (512 + 8 * i64::from(out_c)) + 128)?;
     let input_dims = nhwc(batches, in_h, in_w, in_c);
     let filter_dims = nhwc(filter_n, filter_h, filter_w, out_c);
     let output_dims = nhwc(batches, out_h, out_w, out_c);

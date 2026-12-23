@@ -279,3 +279,34 @@ fn depthwise_s8_window_origin_limit() {
     assert!(!pointwise(40000));
     assert!(pointwise(32768));
 }
+
+#[test]
+fn depthwise_scratch_size_limit() {
+    // On Helium, CMSIS-NN computes 496 bytes per position of the window in an `int32_t`. The
+    // limit is the same on every target.
+    let selected = |kh: i32, kw: i32| {
+        let input = Tensor::shape_only(&[1, kh, kw, 1]);
+        let filter = Tensor::shape_only(&[1, kh, kw, 1]);
+        let output = Tensor::shape_only(&[1, 1, 1, 1]);
+        let options = DepthwiseConv2DOptions {
+            padding: Padding::Valid,
+            stride_h: 1,
+            stride_w: 1,
+            depth_multiplier: 1,
+            dilation_h: 1,
+            dilation_w: 1,
+            activation: Activation::None,
+        };
+        Op::new(
+            BuiltinOp::DEPTHWISE_CONV_2D,
+            OpOptions::DepthwiseConv2D(options),
+        )
+        .input(&input)
+        .input(&filter)
+        .output(&output)
+        .selected()
+    };
+    assert!(!selected(2944, 2942));
+    assert!(!selected(2048, 2048));
+    assert!(selected(2000, 2000));
+}
