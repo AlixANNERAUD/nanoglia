@@ -211,8 +211,7 @@ fn depthwise_16x8_generic_path_shapes() {
 
 #[test]
 fn depthwise_16x8_large_bias() {
-    // Biases of up to 2^36, still within the accumulator bound of the kernel: the outputs
-    // saturate, through CMSIS-NN's 32-bit intermediate value.
+    // Biases of up to 2^36: the outputs saturate.
     let case = DepthwiseCase {
         input: [1, 5, 5, 4],
         kernel: (3, 3),
@@ -342,14 +341,10 @@ fn depthwise_16x8_refusals() {
     assert!(pointwise(&ok_input, &ok_output));
 }
 
+/// The 16x8 depthwise convolution is claimed when every accumulator stays in `-2^47..2^47`, the
+/// range of TFLite's 64-bit `MultiplyByQuantizedMultiplier`.
 #[test]
 fn depthwise_16x8_accumulator_limit() {
-    // Scale 0.5: multiplier 2^30, shift 0, CMSIS-NN's 16-bit multiplier 2^14. The largest
-    // accumulator (`2^22 + |bias|`) times 2^14 must stay below `2^45 - 2^14`, so that
-    // `(result + 1) >> 1` cannot overflow CMSIS-NN's `int32_t`: accumulators up to `2^31 - 2`.
-    let input = Tensor::activation(DataType::I16, &[1, 1, 1, 1], 1.0, 0).with_data_i16(&[-32768]);
-    let filter = Tensor::weights(&[1, 1, 1, 1], &[-128], &[0.5], 3);
-    let output = Tensor::activation(DataType::I16, &[1, 1, 1, 1], 1.0, 0);
     let options = OpOptions::DepthwiseConv2D(DepthwiseConv2DOptions {
         padding: Padding::Valid,
         stride_h: 1,
@@ -359,52 +354,48 @@ fn depthwise_16x8_accumulator_limit() {
         dilation_w: 1,
         activation: Activation::None,
     });
-    // Accumulator 2^31 - 1: `product >> 14` is `2^31 - 1` and `+ 1` overflows in CMSIS-NN.
-    let over = Tensor::bias_i64(&[(1 << 31) - 1 - (1 << 22)]);
-    let refused = Op::new(BuiltinOp::DEPTHWISE_CONV_2D, options)
-        .input(&input)
-        .input(&filter)
-        .input(&over)
-        .output(&output);
-    assert!(!refused.selected());
-    // Accumulator 2^31 - 2: claimed, and saturates like TFLite.
-    let limit = Tensor::bias_i64(&[(1 << 31) - 2 - (1 << 22)]);
-    let at_limit = Op::new(BuiltinOp::DEPTHWISE_CONV_2D, options)
-        .input(&input)
-        .input(&filter)
-        .input(&limit)
-        .output(&output);
-    assert_eq!(at_limit.kernel_name(), "cmsis-nn/depthwise_conv2d_s16");
-    assert_eq!(at_limit.run_i16(), [32767]);
-    // The bound comes from the constant weights: with a weight of 1, the largest accumulator is
-    // `2^15 + |bias|`.
-    let small = Tensor::weights(&[1, 1, 1, 1], &[1], &[0.5], 3);
-    let with_bias = |bias: &Tensor| {
-        Op::new(BuiltinOp::DEPTHWISE_CONV_2D, options)
+    // One weight of -128: the output of the kernel, or `None` if the backend refuses the layer.
+    let run = |input: i16, scale: f32, bias: i64, constant_weights: bool| {
+        let input =
+            Tensor::activation(DataType::I16, &[1, 1, 1, 1], 1.0, 0).with_data_i16(&[input]);
+        let mut filter = Tensor::weights(&[1, 1, 1, 1], &[-128], &[scale], 3);
+        filter.constant = constant_weights;
+        let bias = Tensor::bias_i64(&[bias]);
+        let output = Tensor::activation(DataType::I16, &[1, 1, 1, 1], 1.0, 0);
+        let op = Op::new(BuiltinOp::DEPTHWISE_CONV_2D, options)
             .input(&input)
-            .input(&small)
-            .input(bias)
-            .output(&output)
-            .selected()
+            .input(&filter)
+            .input(&bias)
+            .output(&output);
+        op.selected().then(|| {
+            assert_eq!(op.kernel_name(), "cmsis-nn/depthwise_conv2d_s16");
+            op.run_i16()[0]
+        })
     };
-    assert!(!with_bias(&Tensor::bias_i64(&[(1 << 31) - 1 - (1 << 15)])));
-    let limit = Tensor::bias_i64(&[(1 << 31) - 2 - (1 << 15)]);
-    assert!(with_bias(&limit));
-    let op = Op::new(BuiltinOp::DEPTHWISE_CONV_2D, options)
-        .input(&input)
-        .input(&small)
-        .input(&limit)
-        .output(&output);
-    assert_eq!(op.run_i16(), [32767]);
-    // Weights computed at run time count as -128.
-    let mut runtime = Tensor::weights(&[1, 1, 1, 1], &[1], &[0.5], 3);
-    runtime.constant = false;
-    let op = Op::new(BuiltinOp::DEPTHWISE_CONV_2D, options)
-        .input(&input)
-        .input(&runtime)
-        .input(&limit)
-        .output(&output);
-    assert!(!op.selected());
+    let tflite = |accumulator: i64, scale: f32| {
+        let m = reference::channel_multipliers(1.0, &[scale], 1.0, 1)[0];
+        let value = nanoglia_core::quant::multiply_by_quantized_multiplier_i64(accumulator, m);
+        Some(value.clamp(-32768, 32767) as i16)
+    };
+    for constant_weights in [true, false] {
+        // The doubled result does not fit an `int32_t` (issue #38): accumulators of 2^31 - 2,
+        // 2^31 - 1 and 2^31.
+        for accumulator in [(1 << 31) - 2, (1 << 31) - 1, 1 << 31] {
+            let got = run(-32768, 0.5, accumulator - (1 << 22), constant_weights);
+            assert_eq!(got, Some(32767), "{accumulator}");
+            assert_eq!(got, tflite(accumulator, 0.5), "{accumulator}");
+        }
+        // The largest accumulators, with the smallest multiplier.
+        let scale = 1.0 / (1u64 << 32) as f32;
+        let limit = (1i64 << 47) - 1 - (1 << 22);
+        for bias in [limit, 1 << 46, -limit] {
+            let got = run(-32768, scale, bias, constant_weights);
+            assert_eq!(got, tflite(bias + (1 << 22), scale), "{bias}");
+        }
+        for bias in [limit + 1, -limit - 1, i64::MAX, i64::MIN] {
+            assert_eq!(run(0, scale, bias, constant_weights), None, "{bias}");
+        }
+    }
 }
 
 /// An int16 pooling test case.

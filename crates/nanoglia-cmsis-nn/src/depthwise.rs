@@ -14,12 +14,9 @@
 //! `MultiplyByQuantizedMultiplier` for `int64_t`) under these 16x8 restrictions:
 //!
 //! - int32 biases are refused: LiteRT reads the bias of a 16x8 depthwise convolution as int64;
-//! - requantization shifts must stay below 8 (TFLite's 64-bit `MultiplyByQuantizedMultiplier`);
-//! - CMSIS-NN's `arm_nn_requantize_s64` truncates `acc * multiplier >> (14 - shift)` to 32 bits
-//!   before its last rounding shift, where TFLite keeps 64 bits (issue #38): the kernel is claimed
-//!   only when the largest possible accumulator of each channel (`2^15 × Σ|weight| + |bias|`, see
-//!   `common::s16_accumulators_exact`) keeps that value in an `int32_t` and the product in 62
-//!   bits, so that both agree. A bias computed at run time cannot be bounded and is refused;
+//! - the accumulators must stay in `-2^47..2^47` and the requantization shifts below 8, the range
+//!   of TFLite's 64-bit `MultiplyByQuantizedMultiplier` (see `common::s16_accumulators_in_range`).
+//!   A bias computed at run time has no bound and is refused;
 //! - CMSIS-NN keeps the top-left input coordinate of each window in an `int16_t`, so
 //!   `(output size - 1) × stride - padding` must fit one.
 
@@ -157,17 +154,9 @@ fn analyze<'a>(op: &'a OpDesc<'a, '_>) -> Option<Analysis<'a>> {
         return None;
     }
     if int16 {
-        // Workaround for CMSIS-NN v8.0.0's 32-bit requantization intermediate (issue #38, see
-        // `common::s16_requantize_exact`): remove once a fixed CMSIS-NN release is vendored.
-        let (channels, taps) = (out_c as usize, (filter_h * filter_w) as usize);
-        common::s16_accumulators_exact(
-            filter,
-            bias,
-            channels,
-            taps,
-            |c, t| t * channels + c,
-            |c| channel_multiplier(input, filter, output, c),
-        )?;
+        common::s16_accumulators_in_range(bias, out_c as usize, filter_h * filter_w, |c| {
+            channel_multiplier(input, filter, output, c)
+        })?;
     }
     let (act_min, act_max) =
         common::activation_range(options.activation, dtype, output_scale, output_zero_point)?;

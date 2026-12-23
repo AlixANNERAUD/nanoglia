@@ -424,11 +424,9 @@ them.
 - `cmsis-nn/conv2d_s16`: as above, but no groups, input and output zero
   points 0, an int64 bias (int32 biases are refused: LiteRT reads the
   bias as int64 by default and nanoglia does not decode the
-  `quantized_bias_type` option), at most 511 filter values per output
-  channel (`height × width × input channels`; CMSIS-NN accumulates some
-  outputs in 32 bits before adding the bias), a requantization shift
-  below 8 for every channel, and a constant bias (or none) with bounded
-  accumulators, as for [`depthwise_conv2d_s16`](#depthwise_conv_2d).
+  `quantized_bias_type` option), a requantization shift below 8 for every
+  channel, and a constant bias (or none) with bounded accumulators, as
+  for [`depthwise_conv2d_s16`](#depthwise_conv_2d).
 - `rust/conv_2d_f32`: grouped convolutions included.
 
 int16 convolutions outside these conditions are unsupported: there is no
@@ -480,23 +478,14 @@ For int8, the input and output zero points must fit int8.
   paddings up to 32767: CMSIS-NN keeps the window origin in an `int16_t`.
 - `cmsis-nn/depthwise_conv2d_s16`: as `depthwise_conv2d_s8`, with input
   and output zero points 0 and an int64 bias (int32 biases are refused, as
-  for `conv2d_s16`), plus two conditions under which CMSIS-NN computes
-  LiteRT's reference result exactly:
+  for `conv2d_s16`), plus two conditions, which keep the values in the
+  range of TFLite's 64-bit `MultiplyByQuantizedMultiplier`:
   - a requantization shift below 8 for every channel;
   - a constant bias (or none), small enough that the largest possible
-    accumulator of each channel, `2^15 × Σ|weight| + |bias|` over the
-    channel's constant weights (each weight computed at run time counts
-    as 128), multiplied by the 16-bit multiplier CMSIS-NN derives from the
-    channel's multiplier, stays below
-    `2^min(45 - shift, 62) - 2^(14 - shift)`, with the accumulator
-    itself below `2^62`.
-    CMSIS-NN v8.0.0 keeps `product >> (14 - shift)` in an `int32_t` and
-    adds 1 to it, where TFLite keeps 64 bits
-    ([#38](https://github.com/AlixANNERAUD/nanoglia/issues/38)); beyond
-    this bound, saturated outputs can take the wrong sign. For example, a
-    channel whose shift is -9 (effective scale between 2^-10 and 2^-9)
-    accepts accumulators up to about 2^39. The same bound applies to
-    `conv2d_s16` and `fully_connected_s16`.
+    accumulator of each channel, `2^22 × weights of the channel + |bias|`,
+    is below `2^47`. A bias computed at run time has no bound.
+
+    The same conditions apply to `conv2d_s16` and `fully_connected_s16`.
 
   Depth multiplier 1, no dilation and fewer than 512 filter values per
   channel run `arm_depthwise_conv_fast_s16` (its DSP or Helium code on
@@ -521,12 +510,8 @@ contract (`FullyConnectedOptions.quant_spec`) is refused by the reader.
   fully-connected kernel.
 - `cmsis-nn/fully_connected_s16`: per-tensor weights only (as TensorFlow
   Lite Micro), int64 bias, input and output zero points 0, requantization
-  shift below 8, and a constant bias (or none) with bounded accumulators
-  (`2^15 × Σ|weight| + |bias|` for each output), as for
-  [`depthwise_conv2d_s16`](#depthwise_conv_2d). With a depth of 512 or
-  more, the weights must be constant and no row may start with 512
-  weights of -128: CMSIS-NN's DSP and Helium code sums the first 512
-  products of a row in an `int32_t`, which those rows overflow.
+  shift below 8, and a constant bias (or none) with bounded accumulators,
+  as for [`depthwise_conv2d_s16`](#depthwise_conv_2d).
 - `rust/fully_connected_16x8`: what `fully_connected_s16` refuses: weights
   per tensor or per channel (axis 0), int64 bias, zero points 0, shift up
   to 14.
