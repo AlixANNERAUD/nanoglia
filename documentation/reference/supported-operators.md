@@ -452,17 +452,18 @@ For int8, the input and output zero points must fit int8.
 - `cmsis-nn/transpose_conv_s8`: weights per tensor or per output channel
   (axis 0), int32 bias with zero point 0, every dimension in `1..=65535`.
   The fused activation is applied, as in LiteRT's reference kernel
-  (TensorFlow Lite Micro's CMSIS-NN kernel ignores it). CMSIS-NN v8.0.0
+  (TensorFlow Lite Micro's CMSIS-NN kernel ignores it). CMSIS-NN
   convolves the upsampled input with the reversed filter for strides up
   to 2 and more than 16 input channels: every output size, with the
   upsampled height and width up to 65535. Otherwise it runs
-  `arm_transpose_conv_s8`, claimed only when `in_h × stride_h - pad_h` is
-  between 0 and the output height, `in_h × stride_h + max(filter_h -
-  stride_h, 0) ≥ pad_h + out_h`, and `pad_w + out_w ≤ (in_w - 1) ×
-  stride_w + max(filter_w, stride_w)`: outside these bounds it writes
-  past the output, leaves output rows unwritten or reads past its buffer
-  (for example a `SAME` 2×2 stride 2 transpose to an odd size, or the
-  largest `VALID` output of a filter larger than the stride).
+  `arm_transpose_conv_s8`, claimed only when `in_h × stride_h ≥ pad_h`,
+  `in_h × stride_h + max(filter_h - stride_h, 0) ≥ pad_h + out_h`, and
+  `pad_w + out_w ≤ (in_w - 1) × stride_w + max(filter_w, stride_w)`.
+  Outside these bounds, CMSIS-NN v8.1.0 misplaces output rows, leaves
+  output rows unwritten or reads past the columns of its buffer
+  ([#23](https://github.com/AlixANNERAUD/nanoglia/issues/23)), for
+  example for the largest `VALID` output of a filter larger than the
+  stride. The size of its buffer must also fit an `int32_t`.
 - `rust/transpose_conv_s8`: what `cmsis-nn/transpose_conv_s8` refuses
   (or every int8 transpose convolution without the `cmsis-nn` feature),
   same weights and bias; one `i32` of scratch per output value.

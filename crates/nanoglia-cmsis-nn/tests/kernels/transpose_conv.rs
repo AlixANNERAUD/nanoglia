@@ -191,17 +191,22 @@ fn transpose_conv_paths() {
     // `arm_transpose_conv_s8`, and the convolution of the upsampled input.
     assert!(run(&case(8, (2, 2), (8, 8), (3, 3), Padding::Same), 1));
     assert!(run(&case(24, (2, 2), (8, 8), (3, 3), Padding::Same), 2));
-    // Rows past the output: a 2x2 stride 2 SAME transpose of 4 rows into 7.
-    assert!(!run(&case(8, (2, 2), (7, 7), (2, 2), Padding::Same), 3));
-    // The upsampled-input convolution handles it.
+    // The input gives more rows than the output has: CMSIS-NN must drop the last ones.
+    assert!(run(&case(8, (2, 2), (7, 7), (2, 2), Padding::Same), 3));
     assert!(run(&case(24, (2, 2), (7, 7), (2, 2), Padding::Same), 4));
-    // Columns past the rolling buffer: the largest VALID output.
-    assert!(!run(&case(8, (2, 2), (10, 10), (3, 3), Padding::Valid), 5));
-    // Stride larger than the filter, VALID: rows past the output.
-    assert!(!run(&case(8, (3, 3), (8, 8), (2, 2), Padding::Valid), 6));
-    // A horizontal stride larger than the filter width and the vertical stride: CMSIS-NN's
-    // buffer size function uses the vertical stride for the width of its rows.
+    // The same with a stride larger than the filter.
+    assert!(run(&case(8, (3, 3), (8, 8), (2, 2), Padding::Valid), 6));
+    // The limits of the rolling buffer (issue #23). Columns past the buffer:
+    assert!(!run(&case(8, (2, 2), (8, 10), (3, 3), Padding::Valid), 5));
+    // the last row is not in the buffer:
+    assert!(!run(&case(8, (2, 2), (10, 8), (3, 3), Padding::Valid), 8));
+    // more rows of padding than the input completes.
+    assert!(!run(&case(8, (1, 1), (1, 4), (5, 3), Padding::Same), 9));
+    // A horizontal stride larger than the filter width and the vertical stride.
     assert!(run(&case(8, (1, 3), (4, 10), (1, 1), Padding::Valid), 7));
+    // A buffer of 32767 rows of 32767 columns: its size does not fit an `int32_t`.
+    let stride = (32767, 32767);
+    assert!(!run(&case(8, stride, (1, 1), (1, 1), Padding::Same), 10));
 }
 
 #[test]
