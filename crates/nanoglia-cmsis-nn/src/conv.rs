@@ -68,8 +68,6 @@ struct Params {
     filter_len: i32,
     /// Whether the bias input is present.
     has_bias: i32,
-    /// Whether an all-zero bias follows the per-channel arrays (grouped convolution without bias).
-    zero_bias: i32,
     /// Scratch bytes.
     scratch: i32,
 }
@@ -221,7 +219,6 @@ fn analyze<'a>(op: &'a OpDesc<'a, '_>) -> Option<Analysis<'a>> {
         channels: out_c,
         filter_len: common::element_count(&filter.dims)?,
         has_bias: has_bias as i32,
-        zero_bias: (!has_bias && groups > 1) as i32,
         scratch: common::buffer_size(scratch)?,
     };
     Some(Analysis {
@@ -233,8 +230,7 @@ fn analyze<'a>(op: &'a OpDesc<'a, '_>) -> Option<Analysis<'a>> {
 }
 
 fn layout(p: &Params) -> ChannelLayout<Params> {
-    let zero_bias = if p.zero_bias != 0 { p.channels } else { 0 };
-    ChannelLayout::new(p.channels as usize, zero_bias as usize)
+    ChannelLayout::new(p.channels as usize, 0)
 }
 
 /// The kernel running `op`, if any.
@@ -271,9 +267,7 @@ fn prepare(op: &OpDesc<'_, '_>, persist: &mut [u8]) -> Result<()> {
             output_scale,
         ))
     });
-    layout.write(persist, a.params, multipliers)?;
-    layout.extra.get_mut(persist)?.fill(0);
-    Ok(())
+    layout.write(persist, a.params, multipliers)
 }
 
 fn eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
@@ -292,11 +286,7 @@ fn eval(ctx: &mut EvalCtx<'_, '_>) -> Result<()> {
     let filter = common::input(ctx.inputs, 1);
     common::check_len(input, common::dims_len(&p.input))?;
     common::check_len(filter, p.filter_len)?;
-    let bias = if p.zero_bias != 0 {
-        layout.extra.get(persist)?.as_ptr()
-    } else {
-        common::optional_i32(common::input(ctx.inputs, 2), p.has_bias != 0, p.channels)?
-    };
+    let bias = common::optional_i32(common::input(ctx.inputs, 2), p.has_bias != 0, p.channels)?;
     let bias_dims = nhwc(1, 1, 1, p.channels);
     let scratch = common::scratch_context(ctx.scratch, p.scratch)?;
     let output = ctx.output(0);
