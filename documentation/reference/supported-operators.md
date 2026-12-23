@@ -21,7 +21,7 @@ default registry (`Registry::default()`) holds, in this order:
 1. `esp-nn` (feature `esp-nn`, off by default): ESP-NN v1.4.2, with its
    optimized kernels on the ESP32-S3 and its ANSI C kernels elsewhere
    (see [ESP-NN](#esp-nn) below).
-2. `cmsis-nn` (feature `cmsis-nn`): CMSIS-NN v8.0.0, with the DSP or
+2. `cmsis-nn` (feature `cmsis-nn`): CMSIS-NN v8.1.0, with the DSP or
    Helium code paths on Arm Cortex-M and its portable C code on every
    other target.
 3. `rust` (feature `kernels`): pure Rust kernels.

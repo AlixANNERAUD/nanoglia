@@ -39,7 +39,9 @@ fn main() {
         .extra_warnings(false)
         // Integer kernels only: the float API (and its libm dependency) stays out.
         .define("ARM_NN_ENABLE_F32", "0")
-        .define("ARM_NN_ENABLE_F16", "0");
+        .define("ARM_NN_ENABLE_F16", "0")
+        // Adds fields to `cmsis_nn_conv_params` that the Rust struct in src/lib.rs does not have.
+        .define("ARM_NN_ENABLE_AOT", "0");
     // Double rounding (CMSIS-NN's and TensorFlow Lite Micro's default) unless feature
     // `single-rounding` asks for `TFLITE_SINGLE_ROUNDING` semantics.
     if env::var_os("CARGO_FEATURE_SINGLE_ROUNDING").is_some() {
