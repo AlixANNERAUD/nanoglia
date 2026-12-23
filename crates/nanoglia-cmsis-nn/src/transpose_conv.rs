@@ -170,6 +170,10 @@ fn analyze<'a>(op: &'a OpDesc<'a, '_>) -> Option<Analysis<'a>> {
         if in_h64 * sh > max || in_w64 * sw > max || fh - 1 - ph < 0 || fw - 1 - pw < 0 {
             return None;
         }
+        // The scratch buffer holds four columns of the filter, rounded up to 16 bytes, then the
+        // reversed filter and 16 bytes.
+        let taps = fh * fw * i64::from(in_c);
+        common::scratch_size_in_range(taps * (4 + i64::from(out_c)) + 128)?;
     } else {
         // Workaround for the limits of the rolling buffer (issue #23, see the module comment).
         let rows_ok = in_h64 * sh >= ph && in_h64 * sh + (fh - sh).max(0) >= ph + oh;

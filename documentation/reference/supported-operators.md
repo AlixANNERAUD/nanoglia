@@ -463,7 +463,8 @@ For int8, the input and output zero points must fit int8.
   output rows unwritten or reads past the columns of its buffer
   ([#23](https://github.com/AlixANNERAUD/nanoglia/issues/23)), for
   example for the largest `VALID` output of a filter larger than the
-  stride. The size of its buffer must also fit an `int32_t`.
+  stride. On both paths, the size of the scratch buffer must fit an
+  `int32_t`.
 - `rust/transpose_conv_s8`: what `cmsis-nn/transpose_conv_s8` refuses
   (or every int8 transpose convolution without the `cmsis-nn` feature),
   same weights and bias; one `i32` of scratch per output value.

@@ -239,3 +239,31 @@ fn transpose_conv_scratch_covers_the_rolling_buffer() {
     });
     assert!(scratch >= 12 * 4 * 4, "{scratch}");
 }
+
+#[test]
+fn transpose_conv_scratch_size_limit() {
+    // With more than 16 input channels, CMSIS-NN convolves with the reversed filter. It computes
+    // four times the filter values of an output channel in an `int32_t`: with 793 x 54161 x 25
+    // values, the size wraps to 16 bytes.
+    let selected = |kh: i32, kw: i32| {
+        let shape_bytes: Vec<u8> = [1i32; 4].iter().flat_map(|d| d.to_le_bytes()).collect();
+        let shape = Tensor::constant(DataType::I32, &[4], &shape_bytes);
+        let input = Tensor::shape_only(&[1, 1, 1, 25]);
+        let filter = Tensor::shape_only(&[1, kh, kw, 25]);
+        let output = Tensor::shape_only(&[1, 1, 1, 1]);
+        let options = TransposeConvOptions {
+            padding: Padding::Same,
+            stride_h: 1,
+            stride_w: 1,
+            activation: Activation::None,
+        };
+        Op::new(BuiltinOp::TRANSPOSE_CONV, OpOptions::TransposeConv(options))
+            .input(&shape)
+            .input(&filter)
+            .input(&input)
+            .output(&output)
+            .selected()
+    };
+    assert!(!selected(793, 54161));
+    assert!(selected(400, 40000));
+}

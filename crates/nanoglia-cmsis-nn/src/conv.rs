@@ -163,10 +163,13 @@ fn analyze<'a>(op: &'a OpDesc<'a, '_>) -> Option<Analysis<'a>> {
             max: act_max,
         },
     };
-    // The largest size is that of the Helium code: four columns of int8 values rounded up to 16,
-    // or of int16 values rounded up to 8. The dimensions are at most 65535: no overflow here.
-    let taps = i64::from(filter_h) * i64::from(filter_w) * i64::from(in_c);
-    common::scratch_size_in_range((taps + 16) * if int16 { 8 } else { 4 })?;
+    if !int16 {
+        // The largest size is that of the Helium code: four columns of the filter, rounded up to
+        // 16 bytes. The dimensions are at most 65535: no overflow here. For 16x8, the limit of
+        // the accumulators keeps a column below 2^25 values, and the size below 2^29 bytes.
+        let taps = i64::from(filter_h) * i64::from(filter_w) * i64::from(in_c);
+        common::scratch_size_in_range((taps + 16) * 4)?;
+    }
     let input_dims = nhwc(batches, in_h, in_w, in_c);
     // Like TFLite Micro: the output channel count is taken from `output_dims`.
     let filter_dims = nhwc(1, filter_h, filter_w, filter_c);
