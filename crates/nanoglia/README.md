@@ -61,7 +61,7 @@ let scores = ctx.output(0)?.as_slice::<i8>()?;
 | `all-ops` | ✅ | Every operator: the `op-*` features, one per operator (`op-conv-2d`, `op-softmax`...) |
 | `esp-nn` | | ESP-NN kernels, tried first (ESP32-S3 SIMD on `xtensa-esp32s3`) |
 | `alloc` | | `Graph::load` and friends, with the Rust global allocator |
-| `single-rounding` | | `TFLITE_SINGLE_ROUNDING` requantization instead of TensorFlow Lite Micro's double rounding |
+| `single-rounding` | | `TFLITE_SINGLE_ROUNDING` requantization, the default of TensorFlow Lite Micro since 2026-12-16, instead of double rounding |
 | `defmt` | | `defmt::Format` for the error types |
 
 An int8-only firmware can use `default-features = false, features = ["cmsis-nn", "kernels", "all-ops"]`.

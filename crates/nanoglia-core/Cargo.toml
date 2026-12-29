@@ -17,7 +17,7 @@ default = []
 ## Enables `allocator_api2::alloc::Global` (the Rust global allocator).
 alloc = ["allocator-api2/alloc"]
 ## Requantize with single rounding (`TFLITE_SINGLE_ROUNDING`) instead of the double rounding of
-## TensorFlow Lite Micro and CMSIS-NN.
+## CMSIS-NN and the LiteRT reference kernels.
 single-rounding = []
 ## Implements `defmt::Format` for the error types.
 defmt = ["dep:defmt"]

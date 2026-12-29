@@ -29,7 +29,7 @@ On targets without atomic compare-and-swap (Cortex-M0, `riscv32imc`) the lock ca
 
 ## Rounding
 
-ESP-NN requantizes with the double rounding of TensorFlow Lite Micro (gemmlowp's `SaturatingRoundingDoublingHighMul` then `RoundingDivideByPOT`; `CONFIG_NN_SKIP_NUDGE` is never set). It has no single-rounding mode: with the `single-rounding` feature of `nanoglia-core`, the backend claims nothing.
+ESP-NN requantizes with double rounding, like the LiteRT reference kernels (gemmlowp's `SaturatingRoundingDoublingHighMul` then `RoundingDivideByPOT`; `CONFIG_NN_SKIP_NUDGE` is never set). It has no single-rounding mode: with the `single-rounding` feature of `nanoglia-core`, the backend claims nothing.
 
 The crate depends on [`nanoglia-esp-nn-sys`](https://crates.io/crates/nanoglia-esp-nn-sys), which compiles ESP-NN with a C compiler for the target.
 

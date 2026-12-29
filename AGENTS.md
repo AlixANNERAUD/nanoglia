@@ -60,8 +60,9 @@ cases, see `testdata/README.md`).
   loading code.
 - Kernels are **bit-exact with TFLite**: port the reference / TFLite Micro code (prepare and
   eval) faithfully, including whether scales are multiplied in `f32` or `f64`. Requantization
-  uses double rounding by default (TFLite Micro, CMSIS-NN); the `single-rounding` feature
-  switches every crate to `TFLITE_SINGLE_ROUNDING`.
+  uses double rounding by default, like CMSIS-NN and the LiteRT reference kernels; the
+  `single-rounding` feature switches every crate to `TFLITE_SINGLE_ROUNDING`, the default of
+  TFLite Micro since 2026-12-16 (issue #157).
 - The C API checks every pointer, handle and size and returns a status; no panic may cross the
   boundary. After changing `crates/nanoglia-c/src/lib.rs`, run `mise run header` and commit
   the regenerated `include/nanoglia.h` (never edit it by hand; `mise run check-header` and CI

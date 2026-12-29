@@ -1429,8 +1429,9 @@ def layout_cases():
                 [[2, 1], [1, 2]])
 
 
-# TensorFlow Lite Micro's fixed-point requantization (double rounding), to
-# check that LiteRT's outputs are also TFLM's where their preparation differs.
+# TensorFlow Lite Micro's fixed-point requantization with double rounding
+# (`TFLITE_SINGLE_ROUNDING=0`), to check that LiteRT's outputs are also TFLM's
+# in this mode where their preparation differs.
 
 
 def quantize_multiplier(real: float) -> tuple[int, int]:

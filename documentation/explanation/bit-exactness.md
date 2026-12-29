@@ -58,7 +58,8 @@ reference kernels:
 `Interpreter(..., experimental_op_resolver_type=OpResolverType.BUILTIN_REF)`.
 The reference kernels are the plain C++ implementations TFLite
 specifies its operators with, and they compute the same results as
-TensorFlow Lite Micro.
+TensorFlow Lite Micro built with double rounding, except where
+[noted below](#where-litert-and-tensorflow-lite-micro-disagree).
 
 There are 490 cases:
 
@@ -119,20 +120,31 @@ Quantized kernels rescale their 32-bit accumulators with a fixed-point
 multiplier: `x × multiplier × 2^shift`. TFLite has two ways to round
 this product:
 
-- **Double rounding** (the default of TensorFlow Lite Micro and
-  CMSIS-NN): gemmlowp's `SaturatingRoundingDoublingHighMul` rounds the
-  product to 32 bits, then `RoundingDivideByPOT` rounds the shift.
-- **Single rounding** (`TFLITE_SINGLE_ROUNDING`): the 64-bit product is
-  shifted and rounded once. It is cheaper, and the results differ from
-  double rounding by one unit in rare cases.
+- **Double rounding** (the default of CMSIS-NN and of the LiteRT
+  reference kernels): gemmlowp's `SaturatingRoundingDoublingHighMul`
+  rounds the product to 32 bits, then `RoundingDivideByPOT` rounds the
+  shift.
+- **Single rounding** (`TFLITE_SINGLE_ROUNDING`, the default of
+  TensorFlow Lite Micro since 2026-12-16): the 64-bit product is shifted
+  and rounded once. It is cheaper. A requantized value differs from
+  double rounding by at most one unit. The TensorFlow Lite Micro project gives a
+  difference on about 1.8 % of the values
+  ([tflite-micro#3252](https://github.com/tensorflow/tflite-micro/issues/3252)).
+
+TensorFlow Lite Micro rounded twice by default until
+[tflite-micro#3933](https://github.com/tensorflow/tflite-micro/pull/3933).
+Its builds now also compile CMSIS-NN with single rounding. To compare
+nanoglia with TensorFlow Lite Micro, use the same mode on both sides:
+build TensorFlow Lite Micro with `TFLITE_SINGLE_ROUNDING=0`, or nanoglia
+with the `single-rounding` feature.
 
 nanoglia uses double rounding, like the golden data. The
 `single-rounding` feature switches every crate, CMSIS-NN included
-(`CMSIS_NN_USE_SINGLE_ROUNDING`), to single rounding, for firmware built
-against a TFLite configured that way. ESP-NN has no single-rounding
-mode, so the ESP-NN backend then claims nothing. Results differ from the
-golden data by design: CI builds this mode (clippy with all features)
-but does not run the golden tests with it.
+(`CMSIS_NN_USE_SINGLE_ROUNDING`), to single rounding. ESP-NN has no
+single-rounding mode, so the ESP-NN backend then claims nothing. Results
+differ from the golden data by design: CI builds this mode (clippy with all features)
+but does not run the golden tests with it. Issue #157 tracks the choice
+of the default mode and what the single-rounding mode lacks.
 
 ## Where LiteRT and TensorFlow Lite Micro disagree
 
@@ -141,6 +153,10 @@ kernels and TensorFlow Lite Micro compute differently, nanoglia follows
 TensorFlow Lite Micro and CMSIS-NN, which run on microcontrollers, except
 where noted:
 
+- **Rounding mode (issue #157).** TensorFlow Lite Micro rounds once by
+  default since 2026-12-16. Here nanoglia follows LiteRT's reference
+  kernels and the default of CMSIS-NN, which round twice
+  ([Single and double rounding](#single-and-double-rounding)).
 - **`FULLY_CONNECTED` requantization (issue #1).** LiteRT's reference
   fully-connected kernel, in int8 and 16x8, requantizes its accumulator
   in floating point (`round(acc * scale)`), while TensorFlow Lite Micro
