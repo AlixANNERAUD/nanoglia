@@ -29,7 +29,7 @@ float = ["nanoglia-kernels?/float"]
 ## int16 (16x8) operators. Leave it out of int8-only firmware to save flash.
 int16 = ["nanoglia-cmsis-nn?/int16", "nanoglia-kernels?/int16"]
 ## Requantize with single rounding (`TFLITE_SINGLE_ROUNDING`, faster) instead of the double
-## rounding of TensorFlow Lite Micro, CMSIS-NN and the TFLite reference kernels.
+## rounding of CMSIS-NN and the LiteRT reference kernels.
 single-rounding = ["nanoglia-core/single-rounding", "nanoglia-cmsis-nn?/single-rounding", "nanoglia-kernels?/single-rounding"]
 ## `defmt::Format` for the error types.
 defmt = ["nanoglia-core/defmt"]

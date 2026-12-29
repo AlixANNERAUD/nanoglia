@@ -40,8 +40,10 @@ let scores = ctx.output(0)?.as_slice::<i8>()?;
   model needs, where loading stops at the first operator it cannot run.
 - **Accelerated:** CMSIS-NN (Cortex-M DSP and Helium), ESP-NN (ESP32-S3 SIMD), portable code
   everywhere else, WebAssembly included.
-- **Bit-exact with TensorFlow Lite:** the outputs match the model run in Python, checked on every
-  commit against golden outputs, including the MLPerf Tiny models.
+- **Bit-exact with TensorFlow Lite:** the outputs match the model run in Python with LiteRT's
+  reference kernels, checked on every commit against golden outputs, including the MLPerf Tiny
+  models. One exception: `FULLY_CONNECTED` can differ by one unit
+  ([why](https://github.com/AlixANNERAUD/nanoglia/blob/main/documentation/explanation/bit-exactness.md#where-litert-and-tensorflow-lite-micro-disagree)).
 - **Extensible:** a [`Registry`](https://docs.rs/nanoglia/latest/nanoglia/struct.Registry.html)
   of your own puts your backends first; their kernels may borrow your drivers. An
   [`Observer`](https://docs.rs/nanoglia/latest/nanoglia/trait.Observer.html) passed to
@@ -61,7 +63,7 @@ let scores = ctx.output(0)?.as_slice::<i8>()?;
 | `all-ops` | ✅ | Every operator: the `op-*` features, one per operator (`op-conv-2d`, `op-softmax`...) |
 | `esp-nn` | | ESP-NN kernels, tried first (ESP32-S3 SIMD on `xtensa-esp32s3`) |
 | `alloc` | | `Graph::load` and friends, with the Rust global allocator |
-| `single-rounding` | | `TFLITE_SINGLE_ROUNDING` requantization instead of TensorFlow Lite Micro's double rounding |
+| `single-rounding` | | `TFLITE_SINGLE_ROUNDING` requantization, the default of TensorFlow Lite Micro since 2026-12-16, instead of double rounding |
 | `defmt` | | `defmt::Format` for the error types |
 
 An int8-only firmware can use `default-features = false, features = ["cmsis-nn", "kernels", "all-ops"]`.

@@ -1,7 +1,9 @@
 """Generate the test models and golden outputs of `testdata/`.
 
 Golden outputs come from the LiteRT interpreter with the reference kernels
-(`OpResolverType.BUILTIN_REF`), which compute the same results as TFLite Micro.
+(`OpResolverType.BUILTIN_REF`), which compute the same results as TFLite Micro
+built with double rounding (`TFLITE_SINGLE_ROUNDING=0`), except where
+`documentation/explanation/bit-exactness.md` says otherwise.
 
 Every case is a directory with:
 
@@ -1429,8 +1431,9 @@ def layout_cases():
                 [[2, 1], [1, 2]])
 
 
-# TensorFlow Lite Micro's fixed-point requantization (double rounding), to
-# check that LiteRT's outputs are also TFLM's where their preparation differs.
+# TensorFlow Lite Micro's fixed-point requantization with double rounding
+# (`TFLITE_SINGLE_ROUNDING=0`), to check that LiteRT's outputs are also TFLM's
+# in this mode where their preparation differs.
 
 
 def quantize_multiplier(real: float) -> tuple[int, int]:

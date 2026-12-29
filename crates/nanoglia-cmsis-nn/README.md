@@ -1,6 +1,6 @@
 # nanoglia-cmsis-nn
 
-**Arm CMSIS-NN acceleration for TensorFlow Lite models in Rust:** int8 and int16 convolutions, int8 transpose convolutions, fully-connected layers, pooling and softmax on Cortex-M (DSP, Helium), bit-exact with TensorFlow Lite Micro, `no_std` and allocation-free. Most applications depend on [`nanoglia`](https://crates.io/crates/nanoglia) instead, which enables this crate through its Cargo features.
+**Arm CMSIS-NN acceleration for TensorFlow Lite models in Rust:** int8 and int16 convolutions, int8 transpose convolutions, fully-connected layers, pooling and softmax on Cortex-M (DSP, Helium), bit-exact with TensorFlow Lite Micro built with double rounding ([exceptions](https://github.com/AlixANNERAUD/nanoglia/blob/main/documentation/explanation/bit-exactness.md#where-litert-and-tensorflow-lite-micro-disagree)), `no_std` and allocation-free. Most applications depend on [`nanoglia`](https://crates.io/crates/nanoglia) instead, which enables this crate through its Cargo features.
 
 The [CMSIS-NN](https://github.com/ARM-software/CMSIS-NN) kernel backend of [nanoglia](https://github.com/AlixANNERAUD/nanoglia).
 

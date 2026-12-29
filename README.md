@@ -59,8 +59,10 @@ the table. `nanoglia` keeps the model a file and the firmware a plain Rust binar
   an execution context one more, and `compute` none. Use an `Arena` over a `static` buffer, sized
   ahead of time with `MemoryRequirements`: no fragmentation, no surprises at run time.
 - **The same numbers as on your PC.** Every kernel reproduces TensorFlow Lite's fixed-point
-  arithmetic bit for bit, so a model validated in Python gives the same outputs on the device.
-  490 golden cases generated with LiteRT's reference kernels run on every commit, on the host and in
+  arithmetic bit for bit, so a quantized model validated in Python with LiteRT's reference kernels
+  gives the same outputs on the device. One exception: `FULLY_CONNECTED` can differ by one unit
+  ([why](documentation/explanation/bit-exactness.md#where-litert-and-tensorflow-lite-micro-disagree)).
+  490 golden cases generated with these kernels run on every commit, on the host and in
   WebAssembly.
 - **Safe on untrusted input.** A corrupted or malicious `.tflite` file returns an error with a
   wasi-nn error code and a precise reason. It never panics, never reads out of bounds.
