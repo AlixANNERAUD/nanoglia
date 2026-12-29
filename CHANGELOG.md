@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.5](https://github.com/AlixANNERAUD/nanoglia/compare/v0.5.4...v0.5.5) - 2026-12-29
+
+### Documentation
+
+- keep the documentation of the backend module in one place ([#159](https://github.com/AlixANNERAUD/nanoglia/pull/159))
+- TensorFlow Lite Micro rounds once by default since 2026-12-16 ([#158](https://github.com/AlixANNERAUD/nanoglia/pull/158))
+
 ## [0.5.4](https://github.com/AlixANNERAUD/nanoglia/compare/v0.5.3...v0.5.4) - 2026-12-23
 
 ### Added

@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.5](https://github.com/AlixANNERAUD/nanoglia/compare/nanoglia-tools-v0.4.4...nanoglia-tools-v0.4.5) - 2026-12-29
+
+### Miscellaneous
+
+- updated the following local packages: nanoglia-cmsis-nn, nanoglia-esp-nn, nanoglia, nanoglia-kernels, nanoglia-tflite
+
 ## [0.4.4](https://github.com/AlixANNERAUD/nanoglia/compare/nanoglia-tools-v0.4.3...nanoglia-tools-v0.4.4) - 2026-12-23
 
 ### Miscellaneous
