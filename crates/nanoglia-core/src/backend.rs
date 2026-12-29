@@ -1,9 +1,10 @@
-//! A [`Backend`](crate::backend::Backend) looks at each operator of a graph and, if it can run
-//! it, hands back a [`Kernel`](crate::backend::Kernel) borrowed from itself. The interpreter keeps
-//! that reference (`&dyn Kernel`, two words) in its graph block without allocating, so the graph
-//! borrows the backend: a kernel can reach the state of its backend (a driver handle, accelerator
-//! buffers, counters...) through `&self`, without globals. A stateless kernel is a
-//! [`FnKernel`](crate::backend::FnKernel): three plain functions, usually in a `static`.
+//! The kernel-backend interface: how a backend claims an operator and runs it.
+//!
+//! A [`Backend`] looks at each operator of a graph and, if it can run it, hands back a [`Kernel`]
+//! borrowed from itself. The interpreter keeps that reference (`&dyn Kernel`, two words) in its
+//! graph block without allocating, so the graph borrows the backend: a kernel can reach the state
+//! of its backend (a driver handle, accelerator buffers, counters...) through `&self`, without
+//! globals. A stateless kernel is a [`FnKernel`]: three plain functions, usually in a `static`.
 //!
 //! Lifecycle of a kernel, per operator:
 //!
