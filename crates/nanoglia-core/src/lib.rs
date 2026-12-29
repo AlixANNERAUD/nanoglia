@@ -9,7 +9,6 @@ pub use allocator_api2;
 pub use allocator_api2::alloc::{AllocError, Allocator};
 
 mod arena;
-/// The kernel-backend interface: how a backend claims an operator and runs it.
 pub mod backend;
 mod block;
 mod error;
