@@ -1,7 +1,9 @@
 """Generate the test models and golden outputs of `testdata/`.
 
 Golden outputs come from the LiteRT interpreter with the reference kernels
-(`OpResolverType.BUILTIN_REF`), which compute the same results as TFLite Micro.
+(`OpResolverType.BUILTIN_REF`), which compute the same results as TFLite Micro
+built with double rounding (`TFLITE_SINGLE_ROUNDING=0`), except where
+`documentation/explanation/bit-exactness.md` says otherwise.
 
 Every case is a directory with:
 

@@ -3,7 +3,8 @@
 Models and golden outputs for the bit-exact tests of nanoglia. The golden outputs
 are computed by the LiteRT interpreter with its reference kernels
 (`OpResolverType.BUILTIN_REF`), which give the same results as TensorFlow Lite
-Micro.
+Micro built with double rounding, with
+[some exceptions](../documentation/explanation/bit-exactness.md#where-litert-and-tensorflow-lite-micro-disagree).
 
 ```
 testdata/
@@ -158,8 +159,8 @@ per-channel `alpha`, an `alpha` of the input's shape fed at run time, and a
 saturated output. LiteRT computes the two requantization ratios in float,
 TensorFlow Lite Micro in double: the oracle checks each quantized output
 against TFLM's formula (a Python port of its fixed-point requantization), so
-that the golden data holds for both. LiteRT 2.3's reference resolver registers
-`PRELU` version 1 only, which every case declares.
+that the golden data holds for both in double rounding. LiteRT 2.3's
+reference resolver registers `PRELU` version 1 only, which every case declares.
 
 The unary operators `ABS`, `NEG`, `SQRT`, `RSQRT`, `EXP` and `LOG` (`_f32`
 with zeros, infinities and values that make `LOG` return `-inf`; quantized
@@ -167,7 +168,7 @@ with zeros, infinities and values that make `LOG` return `-inf`; quantized
 input at the zero point; `ABS` and `NEG` on raw integers). LiteRT computes the
 quantized `ABS` and `RSQRT` ratios in float, TensorFlow Lite Micro in double:
 these cases use scales whose ratios both compute to the same multiplier (the
-oracle checks it), so that the golden data holds for both.
+oracle checks it), so that the golden data holds for both in double rounding.
 
 `DIV` (`_f32` with broadcasting, a fused activation, zero denominators and
 `0 / 0`; `_int32` with and without activation) and `SQUARED_DIFFERENCE`

@@ -5,8 +5,8 @@
 //! `SaturatingRoundingDoublingHighMul` then `RoundingDivideByPOT`), the default of CMSIS-NN and
 //! the LiteRT reference kernels, and *single rounding* (`TFLITE_SINGLE_ROUNDING`, one rounding of
 //! the 64-bit product, slightly faster), the default of TensorFlow Lite Micro since 2026-12-16.
-//! A requantized value differs by at most one unit. nanoglia uses double rounding; the `single-rounding`
-//! feature switches every crate to the other mode.
+//! A requantized value differs by at most one unit. nanoglia uses double rounding; the
+//! `single-rounding` feature switches every crate to the other mode.
 
 use crate::Activation;
 
